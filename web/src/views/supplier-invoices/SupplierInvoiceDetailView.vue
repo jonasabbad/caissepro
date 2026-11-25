@@ -20,7 +20,7 @@ import { settingsApi } from '@/api/misc';
 import { apiErrorMessage } from '@/api/http';
 import { formatCurrency, isoDate, round2 } from '@/utils/format';
 import { PAYMENT_METHODS, daysLate, invoiceBadge, shortDay } from '@/utils/supplierInvoice';
-import { printSupplierInvoice, supplierInvoicePdf } from '@/utils/supplierDocs';
+import { invoiceLineGroups, printSupplierInvoice, supplierInvoicePdf } from '@/utils/supplierDocs';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import Toast from '@/components/ui/Toast.vue';
 import InvoiceDevicesList from '@/components/suppliers/InvoiceDevicesList.vue';
@@ -53,6 +53,13 @@ async function act(fn, okMessage) {
     busy.value = false;
   }
 }
+
+/**
+ * The invoice lines grouped: every phone and device (phones, tablets, laptops, watches) together in one
+ * "Phones & devices" group with one subtotal, then the other products. Same lines, same totals: grouping only.
+ */
+const lineGroups = computed(() => invoiceLineGroups(inv.value?.items || []));
+const colCount = computed(() => 5 + (confirmed.value && !inv.value?.supplierOrderId ? 1 : 0) + (canReceive.value ? 1 : 0));
 
 const badge = computed(() => (inv.value ? invoiceBadge(inv.value) : null));
 const confirmed = computed(() => inv.value?.status === 'confirmed');
@@ -173,8 +180,15 @@ const pdf = () => supplierInvoicePdf(inv.value).catch((e) => notify(apiErrorMess
                   <th v-if="canReceive" class="w-28 px-4 py-2 text-end font-medium text-gray-500">{{ t('supplierInvoices.toReceive') }}</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100">
-                <tr v-for="i in inv.items" :key="i.id">
+              <tbody v-for="g in lineGroups" :key="g.key" class="divide-y divide-gray-100 border-b border-gray-100">
+                <tr v-if="lineGroups.length > 1 || g.key === 'devices'" :class="g.key === 'devices' ? 'bg-blue-50/60' : 'bg-gray-50/70'">
+                  <th colspan="4" scope="rowgroup" class="px-4 py-2 text-start text-xs font-semibold text-gray-700">
+                    {{ t(`supplierInvoices.groups.${g.key}`) }} <span class="font-normal text-gray-500">· {{ t('supplierInvoices.groups.count', { n: g.quantity }, g.quantity) }}</span>
+                  </th>
+                  <td class="whitespace-nowrap px-4 py-2 text-end text-xs font-semibold text-gray-700">{{ lineGroups.length > 1 ? formatCurrency(g.subtotal) : '' }}</td>
+                  <td v-if="colCount > 5" :colspan="colCount - 5" />
+                </tr>
+                <tr v-for="i in g.items" :key="i.id">
                   <td class="px-4 py-3">
                     <RouterLink v-if="i.productId" :to="`/app/products/${i.productId}`" class="font-medium text-gray-900 hover:underline">{{ i.productName }}</RouterLink>
                     <span v-else class="font-medium text-gray-900">{{ i.productName }} <span v-if="!inv.supplierOrderId" class="ms-1 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700">{{ t('supplierInvoices.newProduct') }}</span></span>

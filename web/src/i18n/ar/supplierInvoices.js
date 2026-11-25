@@ -19,6 +19,11 @@ export default {
   supplierInvoices: {
     orderRef: "الطلبية",
     summary: "الملخص",
+    groups: {
+      devices: "الهواتف والأجهزة",
+      products: "منتجات أخرى",
+      count: "{n} قطعة | {n} قطع",
+    },
     devices: {
       title: "الهواتف والأجهزة في هذه الفاتورة",
       hint: "للتعريف والتتبع؛ أسعار شرائها موجودة في أسطر الفاتورة.",

@@ -11,6 +11,15 @@ import { invoicedOrderIds } from '../lib/suppliers.js';
 import { isoDay, revenueWhere } from './dashboard.js';
 import { businessPnl, repairFinancials } from '../lib/profit.js';
 import { parseJson } from '../lib/serialize.js';
+import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory, deviceLineNames, isDeviceInvoiceLine, isDeviceOrderLine } from '../lib/lineCategory.js';
+
+/** Category names for report rows; phones and devices are one category, named on screen. */
+async function categoryNames(tenantId: string) {
+  const cats = await prisma.category.findMany({ where: { OR: [{ tenantId }, { tenantId: null }] }, select: { id: true, name: true } });
+  return new Map(cats.map((c) => [c.id, c.name]));
+}
+const withNames = (rows: { key: string; quantity: number; amount: number }[], names: Map<string, string>) =>
+  rows.map((r) => ({ ...r, name: r.key === DEVICES_CATEGORY || r.key === UNCATEGORIZED ? null : (names.get(r.key) ?? null) }));
 
 type Period = { from: Date; to: Date; fromStr: string; toStr: string };
 
@@ -81,6 +90,15 @@ async function salesReport(tenantId: string, p: Period) {
     e.revenue = r2(e.revenue + num(i.totalPrice));
     byProduct.set(k, e);
   }
+  // Sales by category: every phone and device sold (one by one, with its IMEI / serial) in one "Phones & devices" row.
+  const productIds = [...new Set(items.map((i) => i.productId).filter(Boolean))] as string[];
+  const productCat = new Map((await prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, categoryId: true } })).map((x) => [x.id, x.categoryId]));
+  const catNames = await categoryNames(tenantId);
+  const salesCats = byCategory(
+    items.map((i) => ({ key: i.soldUnitId ? DEVICES_CATEGORY : ((i.productId && productCat.get(i.productId)) || UNCATEGORIZED), quantity: i.quantity, amount: num(i.totalPrice) })),
+    totalSales,
+    r2,
+  );
   const recentSales = recentItems.map((i) => ({
     id: i.id,
     type: i.soldUnitId ? 'unit' : 'product',
@@ -112,6 +130,8 @@ async function salesReport(tenantId: string, p: Period) {
     byDay: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
     bySeller: [...bySeller.values()].sort((a, b) => (a.employeeId ? 0 : 1) - (b.employeeId ? 0 : 1) || b.sales - a.sales),
     byPaymentMethod: [...byMethod.values()].sort((a, b) => b.amount - a.amount),
+    byCategory: withNames(salesCats.rows, catNames),
+    categoryAdjustment: salesCats.adjustment,
     topProducts: [...byProduct.values()].sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue).slice(0, 10),
     recentSales,
   };
@@ -281,10 +301,36 @@ async function suppliersReport(tenantId: string, p: Period) {
   ]);
   const stats = await supplierStats(tenantId, suppliers.map((s) => s.id));
   // One purchase per row: an invoiced order is counted through its invoice.
+  const countedOrders = orders.filter((o) => o.status !== 'draft' && o.status !== 'cancelled' && !invoiced.has(o.id));
   const counted = [
-    ...orders.filter((o) => o.status !== 'draft' && o.status !== 'cancelled' && !invoiced.has(o.id)).map((o) => ({ supplierId: o.supplierId, totalAmount: o.totalAmount, orderedAt: o.orderedAt })),
+    ...countedOrders.map((o) => ({ supplierId: o.supplierId, totalAmount: o.totalAmount, orderedAt: o.orderedAt })),
     ...invoices.map((i) => ({ supplierId: i.supplierId, totalAmount: i.total, orderedAt: i.invoiceDate })),
   ].sort((a, b) => b.orderedAt.getTime() - a.orderedAt.getTime());
+  const totalSpent = r2(counted.reduce((s, o) => s + num(o.totalAmount), 0));
+  // Purchases by category, over the same purchases as totalSpent (an invoiced order through its invoice's lines):
+  // phones and devices of every type together in one row.
+  const invoiceOrderIds = invoices.map((i) => i.supplierOrderId).filter(Boolean) as string[];
+  const [orderLines, invoiceLines, invoiceOrderLines] = await Promise.all([
+    prisma.supplierOrderItem.findMany({ where: { supplierOrderId: { in: countedOrders.map((o) => o.id) } } }),
+    prisma.supplierInvoiceItem.findMany({ where: { invoiceId: { in: invoices.map((i) => i.id) } } }),
+    prisma.supplierOrderItem.findMany({ where: { supplierOrderId: { in: invoiceOrderIds } }, select: { supplierOrderId: true, itemType: true, brand: true, deviceModel: true, productName: true } }),
+  ]);
+  const boughtIds = [...new Set([...orderLines, ...invoiceLines].map((l) => l.productId).filter(Boolean))] as string[];
+  const boughtCat = new Map((await prisma.product.findMany({ where: { id: { in: boughtIds } }, select: { id: true, categoryId: true } })).map((x) => [x.id, x.categoryId]));
+  const catOf = (productId: string | null) => (productId && boughtCat.get(productId)) || UNCATEGORIZED;
+  const orderOf = new Map(invoices.map((i) => [i.id, i.supplierOrderId]));
+  const namesOf = new Map(invoiceOrderIds.map((id) => [id, deviceLineNames(invoiceOrderLines.filter((l) => l.supplierOrderId === id))]));
+  const purchaseCats = byCategory(
+    [
+      ...orderLines.map((l) => ({ key: isDeviceOrderLine(l) ? DEVICES_CATEGORY : catOf(l.productId), quantity: l.quantityOrdered, amount: num(l.totalCost) })),
+      ...invoiceLines.map((l) => {
+        const names = namesOf.get(orderOf.get(l.invoiceId) ?? '') ?? new Set<string>();
+        return { key: isDeviceInvoiceLine(l, names) ? DEVICES_CATEGORY : catOf(l.productId), quantity: l.quantity, amount: num(l.lineTotal) };
+      }),
+    ],
+    totalSpent,
+    r2,
+  );
   const byStatus = new Map<string, number>();
   for (const o of orders) byStatus.set(o.status, (byStatus.get(o.status) ?? 0) + 1);
   const name = new Map(suppliers.map((s) => [s.id, s.name]));
@@ -296,7 +342,7 @@ async function suppliersReport(tenantId: string, p: Period) {
       activeSuppliers: new Set(counted.map((o) => o.supplierId)).size,
       totalOrders: orders.length,
       draftOrders: orders.filter((o) => o.status === 'draft').length,
-      totalSpent: r2(counted.reduce((s, o) => s + num(o.totalAmount), 0)),
+      totalSpent,
       totalDebt: r2(suppliers.reduce((s, x) => s + debtOf(x.id), 0)),
     },
     topSuppliers: suppliers
@@ -329,6 +375,8 @@ async function suppliersReport(tenantId: string, p: Period) {
     suppliersWithDebt: suppliers
       .filter((s) => debtOf(s.id) > 0)
       .map((s) => ({ supplierId: s.id, name: s.name, phone: s.phone, debt: debtOf(s.id), overdue: stats.get(s.id)?.overdue ?? 0 })),
+    byCategory: withNames(purchaseCats.rows, await categoryNames(tenantId)),
+    categoryAdjustment: purchaseCats.adjustment,
     ordersByStatus: [...byStatus.entries()].map(([status, count]) => ({ status, count })),
   };
 }
@@ -468,6 +516,12 @@ export default async function reportRoutes(app: FastifyInstance) {
     const rows: unknown[][] = [];
     for (const [k, v] of Object.entries(r.summary)) rows.push([k, v]);
     rows.push([]);
+    if (r.byCategory && (type === 'sales' || type === 'suppliers')) {
+      const label = (c: any) => (c.key === DEVICES_CATEGORY ? 'Téléphones et appareils' : c.key === UNCATEGORIZED ? 'Sans catégorie' : (c.name ?? c.key));
+      rows.push(['Catégorie', 'Quantité', 'Montant'], ...r.byCategory.map((c: any) => [label(c), c.quantity, c.amount]));
+      if (r.categoryAdjustment) rows.push(['Remises, taxes et frais', '', r.categoryAdjustment]);
+      rows.push([]);
+    }
     if (type === 'sales') {
       rows.push(['Date', 'Ventes', 'Transactions', 'Profit'], ...r.byDay.map((d: any) => [d.date, d.sales, d.transactions, d.profit]));
       rows.push([], ['Produit', 'Quantité', 'CA'], ...r.topProducts.map((x: any) => [x.name, x.quantity, x.revenue]));

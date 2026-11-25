@@ -29,6 +29,12 @@ describe('reports', () => {
     expect(sales.bySeller).toEqual([{ employeeId: emp.id, name: 'Youness', sales: 3900, transactions: 2, profit: 880 }]);
     expect(sales.byPaymentMethod.map((m: any) => [m.method, m.amount])).toEqual([['cash', 3800], ['card', 40]]);
     expect(sales.recentSales.find((r: any) => r.type === 'unit')).toEqual(expect.objectContaining({ name: 'Apple iPhone 12', salePrice: 3800 }));
+    // By category: the phone in one "Phones & devices" row, the cases in theirs; the rows add up to total sales.
+    expect(sales.byCategory.map((c: any) => [c.key, c.quantity, c.amount])).toEqual([
+      ['__devices__', 1, 3800],
+      ['uncategorized', 2, 100],
+    ]);
+    expect(sales.categoryAdjustment).toBe(0);
 
     const inv = (await api.get(`/reports?type=inventory&${q}`)).body.data.report;
     expect(inv.summary).toEqual(
@@ -52,6 +58,7 @@ describe('reports', () => {
     const csv = await api.get(`/reports/export?type=sales&format=excel&${q}`);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(String(csv.body)).toContain('Coque');
+    expect(String(csv.body)).toContain('Téléphones et appareils;1;3800');
     expect((await api.get('/reports?type=nope')).status).toBe(400);
   });
 });

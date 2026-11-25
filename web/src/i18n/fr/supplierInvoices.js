@@ -19,6 +19,11 @@ export default {
   supplierInvoices: {
     orderRef: "Commande",
     summary: "Récapitulatif",
+    groups: {
+      devices: "Téléphones et appareils",
+      products: "Autres produits",
+      count: "{n} article | {n} articles",
+    },
     devices: {
       title: "Téléphones et appareils de cette facture",
       hint: "Pour identification et traçabilité ; leurs coûts sont dans les lignes de la facture.",

@@ -11,6 +11,7 @@ import { resolveStoreId } from '../lib/tenant.js';
 import { invoiceState } from '../lib/suppliers.js';
 import { createProduct } from './products.js';
 import { lockOrder } from '../lib/orderMoney.js';
+import { DEVICES_CATEGORY, deviceLineNames, isDeviceInvoiceLine } from '../lib/lineCategory.js';
 
 /**
  * Supplier (purchase) invoices.
@@ -88,7 +89,7 @@ async function present(inv: Loaded) {
     ? await Promise.all([
         prisma.supplierOrder.findUnique({
           where: { id: inv.supplierOrderId },
-          select: { id: true, orderNumber: true, status: true, orderedAt: true, items: { select: { unitDetails: true } } },
+          select: { id: true, orderNumber: true, status: true, orderedAt: true, items: { select: { unitDetails: true, itemType: true, brand: true, deviceModel: true, productName: true } } },
         }),
         // The phones and devices bought on this order: each keeps its own IMEI / serial and cost, all on this invoice.
         prisma.soldUnit.findMany({
@@ -103,7 +104,10 @@ async function present(inv: Loaded) {
   const lineText = (order?.items ?? []).map((i) => (typeof i.unitDetails === 'string' ? i.unitDetails : JSON.stringify(i.unitDetails ?? ''))).join('\n');
   const devices = units.map((u) => ({ ...u, onInvoiceLines: lineText.includes(u.id) }));
   const supplierOrder = order && { id: order.id, orderNumber: order.orderNumber, status: order.status, orderedAt: order.orderedAt };
-  return serialize({ ...inv, ...invoiceState(inv), supplierOrder, devices });
+  // Phones and devices are one category on the invoice: their lines are grouped together, with one subtotal.
+  const names = deviceLineNames(order?.items ?? []);
+  const items = inv.items.map((i) => ({ ...i, category: isDeviceInvoiceLine(i, names) ? DEVICES_CATEGORY : 'products' }));
+  return serialize({ ...inv, items, ...invoiceState(inv), supplierOrder, devices });
 }
 
 /** FF-2026-0001, numbered per business and per year. */

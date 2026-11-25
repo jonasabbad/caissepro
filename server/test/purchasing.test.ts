@@ -196,6 +196,20 @@ describe('purchasing: supplier order → devices → one invoice → several pay
       ['Câble USB-C', 20],
     ]);
     expect(Number(inv.total)).toBe(12240);
+    // Phones and devices are one category on the invoice; the cable stays a product line.
+    expect(inv.items.map((i: any) => [i.productName, i.category]).sort()).toEqual([
+      ['Apple iPhone 15', '__devices__'],
+      ['Câble USB-C', 'products'],
+    ]);
+    // In the purchases report, by category: one "Phones & devices" row, then the cable's; they add up to the total.
+    expect((await t.api.post(`/supplier-invoices/${inv.id}/confirm`)).status).toBe(200);
+    const r = (await t.api.get('/reports?type=suppliers&dateFrom=2000-01-01&dateTo=2100-12-31')).body.data.report;
+    expect(r.byCategory.map((c: any) => [c.key, c.quantity, c.amount])).toEqual([
+      ['__devices__', 2, 12000],
+      ['uncategorized', 20, 240],
+    ]);
+    expect(r.categoryAdjustment).toBe(0);
+    expect(r.summary.totalSpent).toBe(12240);
   });
 });
 
@@ -423,6 +437,9 @@ describe('purchase source: phones and other devices bought together are one purc
     expect([s.totalPurchased, s.currentBalance, s.totalOrders]).toEqual([15000, 15000, 1]);
     const report = async () => (await t.api.get('/reports?type=suppliers&dateFrom=2026-11-01&dateTo=2026-11-30')).body.data.report.summary;
     expect([(await report()).totalSpent, (await report()).totalDebt]).toEqual([15000, 15000]);
+    // Phones and laptops: one "Phones & devices" category in the purchases report.
+    const cats = async () => (await t.api.get('/reports?type=suppliers&dateFrom=2026-11-01&dateTo=2026-11-30')).body.data.report.byCategory;
+    expect((await cats()).map((c: any) => [c.key, c.quantity, c.amount])).toEqual([['__devices__', 5, 15000]]);
 
     // Inventory: the 2 laptops are in stock with the phones.
     const inv = (await t.api.get('/reports?type=inventory')).body.data.report;
@@ -439,6 +456,9 @@ describe('purchase source: phones and other devices bought together are one purc
     expect([s.totalPurchased, s.currentBalance]).toEqual([15000, 15000]);
     expect([(await report()).totalSpent, (await report()).totalDebt]).toEqual([15000, 15000]);
     expect(await prisma.supplierInvoice.count({ where: { tenantId: t.tenant.id } })).toBe(1);
+    // Counted through its invoice now: still one row of 5 devices, 15 000 (not twice).
+    expect((await cats()).map((c: any) => [c.key, c.quantity, c.amount])).toEqual([['__devices__', 5, 15000]]);
+    expect(invoice.items.every((i: any) => i.category === '__devices__')).toBe(true);
 
     // Paying the invoice reduces the same debt.
     expect((await t.api.post(`/supplier-orders/${orderId}/payment`, { amount: 6000 })).status).toBe(200);

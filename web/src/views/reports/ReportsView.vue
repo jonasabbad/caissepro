@@ -27,6 +27,8 @@ import {
 import { http } from '@/api/http';
 import { reservationRefundsApi } from '@/api/reservations';
 import { soldUnitsApi } from '@/api/soldUnits';
+import CategoryBreakdown from '@/components/reports/CategoryBreakdown.vue';
+import { categoryPdfTable } from '@/utils/reportCategories';
 import { repairersApi } from '@/api/repairs';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
@@ -204,6 +206,8 @@ async function exportPdf() {
       { label: t('reports.transactionCount'), value: String(r.summary.totalTransactions) },
       { label: t('reports.avgTicket'), value: dh(r.summary.averageTransaction) },
     ];
+    const salesCats = categoryPdfTable(r, t, dh);
+    if (salesCats) doc.tables.push(salesCats);
     if (r.topProducts?.length) doc.tables.push({ title: t('reports.topProducts'), headers: [t('reports.product'), t('reports.quantity'), t('reports.revenue')], rows: r.topProducts.map((p) => [p.name, String(p.quantity), dh(p.revenue)]) });
     if (r.byPaymentMethod?.length) doc.tables.push({ title: t('reports.paymentMethods'), headers: [t('reports.method'), t('reports.amount'), t('dashboard.transactions')], rows: r.byPaymentMethod.map((m) => [methodLabel(m.method), dh(m.amount), String(m.count)]) });
   } else if (tab.value === 'inventory') {
@@ -267,6 +271,8 @@ async function exportPdf() {
       { label: t('reports.totalSpent'), value: dh(r.summary.totalSpent) },
       { label: t('reports.supplierDebt'), value: dh(r.summary.totalDebt) },
     ];
+    const buyCats = categoryPdfTable(r, t, dh);
+    if (buyCats) doc.tables.push(buyCats);
     if (r.topSuppliers?.length) doc.tables.push({ title: t('reports.topSuppliers'), headers: [t('reports.supplier'), t('reports.orders'), t('reports.spent'), t('reports.debt')], rows: r.topSuppliers.map((s) => [s.name, String(s.orders), dh(s.spent), dh(s.debt)]) });
     if (r.suppliersWithDebt?.length) doc.tables.push({ title: t('reports.suppliersWithDebt'), headers: [t('reports.supplier'), t('reports.phone'), t('reports.debt')], rows: r.suppliersWithDebt.map((s) => [s.name, s.phone || '-', dh(s.debt)]) });
   }
@@ -434,6 +440,8 @@ async function exportPdf() {
           </table>
         </div>
       </div>
+
+      <CategoryBreakdown :rows="sales.byCategory || []" :adjustment="sales.categoryAdjustment || 0" :total="sales.summary.totalSales" :hint="t('reports.categories.salesHint')" />
 
       <div class="card overflow-hidden">
         <div class="px-5 py-4 border-b border-gray-100"><h3 class="font-semibold text-gray-900">{{ t('reports.topProducts') }}</h3></div>
@@ -874,6 +882,7 @@ async function exportPdf() {
           </div>
         </div>
       </div>
+      <CategoryBreakdown :rows="suppliers.byCategory || []" :adjustment="suppliers.categoryAdjustment || 0" :total="suppliers.summary.totalSpent" :hint="t('reports.categories.purchasesHint')" />
       <div class="card overflow-hidden">
         <div class="px-5 py-4 border-b border-gray-100"><h3 class="font-semibold text-gray-900">{{ t('reports.topSuppliers') }}</h3></div>
         <div v-if="suppliers.topSuppliers?.length" class="overflow-x-auto">

@@ -19,6 +19,11 @@ export default {
   supplierInvoices: {
     orderRef: "Order",
     summary: "Summary",
+    groups: {
+      devices: "Phones & devices",
+      products: "Other products",
+      count: "{n} item | {n} items",
+    },
     devices: {
       title: "Phones and devices on this invoice",
       hint: "For identification and traceability; their costs are in the invoice lines.",

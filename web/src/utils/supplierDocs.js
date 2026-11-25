@@ -1,5 +1,5 @@
 // i18n-scan: data — document layout; labels come from translation keys.
-import { docIntlLocale, dt, i18n, intlLocale } from '@/i18n';
+import { docIntlLocale, docLocale, dt, i18n, intlLocale } from '@/i18n';
 import { escapeHtml, printHtmlDocument } from '@/utils/printFrame';
 
 /**
@@ -11,8 +11,29 @@ import { escapeHtml, printHtmlDocument } from '@/utils/printFrame';
 const money = (v, locale) => `${new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(v) || 0).replace(/\s/g, ' ')} DH`;
 const dayOf = (d, locale) => (d ? new Date(d).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
 
-function invoiceRows(inv) {
-  return inv.items.map((i) => ({ name: i.productName, ref: i.reference || '', qty: i.quantity, unit: Number(i.unitCost), total: Number(i.lineTotal) }));
+/**
+ * The invoice lines in groups: every phone and device (phones, tablets, laptops, watches) together in one
+ * "Phones & devices" group, then the other products, each with its quantity and subtotal. Lines and amounts are
+ * unchanged (the groups add up to the subtotal); an invoice without phones or devices is one group.
+ */
+export function invoiceLineGroups(items) {
+  const groups = [
+    { key: 'devices', items: items.filter((i) => i.category === '__devices__') },
+    { key: 'products', items: items.filter((i) => i.category !== '__devices__') },
+  ].filter((g) => g.items.length);
+  const round = (n) => Math.round(n * 100) / 100;
+  return groups.map((g) => ({ ...g, quantity: g.items.reduce((s, i) => s + i.quantity, 0), subtotal: round(g.items.reduce((s, i) => s + Number(i.lineTotal), 0)) }));
+}
+
+/** Rows to print: the group headings, then each group's lines. */
+function invoiceRows(inv, tr, locale) {
+  const groups = invoiceLineGroups(inv.items || []);
+  const count = (n) => i18n.global.t('supplierInvoices.groups.count', { n }, locale ? { plural: n, locale } : n);
+  return groups.flatMap((g) => [
+    // The phones & devices heading is always shown; a subtotal only when the invoice also has other products.
+    ...(groups.length > 1 || g.key === 'devices' ? [{ group: true, label: `${tr(`supplierInvoices.groups.${g.key}`)} · ${count(g.quantity)}`, total: groups.length > 1 ? g.subtotal : null }] : []),
+    ...g.items.map((i) => ({ name: i.productName, ref: i.reference || '', qty: i.quantity, unit: Number(i.unitCost), total: Number(i.lineTotal) })),
+  ]);
 }
 
 /**
@@ -43,7 +64,7 @@ const CSS = `
   .num{text-align:end;white-space:nowrap;unicode-bidi:isolate;direction:ltr} .tot{width:320px;margin-inline-start:auto;margin-top:12px}
   .tot td{border:none;padding:3px 8px} .grand td{font-weight:700;font-size:14px;border-top:2px solid #111} .late{color:#b45309;font-weight:600}
   h3{font-size:13px;margin:18px 0 0} .lite th{background:#f4f4f5;color:#374151} .code{font-family:ui-monospace,Consolas,monospace;direction:ltr;unicode-bidi:isolate}
-  tr{page-break-inside:avoid}
+  tr{page-break-inside:avoid} .grp td{background:#eef2ff;font-weight:600;font-size:11px;padding:4px 8px}
   @page{size:A4;margin:12mm}`;
 
 function htmlPage(title, body) {
@@ -56,8 +77,8 @@ export function printSupplierInvoice(inv, company = {}) {
   const loc = intlLocale();
   const m = (v) => money(v, loc);
   const s = inv.supplier || {};
-  const lines = invoiceRows(inv)
-    .map((r) => `<tr><td>${escapeHtml(r.name)}</td><td class="num">${escapeHtml(r.ref)}</td><td class="num">${r.qty}</td><td class="num">${m(r.unit)}</td><td class="num">${m(r.total)}</td></tr>`)
+  const lines = invoiceRows(inv, t)
+    .map((r) => (r.group ? `<tr class="grp"><td colspan="4">${escapeHtml(r.label)}</td><td class="num">${r.total == null ? '' : m(r.total)}</td></tr>` : `<tr><td>${escapeHtml(r.name)}</td><td class="num">${escapeHtml(r.ref)}</td><td class="num">${r.qty}</td><td class="num">${m(r.unit)}</td><td class="num">${m(r.total)}</td></tr>`))
     .join('');
   const tots = totalsRows(inv, t).map(([l, v]) => `<tr><td>${escapeHtml(l)}</td><td class="num">${m(v)}</td></tr>`).join('');
   const pays = (inv.payments || [])
@@ -143,6 +164,15 @@ function table(doc, y, headers, widths, rows, aligns) {
       y = 20;
       head();
     }
+    if (!Array.isArray(r)) {
+      // A group heading: shaded, its name on the left and its subtotal on the right.
+      doc.setFillColor(238, 242, 255).rect(x0, y - 4.5, 180, 7, 'F');
+      doc.setFont('helvetica', 'bold').setFontSize(9).text(clean(r.label), x0 + 2, y);
+      doc.text(clean(r.total), x0 + 178, y, { align: 'right' });
+      doc.setFont('helvetica', 'normal');
+      y += 7;
+      continue;
+    }
     let x = x0;
     r.forEach((c, i) => {
       const txt = doc.splitTextToSize(clean(c), widths[i] - 4)[0] ?? '';
@@ -190,7 +220,7 @@ export async function supplierInvoicePdf(inv) {
     56,
     [dt('supplierInvoices.product'), dt('supplierInvoices.reference'), dt('supplierInvoices.quantity'), dt('supplierInvoices.unitCost'), dt('supplierInvoices.lineTotal')],
     [70, 35, 15, 30, 30],
-    invoiceRows(inv).map((r) => [r.name, r.ref, String(r.qty), m(r.unit), m(r.total)]),
+    invoiceRows(inv, dt, docLocale()).map((r) => (r.group ? { label: r.label, total: r.total == null ? '' : m(r.total) } : [r.name, r.ref, String(r.qty), m(r.unit), m(r.total)])),
     ['left', 'left', 'right', 'right', 'right'],
   );
   y += 4;
