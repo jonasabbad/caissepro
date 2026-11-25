@@ -10,8 +10,9 @@ import { resolveStoreId } from '../lib/tenant.js';
 import { isAllowedImageUrl, removeUpload } from '../lib/uploads.js';
 import { learnTac, lookupTac } from '../lib/tac.js';
 import { learnModelBarcode } from './scan.js';
-import { purchaseFields, resolvePurchase, sourceOf } from '../lib/purchaseSource.js';
+import { lockPurchase, purchaseFields, recordSupplierPurchase, resolvePurchase, sourceOf } from '../lib/purchaseSource.js';
 import { canonicalName, nameKey } from '../lib/deviceNames.js';
+import { lockOrder, orderInvoices } from '../lib/orderMoney.js';
 
 const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
@@ -97,6 +98,25 @@ async function assertUniqueImei(tenantId: string, imei: string | null | undefine
   if (!imei) return;
   const clash = await prisma.soldUnit.findFirst({ where: { tenantId, imei, ...(exceptId ? { id: { not: exceptId } } : {}) } });
   if (clash) throw conflict(`Device with IMEI ${imei} already exists`);
+}
+
+/**
+ * Undoes the purchase of a device added with a supplier source, before deleting it: its line leaves the order and its
+ * cost leaves the order total and left to pay; an order left without lines is cancelled. Refused once the purchase is
+ * invoiced or paid beyond what would remain (the supplier transaction is then settled; correct it from the order).
+ */
+async function removePurchaseLine(tx: Prisma.TransactionClient, tenantId: string, unit: { id: string; supplierOrderId: string | null }) {
+  await lockOrder(tx, unit.supplierOrderId!);
+  const order = await tx.supplierOrder.findFirst({ where: { id: unit.supplierOrderId!, tenantId }, include: { items: true } });
+  const line = order?.items.find((i) => i.quantityOrdered === 1 && (i.unitDetails ?? '').includes(unit.id));
+  if (!order || !line) return;
+  if ((await orderInvoices(tenantId, [order.id], tx)).has(order.id)) throw badRequest('Cet appareil fait partie d’un achat déjà facturé : il ne peut pas être supprimé');
+  const total = r2(num(order.totalAmount) - num(line.totalCost));
+  const paid = num(order.amountPaid);
+  if (paid > total) throw badRequest('Cet appareil fait partie d’un achat déjà payé : il ne peut pas être supprimé');
+  await tx.supplierOrderItem.delete({ where: { id: line.id } });
+  const empty = order.items.length === 1;
+  await tx.supplierOrder.update({ where: { id: order.id }, data: { totalAmount: total, amountRemaining: r2(total - paid), ...(empty ? { status: 'cancelled' } : {}) } });
 }
 
 export async function createUnit(
@@ -337,11 +357,15 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     checkImage(req.auth.tenantId, input.imageUrl);
     await assertUniqueImei(req.auth.tenantId, input.imei);
     const storeId = await resolveStoreId(req.auth.tenantId, req.auth.storeId);
-    const purchase = await resolvePurchase(req.auth.tenantId, input);
+    const { data: purchase, record } = await resolvePurchase(req.auth.tenantId, input);
     const unit = await prisma.$transaction(async (tx) => {
-      const { boxBarcode, purchaseSource: _s, purchaseNote: _n, purchasedAt: _d, ...rest } = input;
+      await lockPurchase(tx, record);
+      const { boxBarcode, purchaseSource: _s, purchaseNote: _n, purchasedAt: _d, supplierOrderId: _o, ...rest } = input;
       const unitInput = { ...rest, purchasePrice: purchase.purchasePrice !== undefined ? Number(purchase.purchasePrice) : rest.purchasePrice };
-      const created = await createUnit(tx, { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId }, unitInput, purchase);
+      const ctx = { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId };
+      let created = await createUnit(tx, ctx, unitInput, purchase);
+      // Supplier: recorded as a real purchase (supplier order line, total, left to pay).
+      if (record) created = await recordSupplierPurchase(tx, ctx, created, record);
       await learnModelBarcode(tx, req.auth.tenantId, boxBarcode, created);
       return created;
     });
@@ -355,7 +379,8 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const input = unitSchema.partial().parse(req.body);
     checkImage(req.auth.tenantId, input.imageUrl);
     await assertUniqueImei(req.auth.tenantId, input.imei, existing.id);
-    const { purchasePrice: forcedPrice, ...purchaseData } = await resolvePurchase(req.auth.tenantId, input, existing);
+    const { data: resolved, record } = await resolvePurchase(req.auth.tenantId, input, existing);
+    const { purchasePrice: forcedPrice, ...purchaseData } = resolved;
     const purchase = forcedPrice !== undefined ? Number(forcedPrice) : (input.purchasePrice ?? num(existing.purchasePrice));
     const sale = input.salePrice ?? num(existing.salePrice);
     // A changed brand / model is matched to the known spelling; an unchanged one (any case) is left as it is.
@@ -385,7 +410,10 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       profit: r2(sale - purchase - num(existing.repairCost)),
     };
     const unit = await prisma.$transaction(async (tx) => {
-      const u = await tx.soldUnit.update({ where: { id: existing.id }, data });
+      await lockPurchase(tx, record);
+      let u = await tx.soldUnit.update({ where: { id: existing.id }, data });
+      // Changed to a supplier purchase: recorded like one bought from the Add device form.
+      if (record) u = await recordSupplierPurchase(tx, { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId: existing.storeId }, u, record);
       if (input.imei !== undefined || input.brand !== undefined || input.model !== undefined) await learnTac(tx, req.auth.tenantId, u);
       return u;
     });
@@ -399,7 +427,11 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
     if (existing.soldAt) throw badRequest('Impossible de supprimer un appareil déjà vendu');
-    await prisma.soldUnit.delete({ where: { id: existing.id } });
+    await prisma.$transaction(async (tx) => {
+      // Bought from the Add device form (its own line in a supplier purchase): the purchase line goes with it.
+      if (existing.purchaseSource === 'supplier' && existing.supplierOrderId) await removePurchaseLine(tx, req.auth.tenantId, existing);
+      await tx.soldUnit.delete({ where: { id: existing.id } });
+    });
     await removeUpload(req.auth.tenantId, existing.imageUrl);
     return ok({ deleted: true });
   });

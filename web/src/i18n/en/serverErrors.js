@@ -147,5 +147,11 @@ export default {
     supplierNotFound: "Supplier not found",
     purchaseSupplierRequired: "Choose the supplier",
     purchaseReceivedWithOrder: "This device was received with its supplier order: its origin cannot be changed",
+    purchaseAddNotReceived: "Only a fully received purchase can take more devices: receive this order from its page",
+    purchaseAlreadyInvoiced: "This purchase is already invoiced: record a new purchase",
+    purchaseCostRequired: "Enter the purchase cost paid to the supplier",
+    purchaseCostLocked: "This device’s cost is part of its supplier order: it cannot be changed here",
+    deviceInInvoicedPurchase: "This device is part of a purchase that is already invoiced: it cannot be deleted",
+    deviceInPaidPurchase: "This device is part of a purchase that is already paid: it cannot be deleted",
   },
 };

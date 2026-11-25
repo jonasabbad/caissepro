@@ -149,29 +149,9 @@ const pdf = () => supplierInvoicePdf(inv.value).catch((e) => notify(apiErrorMess
         {{ t('supplierInvoices.cancelledOn', { date: shortDay(inv.cancelledAt) }) }}<template v-if="inv.cancelReason"> — {{ inv.cancelReason }}</template>
       </p>
 
-      <!-- Amounts -->
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div class="card p-4">
-          <p class="text-sm text-gray-500">{{ t('supplierInvoices.totalAmount') }}</p>
-          <p class="mt-1 text-2xl font-bold text-gray-900">{{ formatCurrency(inv.total) }}</p>
-        </div>
-        <div class="card p-4">
-          <p class="text-sm text-gray-500">{{ t('supplierInvoices.paid') }}</p>
-          <p class="mt-1 text-2xl font-bold text-success-700">{{ formatCurrency(inv.amountPaid) }}</p>
-        </div>
-        <div class="card p-4">
-          <p class="text-sm text-gray-500">{{ t('supplierInvoices.remaining') }}</p>
-          <p :class="['mt-1 text-2xl font-bold', confirmed && inv.remaining > 0 ? 'text-danger-600' : 'text-gray-900']">{{ formatCurrency(inv.status === 'cancelled' ? 0 : inv.remaining) }}</p>
-        </div>
-        <div class="card p-4">
-          <p class="text-sm text-gray-500">{{ t('supplierInvoices.dueDate') }}</p>
-          <p :class="['mt-1 text-lg font-bold', inv.overdue ? 'text-amber-700' : 'text-gray-900']">{{ inv.dueDate ? shortDay(inv.dueDate) : '—' }}</p>
-          <p v-if="inv.overdue" class="text-xs font-medium text-amber-700">{{ t('supplierInvoices.daysLate', { n: daysLate(inv.dueDate) }) }}</p>
-        </div>
-      </div>
-
       <div class="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_22rem]">
-        <!-- Lines + receiving -->
+        <div class="min-w-0 space-y-6">
+        <!-- The one purchased-products table (phones and devices included), with the invoice's one financial summary -->
         <div class="card overflow-hidden">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 p-4">
             <h2 class="font-semibold text-gray-900">{{ t('supplierInvoices.items') }}</h2>
@@ -185,6 +165,7 @@ const pdf = () => supplierInvoicePdf(inv.value).catch((e) => notify(apiErrorMess
               <thead class="bg-gray-50">
                 <tr>
                   <th class="px-4 py-2 text-start font-medium text-gray-500">{{ t('supplierInvoices.product') }}</th>
+                  <th class="px-4 py-2 text-start font-medium text-gray-500">{{ t('supplierInvoices.reference') }}</th>
                   <th class="px-4 py-2 text-end font-medium text-gray-500">{{ t('supplierInvoices.quantity') }}</th>
                   <th class="px-4 py-2 text-end font-medium text-gray-500">{{ t('supplierInvoices.unitCost') }}</th>
                   <th class="px-4 py-2 text-end font-medium text-gray-500">{{ t('supplierInvoices.lineTotal') }}</th>
@@ -197,8 +178,8 @@ const pdf = () => supplierInvoicePdf(inv.value).catch((e) => notify(apiErrorMess
                   <td class="px-4 py-3">
                     <RouterLink v-if="i.productId" :to="`/app/products/${i.productId}`" class="font-medium text-gray-900 hover:underline">{{ i.productName }}</RouterLink>
                     <span v-else class="font-medium text-gray-900">{{ i.productName }} <span v-if="!inv.supplierOrderId" class="ms-1 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700">{{ t('supplierInvoices.newProduct') }}</span></span>
-                    <p v-if="i.reference" class="font-mono text-xs text-gray-500">{{ i.reference }}</p>
                   </td>
+                  <td class="px-4 py-3 font-mono text-xs text-gray-600" dir="ltr">{{ i.reference || '—' }}</td>
                   <td class="px-4 py-3 text-end">{{ i.quantity }}</td>
                   <td class="whitespace-nowrap px-4 py-3 text-end">{{ formatCurrency(i.unitCost) }}</td>
                   <td class="whitespace-nowrap px-4 py-3 text-end font-semibold">{{ formatCurrency(i.lineTotal) }}</td>
@@ -225,19 +206,35 @@ const pdf = () => supplierInvoicePdf(inv.value).catch((e) => notify(apiErrorMess
               <button class="btn-primary inline-flex items-center gap-2" :disabled="busy" @click="receiveAll"><InboxArrowDownIcon class="h-5 w-5" /> {{ t('supplierInvoices.receiveAll') }}</button>
             </div>
           </div>
-          <div class="space-y-1 border-t border-gray-100 p-4 text-sm">
-            <div class="flex justify-between"><span class="text-gray-600">{{ t('supplierInvoices.subtotal') }}</span><span>{{ formatCurrency(inv.subtotal) }}</span></div>
-            <div v-if="Number(inv.discount)" class="flex justify-between"><span class="text-gray-600">{{ t('supplierInvoices.discount') }}</span><span>{{ formatCurrency(inv.discount, 'DH', '−') }}</span></div>
-            <div v-if="Number(inv.taxAmount)" class="flex justify-between"><span class="text-gray-600">{{ t('supplierInvoices.tax') }} ({{ Number(inv.taxRate) }}%)</span><span>{{ formatCurrency(inv.taxAmount) }}</span></div>
-            <div v-if="Number(inv.extraCharges)" class="flex justify-between"><span class="text-gray-600">{{ inv.extraChargesLabel || t('supplierInvoices.extraCharges') }}</span><span>{{ formatCurrency(inv.extraCharges) }}</span></div>
-            <div class="flex justify-between border-t border-gray-200 pt-2 text-base font-bold"><span>{{ t('supplierInvoices.total') }}</span><span>{{ formatCurrency(inv.total) }}</span></div>
-          </div>
+          <!-- Financial summary: the only place the invoice's amounts appear -->
+          <dl class="ms-auto w-full max-w-sm space-y-1.5 border-t border-gray-100 p-4 text-sm tabular-nums" :aria-label="t('supplierInvoices.summary')">
+            <div class="flex justify-between gap-4"><dt class="text-gray-600">{{ t('supplierInvoices.subtotal') }}</dt><dd>{{ formatCurrency(inv.subtotal) }}</dd></div>
+            <div v-if="Number(inv.discount)" class="flex justify-between gap-4"><dt class="text-gray-600">{{ t('supplierInvoices.discount') }}</dt><dd>{{ formatCurrency(inv.discount, 'DH', '−') }}</dd></div>
+            <div v-if="Number(inv.taxAmount)" class="flex justify-between gap-4"><dt class="text-gray-600">{{ t('supplierInvoices.tax') }} ({{ Number(inv.taxRate) }}%)</dt><dd>{{ formatCurrency(inv.taxAmount) }}</dd></div>
+            <div v-if="Number(inv.extraCharges)" class="flex justify-between gap-4"><dt class="text-gray-600">{{ inv.extraChargesLabel || t('supplierInvoices.extraCharges') }}</dt><dd>{{ formatCurrency(inv.extraCharges) }}</dd></div>
+            <div class="flex justify-between gap-4 border-t border-gray-200 pt-2 text-base font-bold text-gray-900"><dt>{{ t('supplierInvoices.total') }}</dt><dd>{{ formatCurrency(inv.total) }}</dd></div>
+            <div class="flex justify-between gap-4"><dt class="text-gray-600">{{ t('supplierInvoices.paid') }}</dt><dd class="text-success-700">{{ formatCurrency(inv.amountPaid) }}</dd></div>
+            <div class="flex justify-between gap-4 rounded-lg bg-gray-50 px-3 py-2 text-base font-bold">
+              <dt>{{ t('supplierInvoices.remaining') }}</dt>
+              <dd :class="confirmed && inv.remaining > 0 ? 'text-danger-600' : 'text-gray-900'">{{ formatCurrency(inv.status === 'cancelled' ? 0 : inv.remaining) }}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Phones and devices of the order: identification only, their costs are the product lines above -->
+        <InvoiceDevicesList v-if="inv.devices?.length" :devices="inv.devices" />
         </div>
 
         <!-- Details + payments -->
         <div class="space-y-6">
           <div class="card space-y-2 p-4 text-sm">
             <div class="flex justify-between gap-3"><span class="text-gray-500">{{ t('supplierInvoices.invoiceDate') }}</span><span>{{ shortDay(inv.invoiceDate) }}</span></div>
+            <div class="flex justify-between gap-3">
+              <span class="text-gray-500">{{ t('supplierInvoices.dueDate') }}</span>
+              <span :class="['text-end', inv.overdue && 'font-medium text-amber-700']">
+                {{ inv.dueDate ? shortDay(inv.dueDate) : '—' }}<template v-if="inv.overdue"> · {{ t('supplierInvoices.daysLate', { n: daysLate(inv.dueDate) }) }}</template>
+              </span>
+            </div>
             <div v-if="inv.paymentTerms" class="flex justify-between gap-3"><span class="text-gray-500">{{ t('supplierInvoices.paymentTerms') }}</span><span class="text-end">{{ inv.paymentTerms }}</span></div>
             <div v-if="inv.supplier?.phone" class="flex justify-between gap-3"><span class="text-gray-500">{{ t('suppliers.phone') }}</span><span dir="ltr">{{ inv.supplier.phone }}</span></div>
             <div v-if="inv.supplier?.contactName" class="flex justify-between gap-3"><span class="text-gray-500">{{ t('supplierInvoices.contact') }}</span><span>{{ inv.supplier.contactName }}</span></div>
@@ -268,9 +265,6 @@ const pdf = () => supplierInvoicePdf(inv.value).catch((e) => notify(apiErrorMess
           </div>
         </div>
       </div>
-
-      <!-- Phones and devices of the order, all on this one invoice -->
-      <InvoiceDevicesList v-if="inv.devices?.length" :devices="inv.devices" />
     </template>
 
     <!-- Payment -->

@@ -15,12 +15,15 @@ function invoiceRows(inv) {
   return inv.items.map((i) => ({ name: i.productName, ref: i.reference || '', qty: i.quantity, unit: Number(i.unitCost), total: Number(i.lineTotal) }));
 }
 
-/** The phones and devices bought on the invoice's supplier order: name and specs, IMEI or serial, cost. */
-function deviceRows(inv) {
+/**
+ * The phones and devices bought on the invoice's supplier order, for identification only: model, IMEI or serial,
+ * specifications. Their costs are already the invoice's product lines, so no amount is repeated.
+ */
+function deviceRows(inv, tr) {
   return (inv.devices || []).map((d) => ({
-    name: [[d.brand, d.model].filter(Boolean).join(' '), [d.storage, d.ram, d.color].filter(Boolean).join(' · ')].filter(Boolean).join(' — '),
+    name: [[d.brand, d.model].filter(Boolean).join(' '), d.onInvoiceLines === false ? `(${tr('supplierInvoices.devices.notOnLines')})` : ''].filter(Boolean).join(' '),
     code: d.imei || d.serialNumber || '',
-    cost: Number(d.purchasePrice || 0),
+    specs: [d.storage, d.ram, d.color].filter(Boolean).join(' · '),
   }));
 }
 
@@ -39,6 +42,8 @@ const CSS = `
   th{background:#1f2937;color:#fff;font-weight:600;padding:6px 8px;text-align:start} td{padding:6px 8px;border-bottom:1px solid #e5e7eb}
   .num{text-align:end;white-space:nowrap;unicode-bidi:isolate;direction:ltr} .tot{width:320px;margin-inline-start:auto;margin-top:12px}
   .tot td{border:none;padding:3px 8px} .grand td{font-weight:700;font-size:14px;border-top:2px solid #111} .late{color:#b45309;font-weight:600}
+  h3{font-size:13px;margin:18px 0 0} .lite th{background:#f4f4f5;color:#374151} .code{font-family:ui-monospace,Consolas,monospace;direction:ltr;unicode-bidi:isolate}
+  tr{page-break-inside:avoid}
   @page{size:A4;margin:12mm}`;
 
 function htmlPage(title, body) {
@@ -57,10 +62,10 @@ export function printSupplierInvoice(inv, company = {}) {
   const tots = totalsRows(inv, t).map(([l, v]) => `<tr><td>${escapeHtml(l)}</td><td class="num">${m(v)}</td></tr>`).join('');
   const pays = (inv.payments || [])
     .filter((p) => !p.voidedAt)
-    .map((p) => `<tr><td class="num">${dayOf(p.paidAt, loc)}</td><td>${escapeHtml(t(`supplierInvoices.methods.${p.method}`))}${p.reference ? ` · ${escapeHtml(p.reference)}` : ''}</td><td class="num">${m(p.amount)}</td></tr>`)
+    .map((p) => `<tr><td>${dayOf(p.paidAt, loc)}</td><td>${escapeHtml(t(`supplierInvoices.methods.${p.method}`))}${p.reference ? ` · ${escapeHtml(p.reference)}` : ''}</td><td class="num">${m(p.amount)}</td></tr>`)
     .join('');
-  const devs = deviceRows(inv)
-    .map((d) => `<tr><td>${escapeHtml(d.name)}</td><td class="num">${escapeHtml(d.code)}</td><td class="num">${m(d.cost)}</td></tr>`)
+  const devs = deviceRows(inv, t)
+    .map((d) => `<tr><td>${escapeHtml(d.name)}</td><td><span class="code">${escapeHtml(d.code)}</span></td><td>${escapeHtml(d.specs)}</td></tr>`)
     .join('');
   const body = `
     <div class="row"><div><h1>${escapeHtml(t('supplierInvoices.docTitle'))}</h1>
@@ -77,8 +82,8 @@ export function printSupplierInvoice(inv, company = {}) {
     <table class="tot"><tbody>${tots}<tr class="grand"><td>${escapeHtml(t('supplierInvoices.total'))}</td><td class="num">${m(inv.total)}</td></tr>
       <tr><td>${escapeHtml(t('supplierInvoices.paid'))}</td><td class="num">${m(inv.amountPaid)}</td></tr>
       <tr><td><b>${escapeHtml(t('supplierInvoices.remaining'))}</b></td><td class="num"><b>${m(inv.status === 'cancelled' ? 0 : inv.remaining)}</b></td></tr></tbody></table>
-    ${pays ? `<h3>${escapeHtml(t('supplierInvoices.paymentHistory'))}</h3><table><tbody>${pays}</tbody></table>` : ''}
-    ${devs ? `<h3>${escapeHtml(t('supplierInvoices.devices.title'))} (${(inv.devices || []).length})</h3><table><thead><tr><th>${escapeHtml(t('supplierInvoices.devices.device'))}</th><th class="num">${escapeHtml(t('supplierInvoices.devices.code'))}</th><th class="num">${escapeHtml(t('supplierInvoices.devices.cost'))}</th></tr></thead><tbody>${devs}</tbody></table>` : ''}
+    ${devs ? `<h3>${escapeHtml(t('supplierInvoices.devices.title'))} (${(inv.devices || []).length})</h3><table class="lite"><thead><tr><th>${escapeHtml(t('supplierInvoices.devices.device'))}</th><th>${escapeHtml(t('supplierInvoices.devices.code'))}</th><th>${escapeHtml(t('supplierInvoices.devices.specs'))}</th></tr></thead><tbody>${devs}</tbody></table>` : ''}
+    ${pays ? `<h3>${escapeHtml(t('supplierInvoices.paymentHistory'))}</h3><table class="lite"><thead><tr><th>${escapeHtml(t('supplierInvoices.paymentDate'))}</th><th>${escapeHtml(t('supplierInvoices.method'))}</th><th class="num">${escapeHtml(t('supplierInvoices.amount'))}</th></tr></thead><tbody>${pays}</tbody></table>` : ''}
     ${inv.paymentTerms ? `<p><b>${escapeHtml(t('supplierInvoices.paymentTerms'))} :</b> ${escapeHtml(inv.paymentTerms)}</p>` : ''}
     ${inv.notes ? `<p><b>${escapeHtml(t('supplierInvoices.notes'))} :</b> ${escapeHtml(inv.notes)}</p>` : ''}`;
   printHtmlDocument(htmlPage(inv.number, body));
@@ -195,17 +200,20 @@ export async function supplierInvoicePdf(inv) {
     [dt('supplierInvoices.paid'), m(inv.amountPaid)],
     [dt('supplierInvoices.remaining'), m(inv.status === 'cancelled' ? 0 : inv.remaining), true],
   ]);
+  const heading = (text) => {
+    y += 4;
+    if (y > 265) (doc.addPage(), (y = 20));
+    doc.setFont('helvetica', 'bold').setFontSize(11).text(clean(text), 15, y);
+  };
+  const devs = deviceRows(inv, dt);
+  if (devs.length) {
+    heading(`${dt('supplierInvoices.devices.title')} (${devs.length})`);
+    y = table(doc, y + 7, [dt('supplierInvoices.devices.device'), dt('supplierInvoices.devices.code'), dt('supplierInvoices.devices.specs')], [70, 50, 60], devs.map((d) => [d.name, d.code, d.specs]), ['left', 'left', 'left']);
+  }
   const pays = (inv.payments || []).filter((p) => !p.voidedAt);
   if (pays.length) {
-    y += 4;
-    doc.setFont('helvetica', 'bold').setFontSize(11).text(dt('supplierInvoices.paymentHistory'), 15, y);
+    heading(dt('supplierInvoices.paymentHistory'));
     y = table(doc, y + 7, [dt('supplierInvoices.paymentDate'), dt('supplierInvoices.method'), dt('supplierInvoices.amount')], [40, 100, 40], pays.map((p) => [dayOf(p.paidAt, loc), `${dt(`supplierInvoices.methods.${p.method}`)}${p.reference ? ` · ${p.reference}` : ''}`, m(p.amount)]), ['left', 'left', 'right']);
-  }
-  const devs = deviceRows(inv);
-  if (devs.length) {
-    y += 4;
-    doc.setFont('helvetica', 'bold').setFontSize(11).text(clean(`${dt('supplierInvoices.devices.title')} (${devs.length})`), 15, y);
-    y = table(doc, y + 7, [dt('supplierInvoices.devices.device'), dt('supplierInvoices.devices.code'), dt('supplierInvoices.devices.cost')], [95, 55, 30], devs.map((d) => [d.name, d.code, m(d.cost)]), ['left', 'left', 'right']);
   }
   doc.setFont('helvetica', 'normal').setFontSize(9);
   if (inv.paymentTerms) (doc.text(clean(`${dt('supplierInvoices.paymentTerms')} : ${inv.paymentTerms}`), 15, y + 6), (y += 6));

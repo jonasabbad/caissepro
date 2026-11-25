@@ -149,5 +149,11 @@ export default {
     supplierNotFound: "Fournisseur introuvable",
     purchaseSupplierRequired: "Choisissez le fournisseur",
     purchaseReceivedWithOrder: "Cet appareil a été reçu avec sa commande fournisseur : son origine ne peut pas être changée",
+    purchaseAddNotReceived: "Seul un achat entièrement réceptionné peut recevoir d’autres appareils : réceptionnez cette commande depuis sa page",
+    purchaseAlreadyInvoiced: "Cet achat est déjà facturé : enregistrez un nouvel achat",
+    purchaseCostRequired: "Indiquez le coût d’achat payé au fournisseur",
+    purchaseCostLocked: "Le coût de cet appareil fait partie de sa commande fournisseur : il ne peut pas être modifié ici",
+    deviceInInvoicedPurchase: "Cet appareil fait partie d’un achat déjà facturé : il ne peut pas être supprimé",
+    deviceInPaidPurchase: "Cet appareil fait partie d’un achat déjà payé : il ne peut pas être supprimé",
   },
 };

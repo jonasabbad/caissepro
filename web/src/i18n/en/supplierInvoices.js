@@ -18,13 +18,15 @@ export default {
   },
   supplierInvoices: {
     orderRef: "Order",
+    summary: "Summary",
     devices: {
       title: "Phones and devices on this invoice",
-      hint: "Each keeps its own IMEI or serial number and cost; all are on this invoice.",
+      hint: "For identification and traceability; their costs are in the invoice lines.",
       device: "Device",
       code: "IMEI / Serial number",
-      cost: "Purchase cost",
-      totalCost: "Total cost of the devices",
+      specs: "Specifications",
+      notOnLines: "Not in the invoice lines",
+      notOnLinesHint: "This device is only linked to the order: its cost is not part of this invoice total.",
       inStock: "In stock",
       sold: "Sold",
     },

@@ -84,9 +84,12 @@ async function load(tenantId: string, id: string, tx: Tx | typeof prisma = prism
 }
 
 async function present(inv: Loaded) {
-  const [order, devices] = inv.supplierOrderId
+  const [order, units] = inv.supplierOrderId
     ? await Promise.all([
-        prisma.supplierOrder.findUnique({ where: { id: inv.supplierOrderId }, select: { id: true, orderNumber: true, status: true, orderedAt: true } }),
+        prisma.supplierOrder.findUnique({
+          where: { id: inv.supplierOrderId },
+          select: { id: true, orderNumber: true, status: true, orderedAt: true, items: { select: { unitDetails: true } } },
+        }),
         // The phones and devices bought on this order: each keeps its own IMEI / serial and cost, all on this invoice.
         prisma.soldUnit.findMany({
           where: { tenantId: inv.tenantId, supplierOrderId: inv.supplierOrderId },
@@ -95,7 +98,12 @@ async function present(inv: Loaded) {
         }),
       ])
     : [null, []];
-  return serialize({ ...inv, ...invoiceState(inv), supplierOrder: order, devices });
+  // A device counts in the invoice total only through its order line. Devices only linked to the order (older links,
+  // made before a linked device became a line of its purchase) are flagged so the invoice never hides that gap.
+  const lineText = (order?.items ?? []).map((i) => (typeof i.unitDetails === 'string' ? i.unitDetails : JSON.stringify(i.unitDetails ?? ''))).join('\n');
+  const devices = units.map((u) => ({ ...u, onInvoiceLines: lineText.includes(u.id) }));
+  const supplierOrder = order && { id: order.id, orderNumber: order.orderNumber, status: order.status, orderedAt: order.orderedAt };
+  return serialize({ ...inv, ...invoiceState(inv), supplierOrder, devices });
 }
 
 /** FF-2026-0001, numbered per business and per year. */

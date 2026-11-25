@@ -89,17 +89,21 @@ const lockedOrder = ref(null);
 // Same query as the Purchase information card (shared cache): gives the linked order's number.
 const { data: purchaseInfo } = useQuery({ queryKey: ['device-purchase', unitId], queryFn: () => soldUnitsApi.purchase(unitId.value), enabled: isEdit });
 const lockedOrderNumber = computed(() => purchaseInfo.value?.order?.orderNumber || '');
-// The chosen supplier's orders that can be linked (submitted or received; not drafts or cancelled ones).
+// Supplier source = a real purchase. This device goes into a new purchase (a received supplier order), or into one of
+// the supplier's received purchases not invoiced yet (devices bought together); its cost is added to what is owed.
 const supplierIdForOrders = computed(() => (bySupplier.value && !lockedOrder.value ? details.value.supplierId : ''));
-const { data: supplierOrders } = useQuery({
+const { data: supplierOrders, refetch: refetchSupplierOrders } = useQuery({
   queryKey: ['supplier-orders-of', supplierIdForOrders],
   queryFn: () => suppliersApi.getOrders(supplierIdForOrders.value),
   enabled: computed(() => !!supplierIdForOrders.value),
 });
 const orderOptions = computed(() =>
   (supplierOrders.value || [])
-    .filter((o) => o.status !== 'draft' && o.status !== 'cancelled')
-    .map((o) => ({ value: o.id, label: `${o.orderNumber} · ${new Date(o.receivedAt || o.orderedAt).toLocaleDateString()}` })),
+    .filter((o) => o.status === 'received' && !o.invoice)
+    .map((o) => ({
+      value: o.id,
+      label: `${o.orderNumber} · ${new Date(o.receivedAt || o.orderedAt).toLocaleDateString()} · ${t('soldUnits.purchaseSource.devices', { n: o.items?.length ?? 0 }, o.items?.length ?? 0)} · ${formatCurrency(Number(o.totalAmount))}`,
+    })),
 );
 // Another supplier: an order of the previous one no longer applies.
 watch(
@@ -260,15 +264,27 @@ function validate() {
   if (details.value.salePrice <= 0) e.salePrice = t('validation.positive');
   else if (costRecorded.value && details.value.salePrice < details.value.purchasePrice) e.salePrice = t('validation.priceTooLow');
   if (bySupplier.value && !lockedOrder.value && !details.value.supplierId) e.supplierId = t('soldUnits.purchaseSource.supplierRequired');
+  if (bySupplier.value && !lockedOrder.value && !(details.value.purchasePrice > 0)) e.purchasePrice = t('soldUnits.purchaseSource.costRequired');
   errors.value = e;
   return Object.keys(e).length === 0;
 }
 
 const saveMutation = useMutation({
   mutationFn: (payload) => (isEdit.value ? soldUnitsApi.update(unitId.value, payload) : soldUnitsApi.create(payload)),
-  onSuccess: () => {
+  onSuccess: async (saved) => {
     queryClient.invalidateQueries({ queryKey: ['sold-units'] });
     queryClient.invalidateQueries({ queryKey: ['device-purchase'] });
+    queryClient.invalidateQueries({ queryKey: ['supplier-orders'] });
+    queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    // A new device bought from a supplier: show its purchase, and let more devices be added to it.
+    if (!isEdit.value && saved?.supplierOrderId && details.value.purchaseSource === 'supplier') {
+      const orders = (await refetchSupplierOrders()).data || [];
+      const o = orders.find((x) => x.id === saved.supplierOrderId);
+      recorded.value = o
+        ? { id: o.id, orderNumber: o.orderNumber, count: o.items?.length ?? 1, total: Number(o.totalAmount), remaining: Number(o.amountRemaining) }
+        : { id: saved.supplierOrderId, orderNumber: '', count: 1, total: Number(saved.purchasePrice), remaining: Number(saved.purchasePrice) };
+      return;
+    }
     toast.value = { show: true, message: isEdit.value ? t('soldUnits.updateSuccess') : t('soldUnits.createSuccess'), type: 'success' };
     setTimeout(() => router.push('/app/sold-units'), 1000);
   },
@@ -276,6 +292,45 @@ const saveMutation = useMutation({
     if (e.response?.data?.errors) errors.value = e.response.data.errors;
     toast.value = { show: true, message: e.response?.data?.message || t('common.error'), type: 'error' };
   },
+});
+
+// The purchase just recorded (new device, supplier source): { id, orderNumber, count, total, remaining }.
+const recorded = ref(null);
+const DEVICE_TYPES = ['phone', 'tablet', 'laptop', 'macbook', 'watch'];
+/**
+ * Same supplier purchase, next device — of the same type or another one (phones, tablets, laptops… bought together go
+ * in one purchase): the form is emptied except the supplier and that purchase (and the brand for the same type).
+ */
+function addAnotherToPurchase(type = deviceType.value) {
+  const r = recorded.value;
+  const sameType = type === deviceType.value;
+  if (!sameType) router.replace({ query: { ...route.query, type } });
+  device.value = { brand: sameType ? device.value.brand : '', model: '', storage: '', ram: '', color: '', condition: device.value.condition };
+  details.value = {
+    ...details.value,
+    imei: '',
+    serialNumber: '',
+    batteryHealth: 100,
+    chargeCycles: undefined,
+    notes: '',
+    imageUrl: '',
+    boxBarcode: '',
+    supplierOrderId: r.id,
+    purchasedAt: '',
+  };
+  errors.value = {};
+  tac.value = { status: 'idle', device: null, code: '', reason: '' };
+  box.value = { status: 'idle', model: null };
+  recorded.value = null;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (type === 'phone') setTimeout(() => imeiInput.value?.focus(), 50);
+}
+// Opened from a purchase ("Add a device to this purchase"): supplier source, that supplier and purchase.
+onMounted(() => {
+  if (isEdit.value || typeof route.query.supplier !== 'string') return;
+  details.value.purchaseSource = 'supplier';
+  details.value.supplierId = route.query.supplier;
+  if (typeof route.query.purchase === 'string') details.value.supplierOrderId = route.query.purchase;
 });
 
 function purchasePayload() {
@@ -476,8 +531,16 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
           <div class="grid grid-cols-2 gap-4">
             <div v-if="costRecorded">
               <label class="label">{{ t('soldUnits.purchasePrice') }} *</label>
-              <input v-model.number="details.purchasePrice" type="number" step="1" min="0" :class="['input', { 'input-error': errors.purchasePrice }]" />
+              <input
+                v-model.number="details.purchasePrice"
+                type="number"
+                step="1"
+                min="0"
+                :disabled="!!lockedOrder"
+                :class="['input', { 'input-error': errors.purchasePrice }]"
+              />
               <p v-if="errors.purchasePrice" class="mt-1 text-sm text-danger-600">{{ errors.purchasePrice }}</p>
+              <p v-else-if="lockedOrder" class="mt-1 text-xs text-gray-500">{{ t('soldUnits.purchaseSource.costLocked') }}</p>
             </div>
             <div>
               <label class="label">{{ t('soldUnits.salePrice') }} *</label>
@@ -496,7 +559,7 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
           </div>
         </div>
 
-        <!-- Purchase source: supplier (optionally one of its orders), another source, or not recorded. Never required. -->
+        <!-- Purchase source: supplier (a real purchase: new, or added to one of its purchases), another source, or not recorded. -->
         <div class="card space-y-4 p-6">
           <h2 :class="section">{{ t('soldUnits.purchaseSource.title') }}</h2>
           <p v-if="lockedOrder" class="rounded-lg bg-gray-50 p-3 text-sm text-gray-600">{{ t('soldUnits.purchaseSource.locked', { order: lockedOrderNumber }) }}</p>
@@ -522,10 +585,11 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
                 <p v-if="errors.supplierId" class="mt-1 text-sm text-danger-600">{{ errors.supplierId }}</p>
               </div>
               <div v-if="details.supplierId">
-                <label class="label">{{ t('soldUnits.purchaseSource.order') }} <span class="font-normal text-gray-400">({{ t('common.optional') }})</span></label>
+                <label class="label">{{ t('soldUnits.purchaseSource.order') }}</label>
                 <SearchableSelect v-if="orderOptions.length" v-model="details.supplierOrderId" :options="orderOptions" :placeholder="t('soldUnits.purchaseSource.orderNone')" />
-                <p v-else class="text-sm text-gray-500">{{ t('soldUnits.purchaseSource.noOrders') }}</p>
-                <p v-if="details.supplierOrderId" class="mt-1 text-xs text-gray-500">{{ t('soldUnits.purchaseSource.orderHint') }}</p>
+                <p class="mt-1 text-xs text-gray-500">
+                  {{ details.supplierOrderId ? t('soldUnits.purchaseSource.orderHint') : t('soldUnits.purchaseSource.newPurchaseHint') }}
+                </p>
               </div>
             </template>
 
@@ -591,7 +655,37 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
         </div>
       </div>
 
-      <div class="flex items-center justify-end gap-4 pt-4 lg:col-span-2">
+      <div v-if="recorded" class="card border-success-200 bg-success-50 p-4 lg:col-span-2" role="status">
+        <p class="font-medium text-gray-900">{{ t('soldUnits.purchaseSource.recordedTitle', { order: recorded.orderNumber }) }}</p>
+        <p class="mt-1 text-sm text-gray-700">
+          {{
+            t('soldUnits.purchaseSource.recordedSummary', {
+              devices: t('soldUnits.purchaseSource.devices', { n: recorded.count }, recorded.count),
+              total: formatCurrency(recorded.total),
+              remaining: formatCurrency(recorded.remaining),
+            })
+          }}
+        </p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button type="button" class="btn-primary btn-sm" @click="addAnotherToPurchase()">{{ t('soldUnits.purchaseSource.addAnother') }}</button>
+          <RouterLink :to="`/app/supplier-orders/${recorded.id}`" class="btn-secondary btn-sm">{{ t('soldUnits.purchaseSource.viewPurchase') }}</RouterLink>
+          <RouterLink to="/app/sold-units" class="btn-secondary btn-sm">{{ t('soldUnits.purchaseSource.done') }}</RouterLink>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          <span class="text-gray-600">{{ t('soldUnits.purchaseSource.addOtherType') }}</span>
+          <button
+            v-for="ty in DEVICE_TYPES.filter((x) => x !== deviceType)"
+            :key="ty"
+            type="button"
+            class="rounded-md border border-gray-200 bg-white px-2.5 py-1 text-gray-700 hover:border-gray-300"
+            @click="addAnotherToPurchase(ty)"
+          >
+            {{ t(`soldUnits.deviceTypes.${ty}.name`) }}
+          </button>
+        </div>
+      </div>
+
+      <div v-else class="flex items-center justify-end gap-4 pt-4 lg:col-span-2">
         <RouterLink to="/app/sold-units" class="btn-secondary">{{ t('common.cancel') }}</RouterLink>
         <button type="submit" class="btn-primary" :disabled="saving">
           {{ saving ? (isEdit ? t('common.updating') : t('common.creating')) : isEdit ? t('common.update') : t('common.create') }}

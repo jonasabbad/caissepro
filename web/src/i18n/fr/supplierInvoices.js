@@ -18,13 +18,15 @@ export default {
   },
   supplierInvoices: {
     orderRef: "Commande",
+    summary: "Récapitulatif",
     devices: {
       title: "Téléphones et appareils de cette facture",
-      hint: "Chacun garde son IMEI ou n° de série et son coût ; tous sont sur cette facture.",
+      hint: "Pour identification et traçabilité ; leurs coûts sont dans les lignes de la facture.",
       device: "Appareil",
       code: "IMEI / N° de série",
-      cost: "Coût d’achat",
-      totalCost: "Coût total des appareils",
+      specs: "Caractéristiques",
+      notOnLines: "Hors lignes de la facture",
+      notOnLinesHint: "Cet appareil est seulement rattaché à la commande : son coût ne fait pas partie du total de cette facture.",
       inStock: "En stock",
       sold: "Vendu",
     },

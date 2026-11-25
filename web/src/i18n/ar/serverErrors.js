@@ -147,5 +147,11 @@ export default {
     supplierNotFound: "المورد غير موجود",
     purchaseSupplierRequired: "اختر المورد",
     purchaseReceivedWithOrder: "تم استلام هذا الجهاز مع طلبية المورد الخاصة به: لا يمكن تغيير مصدره",
+    purchaseAddNotReceived: "لا يمكن إضافة أجهزة إلا إلى عملية شراء مستلمة بالكامل: استلم هذه الطلبية من صفحتها",
+    purchaseAlreadyInvoiced: "تمت فوترة عملية الشراء هذه: سجّل عملية شراء جديدة",
+    purchaseCostRequired: "أدخل سعر الشراء المدفوع للمورد",
+    purchaseCostLocked: "سعر شراء هذا الجهاز جزء من طلبية المورد الخاصة به: لا يمكن تعديله هنا",
+    deviceInInvoicedPurchase: "هذا الجهاز جزء من عملية شراء تمت فوترتها: لا يمكن حذفه",
+    deviceInPaidPurchase: "هذا الجهاز جزء من عملية شراء تم دفعها: لا يمكن حذفه",
   },
 };
