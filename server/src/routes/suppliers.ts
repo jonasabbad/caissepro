@@ -24,10 +24,10 @@ const supplierSchema = z.object({
  */
 export async function supplierStats(tenantId: string, ids: string[]) {
   const balances = await supplierBalances(tenantId, ids);
-  const out = new Map<string, { orderCount: number; invoiceCount: number; totalPurchases: number; totalPaid: number; balance: number; overdue: number; overdueCount: number }>();
+  const out = new Map<string, { orderCount: number; invoiceCount: number; totalPurchases: number; totalPaid: number; balance: number; overdue: number; overdueCount: number; returnsPending: number }>();
   for (const id of ids) {
     const b = balances.get(id)!;
-    out.set(id, { orderCount: b.orderCount, invoiceCount: b.invoiceCount, totalPurchases: b.totalPurchases, totalPaid: b.totalPaid, balance: r2(-b.outstanding), overdue: b.overdue, overdueCount: b.overdueCount });
+    out.set(id, { orderCount: b.orderCount, invoiceCount: b.invoiceCount, totalPurchases: b.totalPurchases, totalPaid: b.totalPaid, balance: r2(-b.outstanding), overdue: b.overdue, overdueCount: b.overdueCount, returnsPending: b.returnsPending });
   }
   return out;
 }

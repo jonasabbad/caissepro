@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { prisma, type Tx } from './prisma.js';
-import { badRequest, notFound } from './errors.js';
+import { badRequest, conflict, notFound } from './errors.js';
 import { num, r2 } from './serialize.js';
 import { makeRef } from './refs.js';
 import { moveStock } from './stock.js';
@@ -84,6 +84,7 @@ async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput['items'
       const unit = await tx.soldUnit.findFirst({ where: { id: item.soldUnitId, tenantId } });
       if (!unit) throw notFound('Sold unit', item.soldUnitId);
       if (unit.soldAt) throw badRequest(`${unit.brand} ${unit.model} est déjà vendu`);
+      if (unit.returnedToSupplierAt) throw badRequest(`${unit.brand} ${unit.model} a été retourné au fournisseur`);
       const cost = num(unit.purchasePrice) + num(unit.repairCost);
       const total = Math.max(0, r2(item.unitPrice - (item.discount ?? 0)));
       lines.push({
@@ -403,8 +404,13 @@ export async function addTransactionPayment(auth: AuthContext, transactionId: st
   });
 }
 
+export const RETURN_REFUND_METHODS = ['cash', 'card', 'bank_transfer', 'check', 'mobile_money'] as const;
+
 export const returnSchema = z.object({
   customerId: z.string().optional().nullable(),
+  reason: z.string().trim().max(500).optional().nullable(),
+  refundMethod: z.enum(RETURN_REFUND_METHODS).default('cash'),
+  refundReference: z.string().trim().max(120).optional().nullable(),
   items: z
     .array(
       z.object({
@@ -413,62 +419,101 @@ export const returnSchema = z.object({
         productId: z.string().optional().nullable(),
         productName: z.string(),
         originalTransactionId: z.string().optional().nullable(),
-        originalAmount: z.coerce.number().min(0),
+        originalAmount: z.coerce.number().min(0).optional(),
         refundAmount: z.coerce.number().min(0),
         quantity: z.coerce.number().int().min(1).default(1),
+        // resellable: back in stock (its cost leaves the cost of sales) · damaged: a product is written off (its cost
+        // stays a cost), a phone goes back to inventory flagged defective so its IMEI history stays whole.
+        condition: z.enum(['resellable', 'damaged']).default('resellable'),
       }),
     )
     .min(1),
 });
 
-/** Customer return: goods come back into stock, phones back into inventory, the refund leaves the drawer. */
+/**
+ * Customer return, linked to the sale line it comes from. The refund is capped at what the customer paid for the
+ * returned quantity (worked out here, never taken from the request); a line can only be returned up to what was sold,
+ * and the checks are atomic so a double click never refunds twice. The original sale is kept: its lines record the
+ * returned quantity. The refund leaves the drawer only when paid in cash.
+ */
 export async function processReturn(auth: AuthContext, input: z.infer<typeof returnSchema>) {
   const storeId = await resolveStoreId(auth.tenantId, auth.storeId);
+  if (input.refundMethod !== 'cash' && input.refundMethod !== 'card' && !input.refundReference) {
+    throw badRequest('Référence requise pour ce mode de remboursement');
+  }
   return prisma.$transaction(async (tx) => {
-    const refundTotal = r2(input.items.reduce((s, i) => s + Math.min(i.refundAmount, i.originalAmount), 0));
-    const lines: { productId: string | null; soldUnitId: string | null; name: string; sku: string | null; quantity: number; refund: number; cost: number; original: string | null }[] = [];
+    type Line = { productId: string | null; soldUnitId: string | null; name: string; sku: string | null; quantity: number; refund: number; cost: number; originalTx: string | null; originalItemId: string | null; condition: 'resellable' | 'damaged' };
+    const lines: Line[] = [];
+    let customerId = input.customerId || null;
 
     for (const item of input.items) {
-      const refund = Math.min(item.refundAmount, item.originalAmount);
       if (item.soldUnitId) {
         const unit = await tx.soldUnit.findFirst({ where: { id: item.soldUnitId, tenantId: auth.tenantId } });
         if (!unit) throw notFound('Sold unit', item.soldUnitId);
-        if (!unit.soldAt) throw badRequest(`${unit.brand} ${unit.model} n'est pas vendu`);
-        await tx.soldUnit.update({
-          where: { id: unit.id },
-          data: { soldAt: null, returnedAt: new Date(), transactionId: null, customerId: null, warrantyExpiresAt: null },
+        if (!unit.soldAt || !unit.transactionId) throw badRequest(`${unit.brand} ${unit.model} n'est pas vendu`);
+        if (item.originalTransactionId && item.originalTransactionId !== unit.transactionId) throw badRequest(`${unit.brand} ${unit.model} n'a pas été vendu sur cette vente`);
+        const saleLine = await tx.transactionItem.findFirst({ where: { soldUnitId: unit.id, transactionId: unit.transactionId } });
+        // Only one return per sold device: the update applies only while it is still marked sold.
+        const note = item.condition === 'damaged' ? `Retour client défectueux${input.reason ? ` : ${input.reason}` : ''}` : null;
+        const done = await tx.soldUnit.updateMany({
+          where: { id: unit.id, soldAt: { not: null }, transactionId: unit.transactionId },
+          data: {
+            soldAt: null,
+            returnedAt: new Date(),
+            transactionId: null,
+            customerId: null,
+            warrantyExpiresAt: null,
+            ...(note && { notes: unit.notes ? `${unit.notes}\n${note}` : note }),
+          },
         });
+        if (done.count !== 1) throw conflict(`${unit.brand} ${unit.model} a déjà été retourné`);
+        if (saleLine) await tx.transactionItem.update({ where: { id: saleLine.id }, data: { returnedQuantity: 1 } });
+        const paid = saleLine ? num(saleLine.totalPrice) : num(unit.salePrice);
         const cost = num(unit.purchasePrice) + num(unit.repairCost);
-        lines.push({ productId: null, soldUnitId: unit.id, name: `${unit.brand} ${unit.model}`, sku: unit.imei || unit.serialNumber, quantity: 1, refund, cost, original: item.originalTransactionId ?? unit.transactionId });
+        customerId ??= unit.customerId;
+        lines.push({ productId: null, soldUnitId: unit.id, name: `${unit.brand} ${unit.model}`, sku: unit.imei || unit.serialNumber, quantity: 1, refund: r2(Math.min(item.refundAmount, paid)), cost, originalTx: unit.transactionId, originalItemId: saleLine?.id ?? null, condition: item.condition });
         continue;
       }
       if (!item.transactionItemId) throw badRequest('Article de vente introuvable');
       const original = await tx.transactionItem.findFirst({
-        where: { id: item.transactionItemId, transaction: { tenantId: auth.tenantId } },
+        where: { id: item.transactionItemId, soldUnitId: null, transaction: { tenantId: auth.tenantId, type: { in: ['sale', 'credit', 'exchange'] }, status: { not: 'cancelled' } } },
+        include: { transaction: { select: { customerId: true } } },
       });
       if (!original) throw notFound('Transaction item', item.transactionItemId);
       const returnable = original.quantity - original.returnedQuantity;
       if (item.quantity > returnable) throw badRequest(`Quantité retournable pour « ${original.productName} » : ${returnable}`);
-      await tx.transactionItem.update({ where: { id: original.id }, data: { returnedQuantity: original.returnedQuantity + item.quantity } });
+      // Atomic: two returns of the same line at the same moment can never exceed what was sold.
+      const done = await tx.transactionItem.updateMany({
+        where: { id: original.id, returnedQuantity: { lte: original.quantity - item.quantity } },
+        data: { returnedQuantity: { increment: item.quantity } },
+      });
+      if (done.count !== 1) throw conflict(`« ${original.productName} » a déjà été retourné`);
+      const paid = r2((num(original.totalPrice) / original.quantity) * item.quantity);
+      customerId ??= original.transaction.customerId;
       lines.push({
         productId: original.productId,
         soldUnitId: null,
         name: original.productName,
         sku: original.sku,
         quantity: item.quantity,
-        refund,
+        refund: r2(Math.min(item.refundAmount, paid)),
         cost: num(original.costPrice) * item.quantity,
-        original: original.transactionId,
+        originalTx: original.transactionId,
+        originalItemId: original.id,
+        condition: item.condition,
       });
     }
 
-    const totalCost = r2(lines.reduce((s, l) => s + l.cost, 0));
+    // A damaged product does not come back into stock: its cost is not taken back out of the cost of sales.
+    const reversedCost = (l: Line) => (l.condition === 'damaged' && !l.soldUnitId ? 0 : l.cost);
+    const refundTotal = r2(lines.reduce((s, l) => s + l.refund, 0));
+    const totalCost = r2(lines.reduce((s, l) => s + reversedCost(l), 0));
     const transaction = await tx.transaction.create({
       data: {
         tenantId: auth.tenantId,
         storeId,
         cashierId: auth.userId,
-        customerId: input.customerId || null,
+        customerId,
         transactionNumber: makeRef('RET'),
         type: 'return',
         status: 'completed',
@@ -476,9 +521,10 @@ export async function processReturn(auth: AuthContext, input: z.infer<typeof ret
         totalAmount: refundTotal,
         amountPaid: refundTotal,
         totalCost,
-        // The sale's profit is lost, but the goods are back: net effect = cost − refund.
+        // The sale's profit is lost, but the goods are back: net effect = cost taken back − refund.
         totalProfit: r2(totalCost - refundTotal),
-        originalTransactionId: lines[0]?.original ?? null,
+        originalTransactionId: lines[0]?.originalTx ?? null,
+        returnReason: input.reason || null,
         items: {
           create: lines.map((l) => ({
             productId: l.productId,
@@ -487,29 +533,24 @@ export async function processReturn(auth: AuthContext, input: z.infer<typeof ret
             sku: l.sku,
             quantity: l.quantity,
             unitPrice: r2(l.refund / l.quantity),
-            costPrice: r2(l.cost / l.quantity),
+            costPrice: r2(reversedCost(l) / l.quantity),
             totalPrice: l.refund,
-            profit: r2(l.cost - l.refund),
+            profit: r2(reversedCost(l) - l.refund),
+            originalItemId: l.originalItemId,
+            returnCondition: l.condition,
           })),
         },
-        payments: refundTotal > 0 ? { create: [{ method: 'cash', amount: refundTotal }] } : undefined,
+        payments: refundTotal > 0 ? { create: [{ method: input.refundMethod, amount: refundTotal, reference: input.refundReference || null }] } : undefined,
       },
     });
     for (const l of lines) {
-      if (l.productId) {
-        await moveStock(tx, {
-          tenantId: auth.tenantId,
-          productId: l.productId,
-          delta: l.quantity,
-          type: 'return',
-          reference: transaction.transactionNumber,
-          notes: 'Retour client',
-          storeId,
-          userId: auth.userId,
-        });
-      }
+      if (!l.productId) continue;
+      const move = { tenantId: auth.tenantId, productId: l.productId, reference: transaction.transactionNumber, storeId, userId: auth.userId };
+      await moveStock(tx, { ...move, delta: l.quantity, type: 'return', notes: 'Retour client' });
+      // Damaged: recorded coming back, then written off, so the inventory history shows both.
+      if (l.condition === 'damaged') await moveStock(tx, { ...move, delta: -l.quantity, type: 'damage', notes: `Retour client défectueux${input.reason ? ` : ${input.reason}` : ''}` });
     }
-    if (refundTotal > 0) {
+    if (refundTotal > 0 && input.refundMethod === 'cash') {
       await moveCaisse(tx, {
         tenantId: auth.tenantId,
         storeId,

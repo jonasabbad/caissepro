@@ -60,7 +60,8 @@ export default {
       "text": "Achats de la période : {total} en {n} achat(s). Ils entrent en stock et ne deviennent un coût qu’à la vente des marchandises : ils ne sont donc pas déduits ici. Les paiements fournisseurs ne sont pas des charges non plus.",
       "devices": "Téléphones et appareils",
       "products": "Autres produits",
-      "adjustment": "Remises, taxes et frais"
+      "adjustment": "Remises, taxes et frais",
+      "returns": "Retours fournisseurs"
     },
     "charts": {
       "revenueVsExpenses": "Chiffre d’affaires vs coûts et charges",
@@ -87,6 +88,7 @@ export default {
       "impact": "Effet sur le résultat",
       "totals": "Total ({n})",
       "stock": "Stock {amount}",
+      "stockOut": "Sortie de stock {amount}",
       "none": "Aucune opération",
       "pageOf": "Page {page} sur {total}"
     },
@@ -95,7 +97,8 @@ export default {
       "return": "Retour / remboursement",
       "repair": "Réparation",
       "expense": "Dépense",
-      "purchase": "Achat (stock)"
+      "purchase": "Achat (stock)",
+      "supplier_return": "Retour fournisseur (stock)"
     },
     "cats": {
       "products": "Produits",
@@ -103,7 +106,8 @@ export default {
       "mixed": "Produits + appareils",
       "repairs": "Réparations",
       "order": "Commande fournisseur",
-      "invoice": "Facture fournisseur"
+      "invoice": "Facture fournisseur",
+      "supplier_return": "Retour fournisseur"
     },
     "method": {
       "title": "Méthode de calcul",

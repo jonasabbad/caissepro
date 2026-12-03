@@ -1,5 +1,6 @@
 import { prisma } from './prisma.js';
 import { num, parseJson, r2 } from './serialize.js';
+import { balanceEffectOf, outstandingOf, type Settlement } from './supplierReturns.js';
 
 /**
  * What the business owes its suppliers. Two kinds of purchase documents carry a debt:
@@ -8,6 +9,8 @@ import { num, parseJson, r2 } from './serialize.js';
  *   and payments move to it, so the same purchase is never counted twice. While that invoice is still a draft (not
  *   counted), the order keeps its debt — it never disappears from the balance.
  * Draft and cancelled documents owe nothing.
+ * Supplier returns lower it by the value of the goods sent back, less what the supplier refunded or replaced (a credit
+ * note is that same reduction on paper). Below zero, the supplier owes us.
  */
 
 export interface SupplierBalance {
@@ -19,6 +22,8 @@ export interface SupplierBalance {
   outstanding: number;
   overdue: number;
   overdueCount: number;
+  /** Still owed to us on supplier returns (not refunded, credited or replaced yet). */
+  returnsPending: number;
 }
 
 export const startOfToday = () => {
@@ -46,7 +51,7 @@ export async function invoicedOrderIds(tenantId: string) {
 }
 
 export async function supplierBalances(tenantId: string, ids: string[]) {
-  const [invoices, orders, invoiced, orderCounts] = await Promise.all([
+  const [invoices, orders, invoiced, orderCounts, returns] = await Promise.all([
     prisma.supplierInvoice.findMany({
       where: { tenantId, supplierId: { in: ids }, status: 'confirmed' },
       select: { supplierId: true, status: true, total: true, amountPaid: true, dueDate: true },
@@ -57,9 +62,15 @@ export async function supplierBalances(tenantId: string, ids: string[]) {
     }),
     invoicedOrderIds(tenantId),
     prisma.supplierOrder.groupBy({ by: ['supplierId'], where: { tenantId, supplierId: { in: ids } }, _count: { _all: true } }),
+    prisma.supplierReturn.findMany({ where: { tenantId, supplierId: { in: ids }, status: { not: 'cancelled' } } }),
   ]);
   const out = new Map<string, SupplierBalance>();
-  for (const id of ids) out.set(id, { invoiceCount: 0, orderCount: 0, totalPurchases: 0, totalPaid: 0, outstanding: 0, overdue: 0, overdueCount: 0 });
+  for (const id of ids) out.set(id, { invoiceCount: 0, orderCount: 0, totalPurchases: 0, totalPaid: 0, outstanding: 0, overdue: 0, overdueCount: 0, returnsPending: 0 });
+  for (const r of returns) {
+    const b = out.get(r.supplierId)!;
+    b.outstanding -= balanceEffectOf(r);
+    b.returnsPending += outstandingOf(r);
+  }
   for (const inv of invoices) {
     const b = out.get(inv.supplierId)!;
     const st = invoiceState(inv);
@@ -78,13 +89,13 @@ export async function supplierBalances(tenantId: string, ids: string[]) {
     b.totalPaid += num(o.amountPaid);
     b.outstanding += num(o.amountRemaining);
   }
-  for (const b of out.values()) for (const k of ['totalPurchases', 'totalPaid', 'outstanding', 'overdue'] as const) b[k] = r2(b[k]);
+  for (const b of out.values()) for (const k of ['totalPurchases', 'totalPaid', 'outstanding', 'overdue', 'returnsPending'] as const) b[k] = r2(b[k]);
   return out;
 }
 
 export interface StatementEntry {
   date: string;
-  kind: 'invoice' | 'order' | 'payment' | 'order_payment';
+  kind: 'invoice' | 'order' | 'payment' | 'order_payment' | 'return' | 'return_refund' | 'return_replacement';
   reference: string;
   documentId: string;
   supplierRef?: string | null;
@@ -103,13 +114,14 @@ export interface StatementEntry {
  * balance. Lines before `from` are summed into the opening balance.
  */
 export async function supplierStatement(tenantId: string, supplierId: string, from?: Date, to?: Date) {
-  const [invoices, orders, invoiced] = await Promise.all([
+  const [invoices, orders, invoiced, returns] = await Promise.all([
     prisma.supplierInvoice.findMany({
       where: { tenantId, supplierId, status: 'confirmed' },
       include: { payments: { where: { voidedAt: null } } },
     }),
     prisma.supplierOrder.findMany({ where: { tenantId, supplierId, status: { notIn: ['draft', 'cancelled'] } } }),
     invoicedOrderIds(tenantId),
+    prisma.supplierReturn.findMany({ where: { tenantId, supplierId, status: { not: 'cancelled' } } }),
   ]);
   const lines: Omit<StatementEntry, 'balance'>[] = [];
   const overdueInvoices = [];
@@ -139,8 +151,17 @@ export async function supplierStatement(tenantId: string, supplierId: string, fr
       lines.push({ date: p.createdAt, kind: 'order_payment', reference: o.orderNumber, documentId: o.id, method: 'cash', paymentReference: p.note ?? null, debit: 0, credit: num(p.amount) });
     }
   }
-  // By day; on the same day purchases come before payments, then by time.
-  lines.sort((a, b) => a.date.slice(0, 10).localeCompare(b.date.slice(0, 10)) || b.debit - a.debit || a.date.localeCompare(b.date));
+  // Returns: the goods sent back lower the balance; money refunded or goods replaced by the supplier settle that.
+  for (const r of returns) {
+    lines.push({ date: r.createdAt.toISOString(), kind: 'return', reference: r.number, documentId: r.id, debit: 0, credit: num(r.totalValue), remaining: outstandingOf(r) });
+    for (const st of parseJson<Settlement[]>(r.settlements, [])) {
+      if (st.kind === 'credit_note') continue; // the credit note is the return's own reduction, on paper
+      lines.push({ date: st.at, kind: st.kind === 'refund' ? 'return_refund' : 'return_replacement', reference: r.number, documentId: r.id, method: st.method ?? null, paymentReference: st.reference ?? null, debit: num(st.amount), credit: 0 });
+    }
+  }
+  // By day; on the same day purchases come before payments and returns, then by time.
+  const isPurchase = (l: { kind: string }) => (l.kind === 'invoice' || l.kind === 'order' ? 0 : 1);
+  lines.sort((a, b) => a.date.slice(0, 10).localeCompare(b.date.slice(0, 10)) || isPurchase(a) - isPurchase(b) || a.date.localeCompare(b.date));
   let balance = 0;
   let opening = 0;
   const entries: StatementEntry[] = [];

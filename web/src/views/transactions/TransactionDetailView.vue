@@ -203,6 +203,10 @@ const receiptChange = computed(() => {
         </div>
       </div>
 
+      <div v-if="tx.type === 'return' && tx.returnReason" class="card p-4 text-sm">
+        <span class="text-gray-500">{{ t('refunds.customerForm.reason') }} :</span> <span class="text-gray-900">{{ tx.returnReason }}</span>
+      </div>
+
       <div v-if="showNotes" class="card p-4">
         <p class="text-sm text-gray-600">{{ tx.notes }}</p>
         <div v-if="tx.type === 'return' && tx.amountRemaining < 0" class="mt-3 p-3 bg-success-50 rounded-lg">
@@ -227,6 +231,7 @@ const receiptChange = computed(() => {
               <tr v-for="item in tx.items" :key="item.id">
                 <td class="px-4 py-3">
                   <p class="font-medium text-gray-900">{{ item.productName }}</p>
+                  <span v-if="item.returnCondition === 'damaged'" class="mt-0.5 inline-block rounded-full bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-700">{{ t('refunds.conditions.damaged') }}</span>
                   <p v-if="!item.soldUnit" class="text-sm text-gray-500">{{ item.sku }}</p>
                   <div v-else class="mt-1 space-y-1">
                     <p class="text-xs text-gray-500 font-mono">

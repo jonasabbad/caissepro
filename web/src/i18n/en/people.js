@@ -240,6 +240,7 @@ export default {
       imeiTwice: 'This IMEI is entered twice',
       saveError: 'The details could not be saved',
     },
+    returns: { action: "Return to supplier", title: "Supplier returns", owed: "Still owed {amount}" },
     remove: {
       action: 'Delete',
       title: 'Delete order {number}?',
@@ -249,6 +250,7 @@ export default {
       blocked: {
         invoiced: 'Cannot be deleted: it has a confirmed invoice. Cancel the invoice first.',
         sold: 'Cannot be deleted: a device from this order was sold, reserved or repaired.',
+        returned: "Cannot be deleted: this order has supplier returns. Cancel them first.",
       },
     },
     form: {

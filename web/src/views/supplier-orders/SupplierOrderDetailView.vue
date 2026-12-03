@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   ArchiveBoxArrowDownIcon,
   ArrowLeftIcon,
+  ArrowUturnLeftIcon,
   BanknotesIcon,
   CheckCircleIcon,
   CheckIcon,
@@ -23,6 +24,7 @@ import {
 } from '@heroicons/vue/24/outline';
 import { supplierOrdersApi } from '@/api/supplierOrders';
 import { supplierInvoicesApi } from '@/api/supplierInvoices';
+import { refundsApi } from '@/api/refunds';
 import { formatCurrency, formatDate, hasManagerRole } from '@/utils/format';
 import { isValidImei } from '@/api/soldUnits';
 import { useAuthStore } from '@/stores/auth';
@@ -325,6 +327,13 @@ const convertAll = useMutation({
 
 // ── Delete (only an order nothing has happened to: no stock, payment or invoice; managers only) ──
 const canDelete = computed(() => !!order.value && hasManagerRole(auth.currentUser?.roles));
+// Supplier returns made from this order (goods sent back, at their purchase cost).
+const canReturn = computed(() => canDelete.value && ['partial', 'received'].includes(order.value.status));
+const { data: orderReturns } = useQuery({
+  queryKey: ['refunds-history', 'order', orderId],
+  queryFn: () => refundsApi.history({ supplierOrderId: orderId.value, limit: 100 }),
+  enabled: computed(() => !!orderId.value && hasManagerRole(auth.currentUser?.roles)),
+});
 const deleteOpen = ref(false);
 const deleteMutation = useMutation({
   mutationFn: () => supplierOrdersApi.remove(orderId.value),
@@ -385,6 +394,9 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
           <button v-if="(order.status === 'draft' || order.status === 'pending') && !order.invoice" class="btn-secondary text-danger-600" @click="cancelOpen = true">
             {{ t('supplierOrders.cancelOrder') }}
           </button>
+          <RouterLink v-if="canReturn" :to="`/app/refunds/supplier/new?orderId=${order.id}`" class="btn-secondary inline-flex items-center gap-2">
+            <ArrowUturnLeftIcon class="h-5 w-5" /> {{ t('supplierOrders.returns.action') }}
+          </RouterLink>
           <button
             v-if="canDelete"
             type="button"
@@ -737,6 +749,28 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
             <div v-if="p.note" class="text-sm text-gray-500">{{ p.note }}</div>
           </div>
         </div>
+      </div>
+
+      <!-- Supplier returns from this order -->
+      <div v-if="orderReturns?.rows.length" class="card">
+        <div class="border-b border-gray-200 px-6 py-4">
+          <h2 class="text-lg font-semibold text-gray-900">{{ t('supplierOrders.returns.title') }}</h2>
+        </div>
+        <ul class="divide-y divide-gray-100">
+          <li v-for="r in orderReturns.rows" :key="r.id">
+            <RouterLink :to="`/app/refunds/supplier/${r.id}`" class="flex flex-col gap-1 px-6 py-3 hover:bg-gray-50 sm:flex-row sm:items-center sm:justify-between">
+              <span class="min-w-0">
+                <span class="font-mono text-sm font-medium text-gray-900">{{ r.number }}</span>
+                <span class="ms-2 text-xs text-gray-500">{{ formatDate(r.date) }}</span>
+                <span class="block truncate text-sm text-gray-600">{{ r.items }}</span>
+              </span>
+              <span class="shrink-0 text-sm sm:text-end">
+                <span class="font-semibold tabular-nums">{{ formatCurrency(r.amount) }}</span>
+                <span class="block text-xs text-gray-500">{{ t(`refunds.status.${r.status}`) }}<template v-if="r.outstanding > 0"> · {{ t('supplierOrders.returns.owed', { amount: formatCurrency(r.outstanding) }) }}</template></span>
+              </span>
+            </RouterLink>
+          </li>
+        </ul>
       </div>
     </template>
 

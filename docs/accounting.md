@@ -121,3 +121,39 @@ repairs report. Every period selector (today, week, month, custom range) uses th
   supplier balance, the statement, the dashboard and the suppliers report.
 - **Account statement** (per supplier): every invoice and non-invoiced order (purchase) and every payment, oldest first,
   with a running balance, an opening balance for the chosen period, totals and overdue invoices; printable and as PDF.
+
+## Returns and refunds (Refunds page)
+
+Customer returns (sales returns, `lib/sales.ts processReturn`):
+
+- Every return line points to the sale line it comes from. It can be returned up to what was sold, never more. The
+  check and the update happen in one step, so a double submit never refunds twice. A phone can be returned once,
+  while it is still sold on that sale.
+- The refund is capped at what the customer paid for the returned quantity. The server works this out itself and
+  never takes it from the request.
+- Revenue drops by the refund. A resellable item goes back into stock, and its cost comes off the cost of goods sold.
+- A damaged product does not go back into stock. It is recorded coming back, then written off (a `damage`
+  movement), and its cost stays in the cost of goods sold, so the loss shows in the profit.
+- A damaged phone goes back to inventory flagged defective in its notes, with its IMEI history kept. It is still
+  stock, so its cost comes off the cost of goods sold.
+- The refund method is recorded on the return. Only a cash refund leaves the drawer.
+- The original sale is never changed beyond its returned quantities. A sale with returns can no longer be
+  cancelled, because cancelling would refund it a second time.
+
+Supplier returns (purchase returns, `lib/supplierReturns.ts`):
+
+- Every return is linked to the order or invoice the goods came from. A line can be returned up to what was
+  received, minus what was already returned, and no more than what is in stock. Phones are returned one by one, by
+  IMEI.
+- The return is valued at the original purchase cost.
+- Products leave the stock (a `return` movement). Devices are marked returned to the supplier: they leave stock and
+  can no longer be sold, but their record stays.
+- There is no income and no expense. Stock was never a cost, so the return only lowers the inventory value and what
+  is owed to the supplier. On the P&L it shows as a stock movement with no profit impact.
+- The supplier balance drops by the return's value. Money the supplier refunds and replacement goods it sends bring
+  the balance back up. A credit note is that same reduction on paper.
+- "Pending" is the return's value minus refunds, credit notes and replacements: what the supplier still owes.
+- A cash refund from the supplier goes into the drawer. Replacement goods come back into stock at the same cost; a
+  replacement phone is a new device with its own IMEI.
+- Nothing is deleted. A return entered by mistake can be cancelled only while nothing has been settled on it: its
+  goods come back into stock and it stays in the history. An order with returns cannot be deleted.

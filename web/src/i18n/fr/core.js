@@ -30,6 +30,7 @@ export default {
     invoices: 'Factures',
     debts: 'Dettes',
     profitLoss: "Résultat (P&L)",
+    refunds: "Remboursements",
     reports: 'Rapports',
     users: 'Utilisateurs',
     settings: 'Paramètres',

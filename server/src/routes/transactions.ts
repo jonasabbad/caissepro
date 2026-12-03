@@ -185,6 +185,8 @@ export default async function transactionRoutes(app: FastifyInstance) {
     if (!t) throw notFound('Transaction', req.params.id);
     if (t.status === 'cancelled') throw badRequest('Transaction déjà annulée');
     if (t.type === 'return') throw badRequest("Un retour ne peut pas être annulé");
+    // Its refunds already gave part of the money back: cancelling would refund it a second time.
+    if (t.items.some((i) => i.returnedQuantity > 0)) throw badRequest('Cette vente a des retours : elle ne peut plus être annulée');
     await prisma.$transaction(async (tx) => {
       for (const item of t.items) {
         if (item.soldUnitId) {

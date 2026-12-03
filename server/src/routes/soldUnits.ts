@@ -179,7 +179,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       ...(qStr(q.model) ? { model: q.model } : {}),
       ...(qStr(q.storage) ? { storage: q.storage } : {}),
       ...(qStr(q.condition) ? { condition: q.condition } : {}),
-      ...(sold === undefined ? {} : sold ? { soldAt: { not: null } } : { soldAt: null }),
+      ...(sold === undefined ? {} : sold ? { soldAt: { not: null } } : { soldAt: null, returnedToSupplierAt: null }),
       ...(created ? { createdAt: created } : {}),
       ...searchWhere(q.query),
     };
@@ -206,7 +206,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
   });
 
   app.get(`${base}/inventory`, async (req) => {
-    const units = await prisma.soldUnit.findMany({ where: { tenantId: req.auth.tenantId, soldAt: null }, orderBy: { createdAt: 'desc' } });
+    const units = await prisma.soldUnit.findMany({ where: { tenantId: req.auth.tenantId, soldAt: null, returnedToSupplierAt: null }, orderBy: { createdAt: 'desc' } });
     return ok({ units: serialize(await withUnitRelations(units)) });
   });
 
@@ -281,6 +281,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       where: {
         tenantId: req.auth.tenantId,
         soldAt: null,
+        returnedToSupplierAt: null,
         ...(qStr(q.brand) ? { brand: q.brand } : {}),
         ...(qStr(q.model) ? { model: q.model } : {}),
         ...(qStr(q.storage) ? { storage: q.storage } : {}),
@@ -427,6 +428,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
     if (existing.soldAt) throw badRequest('Impossible de supprimer un appareil déjà vendu');
+    if (existing.returnedToSupplierAt) throw badRequest('Cet appareil a été retourné au fournisseur : il reste dans l’historique du retour');
     await prisma.$transaction(async (tx) => {
       // Bought from the Add device form (its own line in a supplier purchase): the purchase line goes with it.
       if (existing.purchaseSource === 'supplier' && existing.supplierOrderId) await removePurchaseLine(tx, req.auth.tenantId, existing);
@@ -440,6 +442,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
     if (existing.soldAt) throw badRequest('Cet appareil est déjà vendu');
+    if (existing.returnedToSupplierAt) throw badRequest('Cet appareil a été retourné au fournisseur');
     const unit = await prisma.soldUnit.update({
       where: { id: existing.id },
       data: {

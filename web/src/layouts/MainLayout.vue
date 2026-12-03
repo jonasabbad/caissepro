@@ -19,6 +19,7 @@ import {
   WalletIcon,
   ChartBarIcon,
   ScaleIcon,
+  ArrowUturnLeftIcon,
   ReceiptPercentIcon,
   TagIcon,
   UserGroupIcon,
@@ -128,6 +129,7 @@ const navigation = computed(() => [
   { id: 'debts', name: t('nav.debts'), href: '/app/debts', icon: WalletIcon },
   { id: 'expenses', name: t('nav.expenses'), href: '/app/expenses', icon: ReceiptPercentIcon },
   { id: 'profitLoss', name: t('nav.profitLoss'), href: '/app/profit-loss', icon: ScaleIcon },
+  { id: 'refunds', name: t('nav.refunds'), href: '/app/refunds', icon: ArrowUturnLeftIcon },
   { id: 'reports', name: t('nav.reports'), href: '/app/reports', icon: ChartBarIcon },
   { id: 'users', name: t('nav.users'), href: '/app/users', icon: UsersIcon },
   { id: 'employees', name: t('employees.title'), href: '/app/employees', icon: UserGroupIcon },
@@ -148,7 +150,7 @@ const visibleNavigation = computed(() =>
       const plan = sub.status?.plan;
       return auth.currentUser?.roles?.includes(Roles.ADMIN) && [Plans.PROFESSIONNEL, Plans.PREMIUM, Plans.LIFETIME].includes(plan);
     }
-    if (['employees', 'expenses', 'profitLoss', 'categories'].includes(item.id)) return hasManagerRole(auth.currentUser?.roles);
+    if (['employees', 'expenses', 'profitLoss', 'refunds', 'categories'].includes(item.id)) return hasManagerRole(auth.currentUser?.roles);
     return true;
   }),
 );

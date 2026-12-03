@@ -144,7 +144,7 @@ async function salesReport(tenantId: string, p: Period) {
 async function inventoryReport(tenantId: string, p: Period) {
   const [products, units, categories] = await Promise.all([
     prisma.product.findMany({ where: { tenantId, archivedAt: null }, orderBy: { name: 'asc' } }),
-    prisma.soldUnit.findMany({ where: { tenantId } }),
+    prisma.soldUnit.findMany({ where: { tenantId, returnedToSupplierAt: null } }), // sent back to a supplier: no longer ours
     prisma.category.findMany({ select: { id: true, name: true } }),
   ]);
   const catName = new Map(categories.map((c) => [c.id, c.name]));

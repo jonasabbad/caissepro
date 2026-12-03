@@ -30,6 +30,7 @@ export default {
     invoices: 'Invoices',
     debts: 'Debts',
     profitLoss: "Profit & Loss",
+    refunds: "Refunds",
     reports: 'Reports',
     users: 'Users',
     settings: 'Settings',

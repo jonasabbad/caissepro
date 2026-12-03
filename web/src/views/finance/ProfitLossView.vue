@@ -137,7 +137,7 @@ const donutOptions = computed(() => ({
 const donutSeries = computed(() => expenseRows.value.map((e) => e.amount));
 
 // ── Detailed records ──
-const TYPES = ['sale', 'return', 'repair', 'expense', 'purchase'];
+const TYPES = ['sale', 'return', 'repair', 'expense', 'purchase', 'supplier_return'];
 const search = ref('');
 const debounced = ref('');
 let timer;
@@ -165,6 +165,7 @@ const typeBadge = {
   repair: 'bg-purple-50 text-purple-700',
   expense: 'bg-danger-50 text-danger-700',
   purchase: 'bg-blue-50 text-blue-700',
+  supplier_return: 'bg-blue-50 text-blue-700',
 };
 const categoryLabel = (e) => (e.type === 'expense' ? t(`expenses.categories.${e.category}`) : t(`profitLoss.cats.${e.category}`));
 const signed = (v) => (v > 0 ? formatCurrency(v, 'DH', '+') : v < 0 ? formatCurrency(Math.abs(v), 'DH', '−') : formatCurrency(0));
@@ -281,6 +282,7 @@ const methodLines = computed(() => (tm('profitLoss.method.lines') || []).map((l)
             <div class="flex justify-between gap-6"><dt class="text-gray-500">{{ t('profitLoss.purchases.devices') }}</dt><dd class="font-medium tabular-nums">{{ money(purchaseRows.devices) }}</dd></div>
             <div class="flex justify-between gap-6"><dt class="text-gray-500">{{ t('profitLoss.purchases.products') }}</dt><dd class="font-medium tabular-nums">{{ money(purchaseRows.products) }}</dd></div>
             <div v-if="data.purchases.adjustment" class="flex justify-between gap-6"><dt class="text-gray-500">{{ t('profitLoss.purchases.adjustment') }}</dt><dd class="font-medium tabular-nums">{{ money(data.purchases.adjustment) }}</dd></div>
+            <div v-if="data.purchases.returns" class="flex justify-between gap-6"><dt class="text-gray-500">{{ t('profitLoss.purchases.returns') }}</dt><dd class="font-medium tabular-nums">−{{ money(data.purchases.returns) }}</dd></div>
           </dl>
         </section>
 
@@ -344,7 +346,8 @@ const methodLines = computed(() => (tm('profitLoss.method.lines') || []).map((l)
                 <td :class="['whitespace-nowrap px-4 py-2.5 text-end tabular-nums', e.income < 0 ? 'text-amber-700' : 'text-gray-900']">{{ e.income ? signed(e.income) : '—' }}</td>
                 <td class="whitespace-nowrap px-4 py-2.5 text-end tabular-nums">
                   <span v-if="e.expense" class="text-gray-900">{{ money(e.expense) }}</span>
-                  <span v-else-if="e.stock" class="text-xs italic text-blue-700">{{ t('profitLoss.entries.stock', { amount: money(e.stock) }) }}</span>
+                  <span v-else-if="e.stock > 0" class="text-xs italic text-blue-700">{{ t('profitLoss.entries.stock', { amount: money(e.stock) }) }}</span>
+                  <span v-else-if="e.stock < 0" class="text-xs italic text-blue-700">{{ t('profitLoss.entries.stockOut', { amount: money(-e.stock) }) }}</span>
                   <span v-else class="text-gray-400">—</span>
                 </td>
                 <td :class="['whitespace-nowrap px-4 py-2.5 text-end font-semibold tabular-nums', e.profitImpact > 0 ? 'text-success-700' : e.profitImpact < 0 ? 'text-danger-700' : 'text-gray-400']">

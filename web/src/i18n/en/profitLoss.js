@@ -60,7 +60,8 @@ export default {
       "text": "Bought from suppliers in the period: {total} in {n} purchase(s). This goes into stock and only becomes a cost when the goods are sold, so it is not deducted here. Supplier payments are not expenses either.",
       "devices": "Phones & devices",
       "products": "Other products",
-      "adjustment": "Discounts, tax and charges"
+      "adjustment": "Discounts, tax and charges",
+      "returns": "Supplier returns"
     },
     "charts": {
       "revenueVsExpenses": "Revenue vs costs and expenses",
@@ -87,6 +88,7 @@ export default {
       "impact": "Profit impact",
       "totals": "Total ({n})",
       "stock": "Stock {amount}",
+      "stockOut": "Out of stock {amount}",
       "none": "No records",
       "pageOf": "Page {page} of {total}"
     },
@@ -95,7 +97,8 @@ export default {
       "return": "Return / refund",
       "repair": "Repair",
       "expense": "Expense",
-      "purchase": "Purchase (stock)"
+      "purchase": "Purchase (stock)",
+      "supplier_return": "Supplier return (stock)"
     },
     "cats": {
       "products": "Products",
@@ -103,7 +106,8 @@ export default {
       "mixed": "Products + devices",
       "repairs": "Repairs",
       "order": "Supplier order",
-      "invoice": "Supplier invoice"
+      "invoice": "Supplier invoice",
+      "supplier_return": "Supplier return"
     },
     "method": {
       "title": "How it is calculated",

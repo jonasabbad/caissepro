@@ -107,7 +107,13 @@ function trendMonths(from: Date, to: Date) {
 
 export async function profitAndLoss(tenantId: string, from: Date, to: Date) {
   const pnl = await businessPnl(tenantId, from, to);
-  const [split, purchases] = await Promise.all([salesSplit(tenantId, from, to, pnl.sales), periodPurchases(tenantId, from, to)]);
+  const [split, purchases, returned] = await Promise.all([
+    salesSplit(tenantId, from, to, pnl.sales),
+    periodPurchases(tenantId, from, to),
+    // Goods sent back to suppliers: stock value out, no profit or loss (the stock was never a cost).
+    prisma.supplierReturn.aggregate({ where: { tenantId, status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } }, _sum: { totalValue: true }, _count: true }),
+  ]);
+  const purchaseReturns = r2(num(returned._sum.totalValue));
   const t = pnl.totals;
   const costOfSales = r2(t.cogs + t.repairCosts);
 
@@ -151,6 +157,7 @@ export async function profitAndLoss(tenantId: string, from: Date, to: Date) {
       grossMargin: t.revenue ? r2((t.grossProfit / t.revenue) * 100) : 0,
       netMargin: t.margin,
       purchases: purchases.total,
+      purchaseReturns,
       salesCount: pnl.sales.count,
       repairsCount: pnl.repairs.count,
       expensesCount: pnl.expenses.count,
@@ -158,12 +165,12 @@ export async function profitAndLoss(tenantId: string, from: Date, to: Date) {
     income,
     costs,
     expenses,
-    purchases: { total: purchases.total, count: purchases.counted.length, byCategory: purchases.categories.rows, adjustment: purchases.categories.adjustment },
+    purchases: { total: purchases.total, count: purchases.counted.length, byCategory: purchases.categories.rows, adjustment: purchases.categories.adjustment, returns: purchaseReturns, returnsCount: returned._count },
     trend,
   };
 }
 
-export type PnlEntryType = 'sale' | 'return' | 'repair' | 'expense' | 'purchase';
+export type PnlEntryType = 'sale' | 'return' | 'repair' | 'expense' | 'purchase' | 'supplier_return';
 export interface PnlEntry {
   id: string;
   date: string;
@@ -183,7 +190,7 @@ export interface PnlEntry {
  * a sale's margin, a return's lost margin, a repair's profit, minus each expense; purchases have none (inventory).
  */
 export async function profitAndLossEntries(tenantId: string, from: Date, to: Date): Promise<PnlEntry[]> {
-  const [sales, returns, repairs, expenses, purchases] = await Promise.all([
+  const [sales, returns, repairs, expenses, purchases, supplierReturns] = await Promise.all([
     prisma.transaction.findMany({
       where: revenueWhere(tenantId, from, to),
       select: { id: true, createdAt: true, type: true, transactionNumber: true, totalAmount: true, totalProfit: true, items: { select: { productName: true, soldUnitId: true, quantity: true } } },
@@ -195,9 +202,15 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
     repairsPnl(tenantId, from, to),
     prisma.expense.findMany({ where: expensesWhere(tenantId, from, to), select: { id: true, date: true, title: true, category: true, amount: true, recipient: true } }),
     periodPurchases(tenantId, from, to),
+    prisma.supplierReturn.findMany({ where: { tenantId, status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } }, select: { id: true, createdAt: true, number: true, supplierId: true, totalValue: true } }),
   ]);
   const suppliers = new Map(
-    (await prisma.supplier.findMany({ where: { id: { in: [...new Set(purchases.counted.map((p) => p.supplierId))] } }, select: { id: true, name: true } })).map((s) => [s.id, s.name]),
+    (
+      await prisma.supplier.findMany({
+        where: { id: { in: [...new Set([...purchases.counted.map((p) => p.supplierId), ...supplierReturns.map((r) => r.supplierId)])] } },
+        select: { id: true, name: true },
+      })
+    ).map((s) => [s.id, s.name]),
   );
   const describe = (items: { productName: string; quantity: number }[]) =>
     items
@@ -268,6 +281,18 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
       income: 0,
       expense: 0,
       stock: p.total,
+      profitImpact: 0,
+    })),
+    ...supplierReturns.map((r) => ({
+      id: r.id,
+      date: r.createdAt.toISOString(),
+      type: 'supplier_return' as const,
+      reference: r.number,
+      description: suppliers.get(r.supplierId) ?? '',
+      category: 'supplier_return',
+      income: 0,
+      expense: 0,
+      stock: -num(r.totalValue), // the goods leave the stock at their purchase cost
       profitImpact: 0,
     })),
   ];

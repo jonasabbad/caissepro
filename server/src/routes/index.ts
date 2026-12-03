@@ -29,6 +29,7 @@ import uploadRoutes from './uploads.js';
 import publicRepairRoutes from './publicRepairs.js';
 import expenseRoutes from './expenses.js';
 import categoryRoutes from './categories.js';
+import refundRoutes from './refunds.js';
 
 /** Every API module, mounted under /api/v1. Each module registers its own auth hook. */
 export async function routes(app: FastifyInstance) {
@@ -57,6 +58,7 @@ export async function routes(app: FastifyInstance) {
   await app.register(invoiceRoutes);
   await app.register(dashboardRoutes);
   await app.register(reportRoutes);
+  await app.register(refundRoutes);
   await app.register(userRoutes);
   await app.register(labelTemplateRoutes);
   await app.register(uploadRoutes);

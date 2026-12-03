@@ -24,7 +24,8 @@ const { data: st, isLoading, isError } = useQuery({
   placeholderData: keepPreviousData,
 });
 const toast = ref({ show: false, message: '', type: 'error' });
-const link = (e) => (e.kind === 'invoice' || e.kind === 'payment' ? `/app/supplier-invoices/${e.documentId}` : `/app/supplier-orders/${e.documentId}`);
+const link = (e) =>
+  e.kind.startsWith('return') ? `/app/refunds/supplier/${e.documentId}` : e.kind === 'invoice' || e.kind === 'payment' ? `/app/supplier-invoices/${e.documentId}` : `/app/supplier-orders/${e.documentId}`;
 const pdf = () => supplierStatementPdf(st.value, range.value).catch((e) => (toast.value = { show: true, message: apiErrorMessage(e), type: 'error' }));
 </script>
 

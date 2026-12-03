@@ -133,15 +133,16 @@ async function presentMany(tenantId: string, orders: LoadedOrder[]) {
  */
 async function deleteHistory(tenantId: string, orders: { id: string; items: { unitDetails: string | null }[] }[], db: Tx | typeof prisma = prisma) {
   const orderIds = orders.map((o) => o.id);
-  if (!orderIds.length) return { invoiced: new Set<string>(), sold: new Set<string>() };
+  if (!orderIds.length) return { invoiced: new Set<string>(), sold: new Set<string>(), returned: new Set<string>() };
   const detailUnit = new Map<string, string>(); // soldUnitId → orderId
   for (const o of orders) for (const i of o.items) for (const d of parseJson<UnitDetail[]>(i.unitDetails, [])) if (d.soldUnitId) detailUnit.set(d.soldUnitId, o.id);
-  const [inv, units] = await Promise.all([
+  const [inv, units, returns] = await Promise.all([
     db.supplierInvoice.findMany({ where: { tenantId, supplierOrderId: { in: orderIds }, status: 'confirmed' }, select: { supplierOrderId: true } }),
     db.soldUnit.findMany({
       where: { tenantId, OR: [{ supplierOrderId: { in: orderIds } }, { id: { in: [...detailUnit.keys()] } }] },
       select: { id: true, supplierOrderId: true, soldAt: true, reservedAt: true },
     }),
+    db.supplierReturn.findMany({ where: { tenantId, supplierOrderId: { in: orderIds }, status: { not: 'cancelled' } }, select: { supplierOrderId: true } }),
   ]);
   const unitOrder = (u: { id: string; supplierOrderId: string | null }) => (u.supplierOrderId && orderIds.includes(u.supplierOrderId) ? u.supplierOrderId : detailUnit.get(u.id)!);
   const ids = units.map((u) => u.id);
@@ -153,12 +154,13 @@ async function deleteHistory(tenantId: string, orders: { id: string; items: { un
     : [[], []];
   const used = new Set([...saleLines, ...repairs].map((x) => x.soldUnitId));
   const sold = new Set(units.filter((u) => u.soldAt || u.reservedAt || used.has(u.id)).map(unitOrder));
-  return { invoiced: new Set(inv.map((i) => i.supplierOrderId!)), sold };
+  return { invoiced: new Set(inv.map((i) => i.supplierOrderId!)), sold, returned: new Set(returns.map((r) => r.supplierOrderId!)) };
 }
 
-function deleteBlock(order: { id: string }, history: { invoiced: Set<string>; sold: Set<string> }): 'invoiced' | 'sold' | null {
+function deleteBlock(order: { id: string }, history: { invoiced: Set<string>; sold: Set<string>; returned: Set<string> }): 'invoiced' | 'sold' | 'returned' | null {
   if (history.invoiced.has(order.id)) return 'invoiced';
   if (history.sold.has(order.id)) return 'sold';
+  if (history.returned.has(order.id)) return 'returned';
   return null;
 }
 const present = async (order: LoadedOrder) => (await presentMany(order.tenantId, [order]))[0];
@@ -578,6 +580,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
         throw badRequest(`Cette commande a la facture ${inv?.number ?? ''} : annulez d’abord la facture`);
       }
       if (history.sold.has(id)) throw badRequest('Un appareil de cette commande a déjà été vendu, réservé ou réparé : elle ne peut pas être supprimée');
+      if (history.returned.has(id)) throw badRequest('Cette commande a des retours fournisseur : annulez-les d’abord');
 
       // Products received → out of stock again.
       for (const item of order.items.filter((i) => i.itemType !== 'unit' && i.productId && i.quantityReceived > 0)) {

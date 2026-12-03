@@ -240,6 +240,7 @@ export default {
       imeiTwice: 'Cet IMEI est saisi deux fois',
       saveError: 'Les informations n’ont pas pu être enregistrées',
     },
+    returns: { action: "Retour fournisseur", title: "Retours fournisseur", owed: "Reste dû {amount}" },
     remove: {
       action: 'Supprimer',
       title: 'Supprimer la commande {number} ?',
@@ -249,6 +250,7 @@ export default {
       blocked: {
         invoiced: 'Suppression impossible : elle a une facture validée. Annulez d’abord la facture.',
         sold: 'Suppression impossible : un appareil de cette commande a été vendu, réservé ou réparé.',
+        returned: "Suppression impossible : cette commande a des retours fournisseur. Annulez-les d’abord.",
       },
     },
     form: {

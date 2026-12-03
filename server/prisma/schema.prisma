@@ -220,6 +220,9 @@ model SoldUnit {
   tradeInFromCustomerId    String?
   tradeInValue             Decimal?
   tradeInTransactionId     String?
+  // Sent back to its supplier (supplier return): out of stock for good, its IMEI history kept.
+  returnedToSupplierAt     DateTime?
+  supplierReturnId         String?
   createdBy                String?
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
@@ -391,6 +394,7 @@ model Transaction {
   totalProfit           Decimal   @default(0)
   tradeInValue          Decimal   @default(0)
   originalTransactionId String?
+  returnReason          String?   @db.Text // customer return: why the goods came back
   notes                 String?   @db.Text
   cancelReason          String?   @db.Text
   cancelledAt           DateTime?
@@ -422,7 +426,8 @@ model TransactionItem {
   saleMode         String? // unit | pack
   variants         String?     @db.Text // JSON
   returnedQuantity Int         @default(0)
-  originalItemId   String?
+  originalItemId   String? // return line: the sale line it comes from
+  returnCondition  String? // return line: resellable (back in stock) | damaged (written off; devices go back flagged)
 }
 
 model Payment {
@@ -838,4 +843,57 @@ model ScannerPairing {
   createdAt DateTime  @default(now())
 
   @@index([tenantId])
+}
+
+// ─── Supplier returns ────────────────────────────────────────────────────────
+
+/// Goods sent back to a supplier, at their purchase cost, linked to the purchase order or invoice they came from.
+/// Stock leaves on creation. The supplier then settles it: money refunded, a credit note, or replacement goods;
+/// whatever is not settled yet is owed to us. Never deleted: a return entered by mistake is cancelled (stock comes back).
+model SupplierReturn {
+  id                String    @id @default(uuid())
+  tenantId          String
+  storeId           String?
+  supplierId        String
+  number            String // RF-…
+  supplierOrderId   String?
+  supplierInvoiceId String?
+  status            String    @default("pending") // pending | partial | settled | cancelled
+  reason            String    @db.Text
+  notes             String?   @db.Text
+  totalValue        Decimal   @default(0) // at the original purchase cost
+  refundedAmount    Decimal   @default(0) // money the supplier gave back
+  creditedAmount    Decimal   @default(0) // credit notes (deducted from what we owe the supplier)
+  replacedValue     Decimal   @default(0) // replacement goods received, at cost
+  settlements       String    @default("[]") @db.Text // JSON audit trail [{id, kind, amount, method, reference, quantity, at, userId}]
+  createdBy         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  settledAt         DateTime?
+  cancelledAt       DateTime?
+  cancelReason      String?   @db.Text
+
+  items SupplierReturnItem[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, supplierId])
+  @@index([supplierOrderId])
+}
+
+model SupplierReturnItem {
+  id                String         @id @default(uuid())
+  returnId          String
+  supplierReturn    SupplierReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItemId       String?
+  invoiceItemId     String?
+  productId         String?
+  soldUnitId        String?
+  productName       String
+  imei              String?
+  quantity          Int
+  unitCost          Decimal
+  total             Decimal
+  replacedQuantity  Int            @default(0)
+  replacementUnitId String?
 }
