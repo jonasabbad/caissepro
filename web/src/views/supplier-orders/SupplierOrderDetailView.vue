@@ -330,7 +330,8 @@ const deleteMutation = useMutation({
   mutationFn: () => supplierOrdersApi.remove(orderId.value),
   onSuccess: () => {
     deleteOpen.value = false;
-    for (const k of ['supplier-orders', 'suppliers', 'supplier']) queryClient.invalidateQueries({ queryKey: [k] });
+    // Its stock, devices and cash were undone with it.
+    for (const k of ['supplier-orders', 'suppliers', 'supplier', 'supplier-invoices', 'products', 'pos-products', 'sold-units', 'inventory-movements', 'caisse', 'dashboard', 'profit-loss']) queryClient.invalidateQueries({ queryKey: [k] });
     router.push('/app/supplier-orders');
   },
   onError: (e) => {

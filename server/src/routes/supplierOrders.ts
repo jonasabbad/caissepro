@@ -13,6 +13,7 @@ import { moveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { createUnit } from './soldUnits.js';
 import { canonicalName } from '../lib/deviceNames.js';
+import { removeUpload } from '../lib/uploads.js';
 import { lockInvoice, lockOrder, orderInvoices, orderMoney } from '../lib/orderMoney.js';
 
 interface UnitDetail {
@@ -108,7 +109,7 @@ async function presentMany(tenantId: string, orders: LoadedOrder[]) {
   const [suppliers, invoices, history] = await Promise.all([
     prisma.supplier.findMany({ where: { id: { in: [...new Set(orders.map((o) => o.supplierId))] } }, select: { id: true, name: true, phone: true } }),
     orderInvoices(tenantId, ids),
-    deleteHistory(tenantId, ids),
+    deleteHistory(tenantId, orders),
   ]);
   const supplierOf = new Map(suppliers.map((s) => [s.id, s]));
   return orders.map((order) => {
@@ -125,29 +126,39 @@ async function presentMany(tenantId: string, orders: LoadedOrder[]) {
   });
 }
 
-/** Orders that have an invoice (any status, cancelled ones included) or devices in stock: their history must stay. */
-async function deleteHistory(tenantId: string, orderIds: string[], db: Tx | typeof prisma = prisma) {
-  if (!orderIds.length) return { invoiced: new Set<string>(), devices: new Set<string>() };
+/**
+ * What would stop deleting each order: a confirmed invoice (it carries the debt and the payments: cancel it first), or
+ * a device of the order that was sold, reserved or repaired (its sale stays in the history). Everything else can be
+ * undone by the deletion (see DELETE /supplier-orders/:id).
+ */
+async function deleteHistory(tenantId: string, orders: { id: string; items: { unitDetails: string | null }[] }[], db: Tx | typeof prisma = prisma) {
+  const orderIds = orders.map((o) => o.id);
+  if (!orderIds.length) return { invoiced: new Set<string>(), sold: new Set<string>() };
+  const detailUnit = new Map<string, string>(); // soldUnitId → orderId
+  for (const o of orders) for (const i of o.items) for (const d of parseJson<UnitDetail[]>(i.unitDetails, [])) if (d.soldUnitId) detailUnit.set(d.soldUnitId, o.id);
   const [inv, units] = await Promise.all([
-    db.supplierInvoice.findMany({ where: { tenantId, supplierOrderId: { in: orderIds } }, select: { supplierOrderId: true } }),
-    db.soldUnit.findMany({ where: { tenantId, supplierOrderId: { in: orderIds } }, select: { supplierOrderId: true } }),
+    db.supplierInvoice.findMany({ where: { tenantId, supplierOrderId: { in: orderIds }, status: 'confirmed' }, select: { supplierOrderId: true } }),
+    db.soldUnit.findMany({
+      where: { tenantId, OR: [{ supplierOrderId: { in: orderIds } }, { id: { in: [...detailUnit.keys()] } }] },
+      select: { id: true, supplierOrderId: true, soldAt: true, reservedAt: true },
+    }),
   ]);
-  return { invoiced: new Set(inv.map((i) => i.supplierOrderId!)), devices: new Set(units.map((u) => u.supplierOrderId!)) };
+  const unitOrder = (u: { id: string; supplierOrderId: string | null }) => (u.supplierOrderId && orderIds.includes(u.supplierOrderId) ? u.supplierOrderId : detailUnit.get(u.id)!);
+  const ids = units.map((u) => u.id);
+  const [saleLines, repairs] = ids.length
+    ? await Promise.all([
+        db.transactionItem.findMany({ where: { soldUnitId: { in: ids } }, select: { soldUnitId: true } }),
+        db.repair.findMany({ where: { tenantId, soldUnitId: { in: ids } }, select: { soldUnitId: true } }),
+      ])
+    : [[], []];
+  const used = new Set([...saleLines, ...repairs].map((x) => x.soldUnitId));
+  const sold = new Set(units.filter((u) => u.soldAt || u.reservedAt || used.has(u.id)).map(unitOrder));
+  return { invoiced: new Set(inv.map((i) => i.supplierOrderId!)), sold };
 }
 
-/**
- * Why an order cannot be deleted, or null when it can. Only an order nothing has happened to yet can go: no stock or
- * device received, no payment ever recorded, no invoice. Anything else is part of the stock, cash and supplier
- * history, which must stay as it is (such an order can be cancelled, or corrected from its invoice).
- */
-function deleteBlock(
-  order: { id: string; amountPaid: unknown; payments: string; items: { quantityReceived: number; unitDetails: string | null }[] },
-  history: { invoiced: Set<string>; devices: Set<string> },
-): 'received' | 'paid' | 'invoiced' | null {
-  const unitsAdded = order.items.some((i) => parseJson<UnitDetail[]>(i.unitDetails, []).some((d) => d.addedToInventory));
-  if (order.items.some((i) => i.quantityReceived > 0) || unitsAdded || history.devices.has(order.id)) return 'received';
-  if (num(order.amountPaid) > 0 || parseJson<unknown[]>(order.payments, []).length > 0) return 'paid';
+function deleteBlock(order: { id: string }, history: { invoiced: Set<string>; sold: Set<string> }): 'invoiced' | 'sold' | null {
   if (history.invoiced.has(order.id)) return 'invoiced';
+  if (history.sold.has(order.id)) return 'sold';
   return null;
 }
 const present = async (order: LoadedOrder) => (await presentMany(order.tenantId, [order]))[0];
@@ -542,22 +553,69 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Deletes an order nothing has happened to yet (see deleteBlock): its lines go with it, and no stock, device, cash,
-   * payment or invoice is touched since none exists. Managers only. Everything is re-checked under the order's lock,
-   * so a reception or payment made meanwhile makes the deletion refused rather than leave anything inconsistent.
+   * Deletes a supplier order (managers only), received or not, and undoes what it did, in one transaction under the
+   * order's lock (a reception or payment at the same moment waits, then is checked):
+   *  - products received: the quantity received leaves the stock again (an "adjustment" movement referencing the
+   *    order). A product deleted since has no stock left to take back: nothing to do. Refused when the stock is now
+   *    lower than what was received (part of it was sold: that sale stays in the history);
+   *  - devices added to stock from it: removed, if still in stock and never sold, reserved or repaired; devices already
+   *    deleted are skipped;
+   *  - payments made on the order (cash): the money goes back into the drawer ("Annulation paiement fournisseur");
+   *  - its invoice: a draft one is deleted with it; a cancelled one is kept (history) and no longer points to it; a
+   *    confirmed one blocks the deletion (cancel it first: it carries the debt and the payments).
+   * Other orders, sales, expenses and invoices are not touched.
    */
   app.delete('/supplier-orders/:id', async (req: Req<unknown, unknown, { id: string }>) => {
     if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut supprimer une commande fournisseur');
-    const { id } = await loadOrder(req.auth.tenantId, req.params.id);
-    await prisma.$transaction(async (tx) => {
+    const tenantId = req.auth.tenantId;
+    const { id } = await loadOrder(tenantId, req.params.id);
+    const images = await prisma.$transaction(async (tx) => {
       await lockOrder(tx, id);
-      const order = await loadOrder(req.auth.tenantId, id, tx);
-      const reason = deleteBlock(order, await deleteHistory(req.auth.tenantId, [id], tx));
-      if (reason === 'received') throw badRequest('Cette commande a déjà été réceptionnée (stock ou appareils) : elle ne peut pas être supprimée');
-      if (reason === 'paid') throw badRequest('Un paiement a été enregistré sur cette commande : elle ne peut pas être supprimée');
-      if (reason === 'invoiced') throw badRequest('Cette commande a une facture : elle ne peut pas être supprimée');
-      await tx.supplierOrder.delete({ where: { id } }); // its lines are deleted with it (cascade)
+      const order = await loadOrder(tenantId, id, tx);
+      const history = await deleteHistory(tenantId, [order], tx);
+      if (history.invoiced.has(id)) {
+        const inv = await tx.supplierInvoice.findFirst({ where: { tenantId, supplierOrderId: id, status: 'confirmed' }, select: { number: true } });
+        throw badRequest(`Cette commande a la facture ${inv?.number ?? ''} : annulez d’abord la facture`);
+      }
+      if (history.sold.has(id)) throw badRequest('Un appareil de cette commande a déjà été vendu, réservé ou réparé : elle ne peut pas être supprimée');
+
+      // Products received → out of stock again.
+      for (const item of order.items.filter((i) => i.itemType !== 'unit' && i.productId && i.quantityReceived > 0)) {
+        const product = await tx.product.findFirst({ where: { id: item.productId!, tenantId }, select: { id: true, name: true, stockQuantity: true } });
+        if (!product) continue; // deleted since: its stock went with it
+        if (product.stockQuantity < item.quantityReceived)
+          throw badRequest(`« ${product.name} » : ${item.quantityReceived} reçu(s) mais ${product.stockQuantity} en stock (une partie a été vendue) : la commande ne peut pas être supprimée`);
+        await moveStock(tx, {
+          tenantId,
+          productId: product.id,
+          delta: -item.quantityReceived,
+          type: 'adjustment',
+          reference: order.orderNumber,
+          notes: 'Commande fournisseur supprimée',
+          storeId: order.storeId,
+          userId: req.auth.userId,
+        });
+      }
+
+      // Devices added to stock from it (still in stock, never sold: checked above) → removed.
+      const detailIds = order.items.flatMap((i) => parseJson<UnitDetail[]>(i.unitDetails, []).map((d) => d.soldUnitId).filter(Boolean) as string[]);
+      const units = await tx.soldUnit.findMany({ where: { tenantId, OR: [{ supplierOrderId: id }, { id: { in: detailIds } }] }, select: { id: true, imageUrl: true } });
+      if (units.length) await tx.soldUnit.deleteMany({ where: { id: { in: units.map((u) => u.id) } } });
+
+      // Cash paid on the order → back into the drawer, once.
+      const paid = r2(num(order.amountPaid));
+      if (paid > 0) {
+        await moveCaisse(tx, { tenantId, storeId: order.storeId, delta: paid, type: 'cash_in', reason: `Annulation paiement fournisseur - ${order.orderNumber} (commande supprimée)`, userId: req.auth.userId });
+      }
+
+      // Its invoices: a draft goes with it, a cancelled one stays in the history without the link.
+      await tx.supplierInvoice.deleteMany({ where: { tenantId, supplierOrderId: id, status: 'draft' } });
+      await tx.supplierInvoice.updateMany({ where: { tenantId, supplierOrderId: id, status: 'cancelled' }, data: { supplierOrderId: null } });
+
+      await tx.supplierOrder.delete({ where: { id } }); // its lines go with it (cascade)
+      return units.map((u) => u.imageUrl).filter(Boolean) as string[];
     });
+    for (const url of images) await removeUpload(tenantId, url);
     return ok({ deleted: true });
   });
 }

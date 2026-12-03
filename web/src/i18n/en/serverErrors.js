@@ -157,9 +157,9 @@ export default {
     imeiExistsModel: "IMEI {imei} already exists ({brand} {model})",
     imeiInStock: "IMEI {imei} is already in stock",
     orderDeleteManagers: "Only a manager can delete a supplier order",
-    orderDeleteReceived: "This order has already been received (stock or devices): it cannot be deleted",
-    orderDeletePaid: "A payment was recorded on this order: it cannot be deleted",
-    orderDeleteInvoiced: "This order has an invoice: it cannot be deleted",
     periodInvalid: "Invalid period",
+    orderDeleteInvoicedNumber: "This order has invoice {number}: cancel the invoice first",
+    orderDeleteSold: "A device from this order was already sold, reserved or repaired: it cannot be deleted",
+    orderDeletePartSold: "“{name}”: {received} received but {stock} in stock (part of it was sold): the order cannot be deleted",
   },
 };

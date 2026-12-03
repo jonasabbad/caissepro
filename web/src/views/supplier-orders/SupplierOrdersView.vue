@@ -118,7 +118,8 @@ const deleteMutation = useMutation({
   mutationFn: (id) => supplierOrdersApi.remove(id),
   onSuccess: () => {
     deleteTarget.value = null;
-    for (const k of ['supplier-orders', 'suppliers', 'supplier']) queryClient.invalidateQueries({ queryKey: [k] });
+    // Its stock, devices and cash were undone with it.
+    for (const k of ['supplier-orders', 'suppliers', 'supplier', 'supplier-invoices', 'products', 'pos-products', 'sold-units', 'inventory-movements', 'caisse', 'dashboard', 'profit-loss']) queryClient.invalidateQueries({ queryKey: [k] });
     toast.value = { show: true, message: t('supplierOrders.remove.done'), type: 'success' };
   },
   onError: (e) => {

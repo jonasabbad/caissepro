@@ -114,59 +114,117 @@ describe('supplier order: phones registered one by one', () => {
 });
 
 describe('supplier order: delete', () => {
-  const lines = (productId: string) => [{ productId, productName: 'Chargeur', quantityOrdered: 4, unitCost: 25 }];
+  const lines = (productId: string, qty = 4) => [{ productId, productName: 'Chargeur', quantityOrdered: qty, unitCost: 25 }];
+  const drawer = async (api: any, storeId: string) => Number((await api.get(`/stores/${storeId}/caisse/balance`)).body.data.balance);
+  const stockOf = async (id: string) => (await prisma.product.findUniqueOrThrow({ where: { id } })).stockQuantity;
 
-  it('an order nothing has happened to is deleted with its lines; stock, cash and balances are untouched', async () => {
+  it('a draft order is deleted with its lines and disappears from the list; nothing else changes', async () => {
     const { api, supplier, store } = await setup();
     const made = (await api.post('/products', { name: 'Chargeur', costPrice: 20, retailPrice: 50, stockQuantity: 2 })).body.data.product;
     const draft = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
-    const pending = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
-    await api.post(`/supplier-orders/${pending.id}/submit`);
-    expect([draft.deleteBlockedBy, (await api.get(`/supplier-orders/${pending.id}`)).body.data.order.deleteBlockedBy]).toEqual([null, null]);
-
+    const other = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
+    expect(draft.deleteBlockedBy).toBeNull();
     expect((await api.delete(`/supplier-orders/${draft.id}`)).status).toBe(200);
-    expect((await api.delete(`/supplier-orders/${pending.id}`)).status).toBe(200);
     expect((await api.get(`/supplier-orders/${draft.id}`)).status).toBe(404);
-    expect(await prisma.supplierOrderItem.count({ where: { supplierOrderId: { in: [draft.id, pending.id] } } })).toBe(0);
-    const p = await prisma.product.findUniqueOrThrow({ where: { id: made.id } });
-    expect(p.stockQuantity).toBe(2);
-    expect(Number((await api.get(`/stores/${store.id}/caisse/balance`)).body.data.balance)).toBe(0);
-    expect(Number((await api.get(`/suppliers/${supplier.id}`)).body.data.supplier.currentBalance)).toBe(0);
+    const listed = (await api.get('/supplier-orders')).body.data.orders.map((o: any) => o.id);
+    expect(listed).toEqual([other.id]); // the other order is untouched
+    expect(await prisma.supplierOrderItem.count({ where: { supplierOrderId: draft.id } })).toBe(0);
+    expect([await stockOf(made.id), await drawer(api, store.id)]).toEqual([2, 0]);
   });
 
-  it('refused once received, paid or invoiced; the order and everything linked stay exactly as they were', async () => {
-    const { api, supplier, getOrder } = await setup();
+  it('a received and paid order: its stock leaves again, its cash goes back to the drawer, purchases and balances drop', async () => {
+    const { api, supplier, store } = await setup();
+    const made = (await api.post('/products', { name: 'Chargeur', costPrice: 20, retailPrice: 50, stockQuantity: 2 })).body.data.product;
+    const order = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
+    await api.post(`/supplier-orders/${order.id}/submit`);
+    await api.post(`/supplier-orders/${order.id}/receive`, { items: [{ itemId: order.items[0].id, quantityReceived: 4 }], paymentAmount: 60 });
+    expect([await stockOf(made.id), await drawer(api, store.id)]).toEqual([6, -60]);
+    expect((await api.get(`/supplier-orders/${order.id}`)).body.data.order.deleteBlockedBy).toBeNull();
+    const day = new Date().toISOString().slice(0, 10);
+    expect((await api.get(`/reports/profit-loss?dateFrom=${day}&dateTo=${day}`)).body.data.summary.purchases).toBe(100);
+
+    expect((await api.delete(`/supplier-orders/${order.id}`)).status).toBe(200);
+    expect([await stockOf(made.id), await drawer(api, store.id)]).toEqual([2, 0]);
+    const moves = await prisma.inventoryMovement.findMany({ where: { productId: made.id, reference: order.orderNumber }, orderBy: { createdAt: 'asc' } });
+    expect(moves.map((m) => [m.type, m.quantity])).toEqual([['purchase', 4], ['adjustment', -4]]);
+    expect((await api.get(`/suppliers/${supplier.id}`)).body.data.supplier.currentBalance).toBe(0);
+    expect((await api.get(`/reports/profit-loss?dateFrom=${day}&dateTo=${day}`)).body.data.summary.purchases).toBe(0);
+    expect((await api.get('/supplier-orders')).body.data.orders).toHaveLength(0);
+  });
+
+  it('a received order whose products were deleted since: the missing products do not stop the deletion', async () => {
+    const { api, supplier } = await setup();
+    const a = (await api.post('/products', { name: 'Câble', costPrice: 5, retailPrice: 20 })).body.data.product;
+    const b = (await api.post('/products', { name: 'Coque', costPrice: 5, retailPrice: 20 })).body.data.product;
+    const order = (
+      await api.post('/supplier-orders', {
+        supplierId: supplier.id,
+        items: [
+          { productId: a.id, productName: 'Câble', quantityOrdered: 3, unitCost: 5 },
+          { productId: b.id, productName: 'Coque', quantityOrdered: 2, unitCost: 5 },
+        ],
+      })
+    ).body.data.order;
+    await api.post(`/supplier-orders/${order.id}/submit`);
+    await api.post('/supplier-orders/receive-all', { orderIds: [order.id] });
+    expect((await api.delete(`/products/${a.id}`)).body.data).toEqual({ deleted: true }); // never sold: really deleted
+    expect((await api.delete(`/supplier-orders/${order.id}`)).status).toBe(200);
+    expect((await api.get(`/supplier-orders/${order.id}`)).status).toBe(404);
+    expect(await stockOf(b.id)).toBe(0); // the product still there gives its 2 back
+  });
+
+  it('devices still in stock go with the order (also when some were deleted already); a sold one blocks it', async () => {
+    const { api, supplier } = await setup();
+    const order = (await api.post('/supplier-orders', { supplierId: supplier.id, items: [{ itemType: 'unit', productName: 'Apple iPhone 13', quantityOrdered: 3, unitCost: 4000, brand: 'Apple', model: 'iPhone 13' }] })).body.data.order;
+    await api.patch(`/supplier-orders/${order.id}/items/${order.items[0].id}/units`, { units: [{ imei: nextImei() }, { imei: nextImei() }, { imei: nextImei() }] });
+    await api.post(`/supplier-orders/${order.id}/convert-all-units`);
+    const units = await prisma.soldUnit.findMany({ where: { supplierOrderId: order.id } });
+    expect(units).toHaveLength(3);
+    expect((await api.delete(`/phone-seller/sold-units/${units[0].id}`)).status).toBe(200); // deleted by hand first
+
+    // Sold: the order stays (its sale is history).
+    const sold = (await api.post('/checkout', { items: [{ soldUnitId: units[1].id, quantity: 1, unitPrice: 5000 }], payments: [{ method: 'cash', amount: 5000 }] })).body.data.transaction;
+    expect((await api.get(`/supplier-orders/${order.id}`)).body.data.order.deleteBlockedBy).toBe('sold');
+    expect((await api.delete(`/supplier-orders/${order.id}`)).status).toBe(400);
+    expect(await prisma.soldUnit.count({ where: { supplierOrderId: order.id } })).toBe(2);
+
+    // Once that sale is cancelled and the phone deleted, the order can go, with its last phone.
+    await api.post(`/transactions/${sold.id}/cancel`, { reason: 'erreur' });
+    const second = (await api.post('/supplier-orders', { supplierId: supplier.id, items: [{ itemType: 'unit', productName: 'Apple iPhone 14', quantityOrdered: 1, unitCost: 5000, brand: 'Apple', model: 'iPhone 14' }] })).body.data.order;
+    await api.post(`/supplier-orders/${second.id}/convert-all-units`);
+    expect((await api.delete(`/supplier-orders/${second.id}`)).status).toBe(200);
+    expect(await prisma.soldUnit.count({ where: { supplierOrderId: second.id } })).toBe(0);
+  });
+
+  it('refused while part of the received stock was sold, or while it has a confirmed invoice; a cancelled invoice stays in the history', async () => {
+    const { api, supplier } = await setup();
     const made = (await api.post('/products', { name: 'Chargeur', costPrice: 20, retailPrice: 50 })).body.data.product;
+    const order = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
+    await api.post(`/supplier-orders/${order.id}/submit`);
+    await api.post(`/supplier-orders/${order.id}/receive`, { items: [{ itemId: order.items[0].id, quantityReceived: 4 }] });
+    await api.post('/checkout', { items: [{ productId: made.id, quantity: 3, unitPrice: 50 }], payments: [{ method: 'cash', amount: 150 }] });
+    const refused = await api.delete(`/supplier-orders/${order.id}`);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error?.message ?? refused.body.message).toContain('une partie a été vendue');
+    expect(await stockOf(made.id)).toBe(1); // nothing was changed
 
-    const received = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
-    await api.post(`/supplier-orders/${received.id}/submit`);
-    await api.post(`/supplier-orders/${received.id}/receive`, { items: [{ itemId: received.items[0].id, quantityReceived: 1 }] });
-    expect((await getOrder(received.id)).deleteBlockedBy).toBe('received');
-    expect((await api.delete(`/supplier-orders/${received.id}`)).status).toBe(400);
-    expect((await prisma.product.findUniqueOrThrow({ where: { id: made.id } })).stockQuantity).toBe(1);
-
-    const paid = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
-    await api.post(`/supplier-orders/${paid.id}/submit`);
-    await api.post(`/supplier-orders/${paid.id}/payment`, { amount: 10 });
-    expect((await getOrder(paid.id)).deleteBlockedBy).toBe('paid');
-    expect((await api.delete(`/supplier-orders/${paid.id}`)).status).toBe(400);
-
-    const invoiced = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
+    const invoiced = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id, 1) })).body.data.order;
     await api.post(`/supplier-orders/${invoiced.id}/submit`);
     const inv = (await api.post(`/supplier-invoices/from-order/${invoiced.id}`)).body.data.invoice;
-    expect((await getOrder(invoiced.id)).deleteBlockedBy).toBe('invoiced');
+    await api.post(`/supplier-invoices/${inv.id}/confirm`);
+    expect((await api.get(`/supplier-orders/${invoiced.id}`)).body.data.order.deleteBlockedBy).toBe('invoiced');
     expect((await api.delete(`/supplier-orders/${invoiced.id}`)).status).toBe(400);
-    // Even once its invoice is cancelled, the invoice keeps pointing to the order: it stays.
-    await api.post(`/supplier-invoices/${inv.id}/cancel`);
-    expect((await api.delete(`/supplier-orders/${invoiced.id}`)).status).toBe(400);
+    expect((await api.post(`/supplier-invoices/${inv.id}/cancel`)).status).toBe(200);
+    expect((await api.delete(`/supplier-orders/${invoiced.id}`)).status).toBe(200);
+    const kept = await prisma.supplierInvoice.findUniqueOrThrow({ where: { id: inv.id } });
+    expect([kept.status, kept.supplierOrderId]).toEqual(['cancelled', null]);
 
-    // A device already added to stock from the order keeps it too.
-    const phones = (await api.post('/supplier-orders', { supplierId: supplier.id, items: [{ itemType: 'unit', productName: 'Apple iPhone 13', quantityOrdered: 2, unitCost: 4000, brand: 'Apple', model: 'iPhone 13' }] })).body.data.order;
-    await api.patch(`/supplier-orders/${phones.id}/items/${phones.items[0].id}/units`, { units: [{ imei: nextImei() }, {}] });
-    await api.post(`/supplier-orders/${phones.id}/items/${phones.items[0].id}/convert-units`, { unitIndexes: [0] });
-    expect((await api.delete(`/supplier-orders/${phones.id}`)).status).toBe(400);
-
-    for (const o of [received, paid, invoiced, phones]) expect((await api.get(`/supplier-orders/${o.id}`)).status).toBe(200);
+    // A draft invoice goes with its order.
+    const drafted = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id, 1) })).body.data.order;
+    await api.post(`/supplier-orders/${drafted.id}/submit`);
+    const draftInv = (await api.post(`/supplier-invoices/from-order/${drafted.id}`)).body.data.invoice;
+    expect((await api.delete(`/supplier-orders/${drafted.id}`)).status).toBe(200);
+    expect(await prisma.supplierInvoice.count({ where: { id: draftInv.id } })).toBe(0);
   });
 
   it('only a manager can delete', async () => {

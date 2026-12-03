@@ -243,13 +243,12 @@ export default {
     remove: {
       action: 'Delete',
       title: 'Delete order {number}?',
-      confirm: 'Order {number} ({amount}, {supplier}) and its lines will be permanently deleted. No stock, payment or invoice is affected, as none exists for it yet. This cannot be undone.',
+      confirm: 'Order {number} ({amount}, {supplier}) will be permanently deleted. What it did is undone: goods received leave the stock again, its phones and devices still in stock are removed, and cash paid on it goes back to the cash drawer. This cannot be undone.',
       done: 'Order deleted',
       error: 'The order could not be deleted',
       blocked: {
-        received: 'Cannot be deleted: goods or devices were already received into stock.',
-        paid: 'Cannot be deleted: a payment was recorded.',
-        invoiced: 'Cannot be deleted: it has an invoice.',
+        invoiced: 'Cannot be deleted: it has a confirmed invoice. Cancel the invoice first.',
+        sold: 'Cannot be deleted: a device from this order was sold, reserved or repaired.',
       },
     },
     form: {

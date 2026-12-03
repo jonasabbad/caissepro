@@ -157,9 +157,9 @@ export default {
     imeiExistsModel: "IMEI {imei} موجود مسبقاً ({brand} {model})",
     imeiInStock: "IMEI {imei} موجود مسبقاً في المخزون",
     orderDeleteManagers: "المدير وحده يمكنه حذف طلبية مورد",
-    orderDeleteReceived: "تم استلام هذه الطلبية (مخزون أو أجهزة): لا يمكن حذفها",
-    orderDeletePaid: "تم تسجيل دفعة على هذه الطلبية: لا يمكن حذفها",
-    orderDeleteInvoiced: "لهذه الطلبية فاتورة: لا يمكن حذفها",
     periodInvalid: "فترة غير صالحة",
+    orderDeleteInvoicedNumber: "لهذه الطلبية الفاتورة {number}: ألغِ الفاتورة أولاً",
+    orderDeleteSold: "تم بيع أو حجز أو إصلاح جهاز من هذه الطلبية: لا يمكن حذفها",
+    orderDeletePartSold: "«{name}»: تم استلام {received} لكن المخزون {stock} (بيع جزء منه): لا يمكن حذف الطلبية",
   },
 };

@@ -243,13 +243,12 @@ export default {
     remove: {
       action: 'Supprimer',
       title: 'Supprimer la commande {number} ?',
-      confirm: 'La commande {number} ({amount}, {supplier}) et ses lignes seront supprimées définitivement. Aucun stock, paiement ni facture n’est touché : il n’en existe pas encore pour elle. Action irréversible.',
+      confirm: 'La commande {number} ({amount}, {supplier}) sera supprimée définitivement. Ce qu’elle a fait est annulé : la marchandise reçue ressort du stock, ses téléphones et appareils encore en stock sont retirés, et l’argent payé dessus revient dans la caisse. Action irréversible.',
       done: 'Commande supprimée',
       error: 'La commande n’a pas pu être supprimée',
       blocked: {
-        received: 'Suppression impossible : de la marchandise ou des appareils ont déjà été reçus en stock.',
-        paid: 'Suppression impossible : un paiement a été enregistré.',
-        invoiced: 'Suppression impossible : elle a une facture.',
+        invoiced: 'Suppression impossible : elle a une facture validée. Annulez d’abord la facture.',
+        sold: 'Suppression impossible : un appareil de cette commande a été vendu, réservé ou réparé.',
       },
     },
     form: {

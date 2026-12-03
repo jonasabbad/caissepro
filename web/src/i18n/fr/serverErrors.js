@@ -159,9 +159,9 @@ export default {
     imeiExistsModel: "L’IMEI {imei} existe déjà ({brand} {model})",
     imeiInStock: "L’IMEI {imei} existe déjà en stock",
     orderDeleteManagers: "Seul un responsable peut supprimer une commande fournisseur",
-    orderDeleteReceived: "Cette commande a déjà été réceptionnée (stock ou appareils) : elle ne peut pas être supprimée",
-    orderDeletePaid: "Un paiement a été enregistré sur cette commande : elle ne peut pas être supprimée",
-    orderDeleteInvoiced: "Cette commande a une facture : elle ne peut pas être supprimée",
     periodInvalid: "Période invalide",
+    orderDeleteInvoicedNumber: "Cette commande a la facture {number} : annulez d’abord la facture",
+    orderDeleteSold: "Un appareil de cette commande a déjà été vendu, réservé ou réparé : elle ne peut pas être supprimée",
+    orderDeletePartSold: "« {name} » : {received} reçu(s) mais {stock} en stock (une partie a été vendue) : la commande ne peut pas être supprimée",
   },
 };
