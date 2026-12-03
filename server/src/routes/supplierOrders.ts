@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { moveCaisse } from '../lib/caisse.js';
 import { prisma, Prisma, type Tx } from '../lib/prisma.js';
-import { badRequest, conflict, notFound } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
+import { isManager } from '../lib/auth.js';
 import { qStr } from '../lib/pagination.js';
 import { makeRef } from '../lib/refs.js';
 import { moveStock } from '../lib/stock.js';
@@ -49,6 +50,30 @@ const itemSchema = z.object({
   brand: z.string().optional().nullable(),
   model: z.string().optional().nullable(),
   defaultSalePrice: z.coerce.number().min(0).optional().nullable(),
+  // Device lines: what every device of the line starts with (each can then be changed one by one).
+  storage: z.string().trim().max(50).optional().nullable(),
+  color: z.string().trim().max(50).optional().nullable(),
+  condition: z.string().trim().max(30).optional().nullable(),
+});
+type ItemInput = z.infer<typeof itemSchema>;
+
+/** The order line as stored. A device line starts with one entry per device to fill in (IMEI, storage, colour…). */
+const lineData = (i: ItemInput) => ({
+  itemType: i.itemType,
+  productId: i.itemType === 'product' ? (i.productId ?? null) : null,
+  productName: i.productName,
+  sku: i.sku ?? null,
+  quantityOrdered: i.quantityOrdered,
+  unitCost: r2(i.unitCost),
+  totalCost: r2(i.quantityOrdered * i.unitCost),
+  deviceType: i.deviceType ?? null,
+  brand: i.brand ?? null,
+  deviceModel: i.model ?? null,
+  defaultSalePrice: i.defaultSalePrice ?? null,
+  unitDetails:
+    i.itemType === 'unit' && (i.storage || i.color || i.condition)
+      ? JSON.stringify(Array.from({ length: i.quantityOrdered }, () => ({ storage: i.storage || undefined, color: i.color || undefined, condition: i.condition || undefined })))
+      : null,
 });
 
 const orderSchema = z.object({
@@ -79,9 +104,11 @@ type LoadedOrder = Awaited<ReturnType<typeof loadOrder>>;
  * payment status and history — taken from the invoice once it is confirmed (see lib/orderMoney.ts).
  */
 async function presentMany(tenantId: string, orders: LoadedOrder[]) {
-  const [suppliers, invoices] = await Promise.all([
+  const ids = orders.map((o) => o.id);
+  const [suppliers, invoices, history] = await Promise.all([
     prisma.supplier.findMany({ where: { id: { in: [...new Set(orders.map((o) => o.supplierId))] } }, select: { id: true, name: true, phone: true } }),
-    orderInvoices(tenantId, orders.map((o) => o.id)),
+    orderInvoices(tenantId, ids),
+    deleteHistory(tenantId, ids),
   ]);
   const supplierOf = new Map(suppliers.map((s) => [s.id, s]));
   return orders.map((order) => {
@@ -93,8 +120,35 @@ async function presentMany(tenantId: string, orders: LoadedOrder[]) {
       ...money,
       supplier: supplierOf.get(order.supplierId) ?? null,
       invoice: inv ? { id: inv.id, number: inv.number, status: inv.status } : null,
+      deleteBlockedBy: deleteBlock(order, history),
     });
   });
+}
+
+/** Orders that have an invoice (any status, cancelled ones included) or devices in stock: their history must stay. */
+async function deleteHistory(tenantId: string, orderIds: string[], db: Tx | typeof prisma = prisma) {
+  if (!orderIds.length) return { invoiced: new Set<string>(), devices: new Set<string>() };
+  const [inv, units] = await Promise.all([
+    db.supplierInvoice.findMany({ where: { tenantId, supplierOrderId: { in: orderIds } }, select: { supplierOrderId: true } }),
+    db.soldUnit.findMany({ where: { tenantId, supplierOrderId: { in: orderIds } }, select: { supplierOrderId: true } }),
+  ]);
+  return { invoiced: new Set(inv.map((i) => i.supplierOrderId!)), devices: new Set(units.map((u) => u.supplierOrderId!)) };
+}
+
+/**
+ * Why an order cannot be deleted, or null when it can. Only an order nothing has happened to yet can go: no stock or
+ * device received, no payment ever recorded, no invoice. Anything else is part of the stock, cash and supplier
+ * history, which must stay as it is (such an order can be cancelled, or corrected from its invoice).
+ */
+function deleteBlock(
+  order: { id: string; amountPaid: unknown; payments: string; items: { quantityReceived: number; unitDetails: string | null }[] },
+  history: { invoiced: Set<string>; devices: Set<string> },
+): 'received' | 'paid' | 'invoiced' | null {
+  const unitsAdded = order.items.some((i) => parseJson<UnitDetail[]>(i.unitDetails, []).some((d) => d.addedToInventory));
+  if (order.items.some((i) => i.quantityReceived > 0) || unitsAdded || history.devices.has(order.id)) return 'received';
+  if (num(order.amountPaid) > 0 || parseJson<unknown[]>(order.payments, []).length > 0) return 'paid';
+  if (history.invoiced.has(order.id)) return 'invoiced';
+  return null;
 }
 const present = async (order: LoadedOrder) => (await presentMany(order.tenantId, [order]))[0];
 
@@ -216,21 +270,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
         amountRemaining: total,
         notes: body.notes || null,
         createdBy: req.auth.userId,
-        items: {
-          create: body.items.map((i) => ({
-            itemType: i.itemType,
-            productId: i.itemType === 'product' ? (i.productId ?? null) : null,
-            productName: i.productName,
-            sku: i.sku ?? null,
-            quantityOrdered: i.quantityOrdered,
-            unitCost: r2(i.unitCost),
-            totalCost: r2(i.quantityOrdered * i.unitCost),
-            deviceType: i.deviceType ?? null,
-            brand: i.brand ?? null,
-            deviceModel: i.model ?? null,
-            defaultSalePrice: i.defaultSalePrice ?? null,
-          })),
-        },
+        items: { create: body.items.map(lineData) },
       },
       include,
     });
@@ -252,21 +292,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
           data: {
             totalAmount: total,
             amountRemaining: r2(total - num(order.amountPaid)),
-            items: {
-              create: body.items.map((i) => ({
-                itemType: i.itemType,
-                productId: i.productId ?? null,
-                productName: i.productName,
-                sku: i.sku ?? null,
-                quantityOrdered: i.quantityOrdered,
-                unitCost: r2(i.unitCost),
-                totalCost: r2(i.quantityOrdered * i.unitCost),
-                deviceType: i.deviceType ?? null,
-                brand: i.brand ?? null,
-                deviceModel: i.model ?? null,
-                defaultSalePrice: i.defaultSalePrice ?? null,
-              })),
-            },
+            items: { create: body.items.map(lineData) },
           },
         });
       }
@@ -315,7 +341,9 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       const done = await tx.supplierOrderItem.updateMany({ where: { id: item.id, quantityReceived: item.quantityReceived }, data: { quantityReceived: item.quantityReceived + r.quantityReceived } });
       if (done.count !== 1) throw conflict('Réception déjà en cours, réessayez');
       if (item.productId) {
-        await tx.product.update({ where: { id: item.productId }, data: { costPrice: item.unitCost } });
+        // The line's purchase cost (and its selling price, when one was given) become the product's prices.
+        const sale = item.defaultSalePrice != null && num(item.defaultSalePrice) > 0 ? { retailPrice: item.defaultSalePrice } : {};
+        await tx.product.update({ where: { id: item.productId }, data: { costPrice: item.unitCost, ...sale } });
         await moveStock(tx, {
           tenantId: req.auth.tenantId,
           productId: item.productId,
@@ -392,19 +420,56 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
   });
 
-  app.patch('/supplier-orders/:id/items/:itemId/units', async (req: Req<{ units: UnitDetail[] }, unknown, { id: string; itemId: string }>) => {
+  const optText = (max: number) => z.string().trim().max(max).optional().nullable().transform((v) => v || undefined);
+  const optNum = (schema: z.ZodNumber) => z.union([schema, z.null(), z.literal('')]).optional().transform((v) => (v === '' || v == null ? undefined : v));
+  const unitSchema = z.object({
+    imei: optText(20),
+    serialNumber: optText(60),
+    storage: optText(50),
+    color: optText(50),
+    condition: optText(30),
+    batteryHealth: optNum(z.coerce.number().int().min(0).max(100)),
+    chargeCycles: optNum(z.coerce.number().int().min(0)),
+    purchasePrice: optNum(z.coerce.number().min(0)),
+    salePrice: optNum(z.coerce.number().min(0)),
+    notes: optText(1000),
+  });
+
+  /**
+   * Saves what was typed for each device of a line (IMEI, storage, colour, condition, prices…), before they are added
+   * to stock. Devices already in stock keep what they were added with (they are edited from their own page). An IMEI
+   * may appear once: not twice in the order, and not on a device already in stock.
+   */
+  app.patch('/supplier-orders/:id/items/:itemId/units', async (req: Req<{ units: unknown[] }, unknown, { id: string; itemId: string }>) => {
+    const input = z.object({ units: z.array(unitSchema).max(500) }).parse(req.body ?? {}).units;
     const order = await loadOrder(req.auth.tenantId, req.params.id);
+    if (order.status === 'cancelled') throw badRequest('Commande annulée');
     const item = order.items.find((i) => i.id === req.params.itemId);
     if (!item || item.itemType !== 'unit') throw notFound('Order item', req.params.itemId);
     const current = parseJson<UnitDetail[]>(item.unitDetails, []);
-    const units = (req.body?.units ?? []).slice(0, item.quantityOrdered).map((u, i) => ({
-      ...u,
-      addedToInventory: current[i]?.addedToInventory ?? false,
-      soldUnitId: current[i]?.soldUnitId,
-    }));
+    const units: UnitDetail[] = input.slice(0, item.quantityOrdered).map((u, i) =>
+      current[i]?.addedToInventory ? current[i] : { ...u, addedToInventory: false },
+    );
+    await assertImeisFree(req.auth.tenantId, order, item.id, units);
     await prisma.supplierOrderItem.update({ where: { id: item.id }, data: { unitDetails: JSON.stringify(units) } });
     return ok({ updated: true });
   });
+
+  /** An IMEI typed for a device not yet in stock must be new: not on another device of the order, nor already in stock. */
+  async function assertImeisFree(tenantId: string, order: LoadedOrder, itemId: string, units: UnitDetail[], db: Tx | typeof prisma = prisma) {
+    const pending = units.filter((u) => !u.addedToInventory && u.imei).map((u) => u.imei!);
+    const seen = new Set<string>();
+    for (const other of order.items.filter((i) => i.itemType === 'unit' && i.id !== itemId)) {
+      for (const d of parseJson<UnitDetail[]>(other.unitDetails, [])) if (d.imei && !d.addedToInventory) seen.add(d.imei);
+    }
+    for (const imei of pending) {
+      if (seen.has(imei)) throw conflict(`L’IMEI ${imei} est saisi deux fois dans cette commande`);
+      seen.add(imei);
+    }
+    if (!pending.length) return;
+    const clash = await db.soldUnit.findFirst({ where: { tenantId, imei: { in: pending } }, select: { imei: true, brand: true, model: true } });
+    if (clash) throw conflict(`L’IMEI ${clash.imei} existe déjà (${clash.brand} ${clash.model})`);
+  }
 
   /** Turns ordered devices into phones in stock (sold units), one per index. */
   async function convertUnits(tx: Tx, req: Req, orderId: string, itemId: string, indexes: number[]) {
@@ -419,6 +484,8 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     for (const idx of indexes) {
       const d = details[idx];
       if (!d || d.addedToInventory) continue;
+      if (d.imei && (await tx.soldUnit.findFirst({ where: { tenantId: req.auth.tenantId, imei: d.imei }, select: { id: true } })))
+        throw conflict(`L’IMEI ${d.imei} existe déjà en stock`);
       const purchase = d.purchasePrice ?? num(item.unitCost);
       const sale = d.salePrice ?? (item.defaultSalePrice != null ? num(item.defaultSalePrice) : purchase);
       const unit = await createUnit(
@@ -472,5 +539,25 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       return n;
     });
     return ok({ converted });
+  });
+
+  /**
+   * Deletes an order nothing has happened to yet (see deleteBlock): its lines go with it, and no stock, device, cash,
+   * payment or invoice is touched since none exists. Managers only. Everything is re-checked under the order's lock,
+   * so a reception or payment made meanwhile makes the deletion refused rather than leave anything inconsistent.
+   */
+  app.delete('/supplier-orders/:id', async (req: Req<unknown, unknown, { id: string }>) => {
+    if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut supprimer une commande fournisseur');
+    const { id } = await loadOrder(req.auth.tenantId, req.params.id);
+    await prisma.$transaction(async (tx) => {
+      await lockOrder(tx, id);
+      const order = await loadOrder(req.auth.tenantId, id, tx);
+      const reason = deleteBlock(order, await deleteHistory(req.auth.tenantId, [id], tx));
+      if (reason === 'received') throw badRequest('Cette commande a déjà été réceptionnée (stock ou appareils) : elle ne peut pas être supprimée');
+      if (reason === 'paid') throw badRequest('Un paiement a été enregistré sur cette commande : elle ne peut pas être supprimée');
+      if (reason === 'invoiced') throw badRequest('Cette commande a une facture : elle ne peut pas être supprimée');
+      await tx.supplierOrder.delete({ where: { id } }); // its lines are deleted with it (cascade)
+    });
+    return ok({ deleted: true });
   });
 }

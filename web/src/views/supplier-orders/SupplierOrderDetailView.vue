@@ -19,10 +19,13 @@ import {
   PaperAirplaneIcon,
   PencilSquareIcon,
   ShoppingBagIcon,
+  TrashIcon,
 } from '@heroicons/vue/24/outline';
 import { supplierOrdersApi } from '@/api/supplierOrders';
 import { supplierInvoicesApi } from '@/api/supplierInvoices';
-import { formatCurrency, formatDate } from '@/utils/format';
+import { formatCurrency, formatDate, hasManagerRole } from '@/utils/format';
+import { isValidImei } from '@/api/soldUnits';
+import { useAuthStore } from '@/stores/auth';
 import { apiErrorMessage } from '@/api/http';
 import { payBadge, statusInfo } from '@/utils/supplierOrderStatus';
 import Toast from '@/components/ui/Toast.vue';
@@ -32,6 +35,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
+const auth = useAuthStore();
 const orderId = computed(() => route.params.id);
 const invoicing = ref(false);
 async function createInvoice() {
@@ -62,9 +66,25 @@ const refresh = () => {
   queryClient.invalidateQueries({ queryKey: ['supplier'] });
 };
 
-// Per-device rows built from the item's unitDetails.
+// Per-device rows built from the item's unitDetails: one per device ordered, each filled in on its own (IMEI,
+// storage, colour, condition, prices) before it is added to stock. What is typed and not saved yet is kept when the
+// order reloads (e.g. after another device was added to stock).
 const expanded = ref({});
 const unitRows = ref({});
+const dirty = ref({}); // itemId → true while edits are not saved
+const CONDITIONS = ['new', 'new_no_box', 'grade_a_plus', 'grade_a', 'grade_b', 'grade_c'];
+const rowFrom = (item, d) => ({
+  imei: d.imei || '',
+  serialNumber: d.serialNumber || '',
+  storage: d.storage || '',
+  color: d.color || '',
+  batteryHealth: d.batteryHealth ?? '',
+  condition: d.condition || 'grade_a',
+  purchasePrice: d.purchasePrice ?? Number(item.unitCost),
+  salePrice: d.salePrice ?? (item.defaultSalePrice ? Number(item.defaultSalePrice) : ''),
+  addedToInventory: d.addedToInventory || false,
+  soldUnitId: d.soldUnitId || undefined,
+});
 watch(
   order,
   (o) => {
@@ -72,25 +92,80 @@ watch(
     for (const item of o.items) {
       if (item.itemType !== 'unit') continue;
       const details = item.unitDetails || [];
+      const local = unitRows.value[item.id] || [];
       const rows = [];
       for (let i = 0; i < item.quantity; i++) {
-        const d = details[i] || {};
-        rows.push({
-          imei: d.imei || '',
-          serialNumber: d.serialNumber || '',
-          batteryHealth: d.batteryHealth ?? undefined,
-          condition: d.condition || '',
-          purchasePrice: d.purchasePrice ?? Number(item.unitCost),
-          salePrice: d.salePrice ?? (item.defaultSalePrice ? Number(item.defaultSalePrice) : undefined),
-          addedToInventory: d.addedToInventory || false,
-          soldUnitId: d.soldUnitId || undefined,
-        });
+        const server = rowFrom(item, details[i] || {});
+        rows.push(!server.addedToInventory && dirty.value[item.id] && local[i] ? local[i] : server);
       }
       unitRows.value[item.id] = rows;
     }
   },
   { immediate: true },
 );
+// Opened from the new order screen: its devices are shown ready to fill in.
+const autoOpened = ref(false);
+watch(
+  order,
+  (o) => {
+    if (!o || autoOpened.value || !route.query.devices) return;
+    autoOpened.value = true;
+    for (const item of o.items) if (item.itemType === 'unit') expanded.value[item.id] = true;
+  },
+  { immediate: true },
+);
+const markDirty = (itemId) => (dirty.value[itemId] = true);
+
+/** What may be wrong with a device's IMEI: not 15 valid digits (phones only), or the same IMEI twice in the order. */
+function imeiIssue(item, idx) {
+  const imei = (unitRows.value[item.id]?.[idx]?.imei || '').trim();
+  if (!imei) return '';
+  let count = 0;
+  for (const rows of Object.values(unitRows.value)) count += rows.filter((r) => r.imei.trim() === imei).length;
+  if (count > 1) return t('supplierOrders.units.imeiTwice');
+  if (isPhoneLike(item) && !isValidImei(imei)) return t('supplierOrders.units.imeiInvalid');
+  return '';
+}
+const isPhoneLike = (item) => ['phone', 'tablet', 'watch'].includes(item.deviceType || 'phone');
+const toNum = (v) => (v === '' || v == null ? undefined : Number(v));
+const unitsPayload = (itemId) =>
+  (unitRows.value[itemId] || []).map((r) => ({
+    imei: r.imei.trim(),
+    serialNumber: r.serialNumber.trim(),
+    storage: r.storage.trim(),
+    color: r.color.trim(),
+    condition: r.condition,
+    batteryHealth: toNum(r.batteryHealth),
+    purchasePrice: toNum(r.purchasePrice),
+    salePrice: toNum(r.salePrice),
+  }));
+const savingItem = ref(null);
+/** Saves the devices' details of a line (also done before adding any of them to stock). */
+async function saveItem(itemId, { quiet = false } = {}) {
+  if (!dirty.value[itemId]) return true;
+  savingItem.value = itemId;
+  try {
+    await supplierOrdersApi.updateItemUnits(orderId.value, itemId, unitsPayload(itemId));
+    dirty.value[itemId] = false;
+    if (!quiet) notify(t('supplierOrders.units.saved'));
+    refresh();
+    return true;
+  } catch (e) {
+    notify(apiErrorMessage(e, t('supplierOrders.units.saveError')), 'error');
+    return false;
+  } finally {
+    savingItem.value = null;
+  }
+}
+async function saveAll() {
+  for (const id of Object.keys(dirty.value)) if (dirty.value[id] && !(await saveItem(id, { quiet: true }))) return false;
+  return true;
+}
+/** A scan in an IMEI field (reader types the code + Enter) moves to the next device's IMEI. */
+function nextImeiField(itemId, idx) {
+  const next = document.querySelector(`[data-imei="${itemId}-${idx + 1}"]`);
+  if (next) next.focus();
+}
 const isPhone = (item) => item.deviceType === 'phone';
 const isCancelled = computed(() => order.value?.status === 'cancelled');
 const isDraft = computed(() => order.value?.status === 'draft');
@@ -204,13 +279,14 @@ const convertOne = useMutation({
     convertingUnit.value = null;
     notify(t('supplierOrders.toast.unitAdded'));
   },
-  onError: () => {
+  onError: (e) => {
     convertingUnit.value = null;
-    notify(t('supplierOrders.toast.convertError'), 'error');
+    notify(apiErrorMessage(e, t('supplierOrders.toast.convertError')), 'error');
   },
 });
-function convertUnit(itemId, index) {
+async function convertUnit(itemId, index) {
   convertingUnit.value = `${itemId}-${index}`;
+  if (!(await saveItem(itemId, { quiet: true }))) return (convertingUnit.value = null);
   convertOne.mutate({ itemId, unitIndexes: [index] });
 }
 const convertingItem = ref(null);
@@ -222,25 +298,46 @@ const convertItem = useMutation({
     convertingItem.value = null;
     notify(t('supplierOrders.toast.unitsAdded', { count: res.converted }));
   },
-  onError: () => {
+  onError: (e) => {
     convertingItem.value = null;
-    notify(t('supplierOrders.toast.convertError'), 'error');
+    notify(apiErrorMessage(e, t('supplierOrders.toast.convertError')), 'error');
   },
 });
-function convertItemUnits(itemId) {
+async function convertItemUnits(itemId) {
   const indexes = (unitRows.value[itemId] || []).map((r, i) => (r.addedToInventory ? -1 : i)).filter((i) => i >= 0);
   if (!indexes.length) return;
   convertingItem.value = itemId;
+  if (!(await saveItem(itemId, { quiet: true }))) return (convertingItem.value = null);
   convertItem.mutate({ itemId, unitIndexes: indexes });
 }
 const convertAll = useMutation({
-  mutationFn: () => supplierOrdersApi.convertAllUnits(orderId.value),
+  mutationFn: async () => {
+    if (!(await saveAll())) throw new Error('save');
+    return supplierOrdersApi.convertAllUnits(orderId.value);
+  },
   onSuccess: (res) => {
     refresh();
     queryClient.invalidateQueries({ queryKey: ['sold-units'] });
     notify(t('supplierOrders.toast.unitsAdded', { count: res.converted }));
   },
-  onError: () => notify(t('supplierOrders.toast.convertError'), 'error'),
+  onError: (e) => e?.message !== 'save' && notify(apiErrorMessage(e, t('supplierOrders.toast.convertError')), 'error'),
+});
+
+// ── Delete (only an order nothing has happened to: no stock, payment or invoice; managers only) ──
+const canDelete = computed(() => !!order.value && hasManagerRole(auth.currentUser?.roles));
+const deleteOpen = ref(false);
+const deleteMutation = useMutation({
+  mutationFn: () => supplierOrdersApi.remove(orderId.value),
+  onSuccess: () => {
+    deleteOpen.value = false;
+    for (const k of ['supplier-orders', 'suppliers', 'supplier']) queryClient.invalidateQueries({ queryKey: [k] });
+    router.push('/app/supplier-orders');
+  },
+  onError: (e) => {
+    deleteOpen.value = false;
+    notify(apiErrorMessage(e, t('supplierOrders.remove.error')), 'error');
+    refresh();
+  },
 });
 
 const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent';
@@ -286,6 +383,16 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
           </button>
           <button v-if="(order.status === 'draft' || order.status === 'pending') && !order.invoice" class="btn-secondary text-danger-600" @click="cancelOpen = true">
             {{ t('supplierOrders.cancelOrder') }}
+          </button>
+          <button
+            v-if="canDelete"
+            type="button"
+            class="btn-secondary inline-flex items-center gap-2 text-danger-600 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="!!order.deleteBlockedBy"
+            :title="order.deleteBlockedBy ? t(`supplierOrders.remove.blocked.${order.deleteBlockedBy}`) : ''"
+            @click="deleteOpen = true"
+          >
+            <TrashIcon class="h-5 w-5" /> {{ t('supplierOrders.remove.action') }}
           </button>
         </div>
       </div>
@@ -453,6 +560,7 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
               leave-to-class="opacity-0 -translate-y-2"
             >
               <div v-if="item.itemType === 'unit' && expanded[item.id]" class="bg-gray-50/50 px-5 pb-5">
+                <p v-if="!isCancelled && (unitRows[item.id] || []).some((r) => !r.addedToInventory)" class="mb-3 pt-1 text-xs text-gray-500">{{ t('supplierOrders.units.hint') }}</p>
                 <div class="space-y-3">
                   <div
                     v-for="(u, idx) in unitRows[item.id]"
@@ -495,18 +603,86 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
                         </RouterLink>
                       </div>
                     </div>
-                    <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-700">
+                    <div v-if="!u.addedToInventory && !isCancelled" class="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8" @click.stop>
+                      <div class="col-span-2">
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500" :for="`imei-${item.id}-${idx}`">{{ isPhoneLike(item) ? 'IMEI' : t('supplierOrders.units.serial') }}</label>
+                        <input
+                          v-if="isPhoneLike(item)"
+                          :id="`imei-${item.id}-${idx}`"
+                          v-model="u.imei"
+                          :data-imei="`${item.id}-${idx}`"
+                          type="text"
+                          inputmode="numeric"
+                          maxlength="20"
+                          autocomplete="off"
+                          :class="['input px-2 py-1.5 font-mono text-sm', imeiIssue(item, idx) && 'border-amber-400']"
+                          @input="markDirty(item.id)"
+                          @keydown.enter.prevent="nextImeiField(item.id, idx)"
+                        />
+                        <input
+                          v-else
+                          :id="`imei-${item.id}-${idx}`"
+                          v-model="u.serialNumber"
+                          :data-imei="`${item.id}-${idx}`"
+                          type="text"
+                          maxlength="60"
+                          autocomplete="off"
+                          class="input px-2 py-1.5 font-mono text-sm"
+                          @input="markDirty(item.id)"
+                          @keydown.enter.prevent="nextImeiField(item.id, idx)"
+                        />
+                        <p v-if="imeiIssue(item, idx)" class="mt-0.5 text-xs text-amber-700">{{ imeiIssue(item, idx) }}</p>
+                      </div>
+                      <div>
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500">{{ t('supplierOrders.units.storage') }}</label>
+                        <input v-model="u.storage" type="text" maxlength="50" class="input px-2 py-1.5 text-sm" @input="markDirty(item.id)" />
+                      </div>
+                      <div>
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500">{{ t('supplierOrders.units.color') }}</label>
+                        <input v-model="u.color" type="text" maxlength="50" class="input px-2 py-1.5 text-sm" @input="markDirty(item.id)" />
+                      </div>
+                      <div>
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500">{{ t('supplierOrders.units.condition') }}</label>
+                        <select v-model="u.condition" class="input px-2 py-1.5 text-sm" @change="markDirty(item.id)">
+                          <option v-for="c in CONDITIONS" :key="c" :value="c">{{ conditionLabel(c) }}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500">{{ t('supplierOrders.units.battery') }}</label>
+                        <input v-model.number="u.batteryHealth" type="number" min="0" max="100" class="input px-2 py-1.5 text-sm" @input="markDirty(item.id)" />
+                      </div>
+                      <div>
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500">{{ t('supplierOrders.units.purchasePrice') }}</label>
+                        <input v-model.number="u.purchasePrice" type="number" min="0" step="0.01" class="input px-2 py-1.5 text-sm" @input="markDirty(item.id)" />
+                      </div>
+                      <div>
+                        <label class="mb-0.5 block text-xs font-medium text-gray-500">{{ t('supplierOrders.units.salePrice') }}</label>
+                        <input v-model.number="u.salePrice" type="number" min="0" step="0.01" class="input px-2 py-1.5 text-sm" @input="markDirty(item.id)" />
+                      </div>
+                    </div>
+                    <div v-else class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-700">
                       <span v-if="u.imei" class="font-mono"><span class="text-xs font-medium text-gray-400">IMEI</span> {{ u.imei }}</span>
                       <span v-if="u.serialNumber" class="font-mono"><span class="text-xs font-medium text-gray-400">S/N</span> {{ u.serialNumber }}</span>
+                      <span v-if="u.storage">{{ u.storage }}</span>
+                      <span v-if="u.color">{{ u.color }}</span>
                       <span v-if="u.condition" class="rounded bg-gray-100 px-2 py-0.5 text-xs">{{ conditionLabel(u.condition) }}</span>
-                      <span v-if="u.batteryHealth != null"><span class="text-xs font-medium text-gray-400">{{ t('supplierOrders.batteryShort') }}</span> {{ u.batteryHealth }}%</span>
+                      <span v-if="u.batteryHealth !== '' && u.batteryHealth != null"><span class="text-xs font-medium text-gray-400">{{ t('supplierOrders.batteryShort') }}</span> {{ u.batteryHealth }}%</span>
                       <span v-if="u.purchasePrice"><span class="text-xs font-medium text-gray-400">{{ t('supplierOrders.purchaseShort') }}</span> {{ formatCurrency(u.purchasePrice) }}</span>
                       <span v-if="u.salePrice"><span class="text-xs font-medium text-gray-400">{{ t('supplierOrders.saleShort') }}</span> {{ formatCurrency(u.salePrice) }}</span>
                       <span v-if="!u.imei && !u.serialNumber && !u.condition && !u.batteryHealth" class="text-xs text-gray-400">{{ t('supplierOrders.noUnitDetails') }}</span>
                     </div>
                   </div>
                 </div>
-                <div v-if="!isCancelled && (unitRows[item.id] || []).some((r) => !r.addedToInventory)" class="mt-3 flex justify-end">
+                <div v-if="!isCancelled && (unitRows[item.id] || []).some((r) => !r.addedToInventory)" class="mt-3 flex flex-wrap items-center justify-end gap-2">
+                  <span v-if="dirty[item.id]" class="text-xs text-amber-700">{{ t('supplierOrders.units.unsaved') }}</span>
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm inline-flex items-center gap-1.5"
+                    :disabled="!dirty[item.id] || savingItem === item.id"
+                    @click.stop="saveItem(item.id)"
+                  >
+                    <CheckIcon class="h-4 w-4" /> {{ savingItem === item.id ? t('supplierOrders.units.saving') : t('supplierOrders.units.save') }}
+                  </button>
                   <button
                     type="button"
                     :disabled="convertingItem === item.id"
@@ -665,6 +841,18 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
         cancelOpen = false;
       "
       @cancel="cancelOpen = false"
+    />
+    <ConfirmModal
+      v-if="order"
+      :show="deleteOpen"
+      :title="t('supplierOrders.remove.title', { number: order.orderNumber })"
+      :message="t('supplierOrders.remove.confirm', { number: order.orderNumber, amount: formatCurrency(order.totalAmount), supplier: order.supplierName })"
+      :confirm-text="t('supplierOrders.remove.action')"
+      :cancel-text="t('common.cancel')"
+      type="danger"
+      :loading="deleteMutation.isPending.value"
+      @confirm="!deleteMutation.isPending.value && deleteMutation.mutate()"
+      @cancel="deleteOpen = false"
     />
     <Toast :show="toast.show" :message="toast.message" :type="toast.type" @close="toast.show = false" />
   </div>

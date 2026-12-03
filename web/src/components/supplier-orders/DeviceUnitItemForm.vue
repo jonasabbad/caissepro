@@ -28,6 +28,10 @@ function add() {
     brand: device.value.brand,
     model: device.value.model,
     defaultSalePrice: salePrice.value || undefined,
+    // Every device of the line starts with these; each one can then be changed (IMEI, colour…) on the order page.
+    storage: device.value.storage || undefined,
+    color: device.value.color || undefined,
+    condition: device.value.condition || undefined,
   });
 }
 </script>

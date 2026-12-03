@@ -1,0 +1,63 @@
+/** Lines of a supplier order being prepared (New order screen). */
+
+/** Text that is a code to look up (scanned or typed barcode / SKU), not a product name being searched. */
+export const looksLikeCode = (text) => /^[A-Za-z0-9-]{4,}$/.test(text) && /\d/.test(text);
+
+/** The product whose barcode or SKU is exactly this code, among those already loaded. */
+export function findByCode(products, code) {
+  const c = String(code).trim().toLowerCase();
+  if (!c) return null;
+  return products.find((p) => (p.barcode && p.barcode.toLowerCase() === c) || (p.sku && p.sku.toLowerCase() === c)) ?? null;
+}
+
+/** Products matching a search (name, SKU or barcode), best first: those starting with the text, then the others. */
+export function searchProducts(products, text, limit = 8) {
+  const q = String(text).trim().toLowerCase();
+  if (!q) return [];
+  const hits = products.filter((p) => [p.name, p.sku, p.barcode].some((v) => v && v.toLowerCase().includes(q)));
+  const starts = (p) => [p.name, p.sku, p.barcode].some((v) => v && v.toLowerCase().startsWith(q));
+  return [...hits.filter(starts), ...hits.filter((p) => !starts(p))].slice(0, limit);
+}
+
+/**
+ * Adds a product to the lines: a product already in the order gets its quantity raised (never a second line), a new
+ * one is added with its purchase cost and selling price. Returns the line and whether it was already there.
+ */
+export function addProductLine(items, product, quantity = 1, prices = {}) {
+  const existing = items.find((i) => i.itemType !== 'unit' && i.productId === product.id);
+  if (existing) {
+    existing.quantityOrdered = (Number(existing.quantityOrdered) || 0) + quantity;
+    return { line: existing, merged: true };
+  }
+  const line = {
+    itemType: 'product',
+    productId: product.id,
+    productName: product.name,
+    sku: product.sku,
+    barcode: product.barcode || null,
+    quantityOrdered: quantity,
+    unitCost: prices.unitCost ?? (Number(product.costPrice) || 0),
+    defaultSalePrice: prices.salePrice ?? (Number(product.retailPrice) || null),
+  };
+  items.push(line);
+  return { line, merged: false };
+}
+
+/** Whether a line can be ordered: a whole quantity of 1 or more, and prices that are numbers of 0 or more. */
+export function lineValid(i) {
+  const q = Number(i.quantityOrdered);
+  const cost = Number(i.unitCost);
+  const sale = i.defaultSalePrice;
+  return Number.isInteger(q) && q >= 1 && Number.isFinite(cost) && cost >= 0 && (sale == null || sale === '' || (Number.isFinite(Number(sale)) && Number(sale) >= 0));
+}
+
+export const lineTotal = (i) => Math.round((Number(i.quantityOrdered) || 0) * (Number(i.unitCost) || 0) * 100) / 100;
+
+/** The lines as the server takes them (prices as numbers, an empty selling price left out). */
+export const linesPayload = (items) =>
+  items.map(({ barcode, ...i }) => ({
+    ...i,
+    quantityOrdered: Number(i.quantityOrdered),
+    unitCost: Number(i.unitCost),
+    defaultSalePrice: i.defaultSalePrice === '' || i.defaultSalePrice == null ? undefined : Number(i.defaultSalePrice),
+  }));

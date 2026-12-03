@@ -3,12 +3,13 @@ import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ArchiveBoxArrowDownIcon, BanknotesIcon, ClipboardDocumentListIcon, DocumentTextIcon, EyeIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PlusIcon, XMarkIcon } from '@heroicons/vue/24/outline';
+import { ArchiveBoxArrowDownIcon, BanknotesIcon, ClipboardDocumentListIcon, DocumentTextIcon, EyeIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PlusIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { supplierOrdersApi } from '@/api/supplierOrders';
 import { apiErrorMessage } from '@/api/http';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import Toast from '@/components/ui/Toast.vue';
-import { formatCurrency, formatDate } from '@/utils/format';
+import { formatCurrency, formatDate, hasManagerRole } from '@/utils/format';
+import { useAuthStore } from '@/stores/auth';
 import { payBadge, statusInfo } from '@/utils/supplierOrderStatus';
 
 const { t } = useI18n();
@@ -108,6 +109,24 @@ const receiveMutation = useMutation({
   },
 });
 const confirmReceive = () => !receiveMutation.isPending.value && receiveTargets.value.length && receiveMutation.mutate(receiveTargets.value.map((o) => o.id));
+
+// ── Delete (only an order nothing has happened to: no stock, payment or invoice; managers only) ──
+const auth = useAuthStore();
+const isManager = computed(() => hasManagerRole(auth.currentUser?.roles));
+const deleteTarget = ref(null);
+const deleteMutation = useMutation({
+  mutationFn: (id) => supplierOrdersApi.remove(id),
+  onSuccess: () => {
+    deleteTarget.value = null;
+    for (const k of ['supplier-orders', 'suppliers', 'supplier']) queryClient.invalidateQueries({ queryKey: [k] });
+    toast.value = { show: true, message: t('supplierOrders.remove.done'), type: 'success' };
+  },
+  onError: (e) => {
+    deleteTarget.value = null;
+    queryClient.invalidateQueries({ queryKey: ['supplier-orders'] });
+    toast.value = { show: true, message: apiErrorMessage(e, t('supplierOrders.remove.error')), type: 'error' };
+  },
+});
 const th = 'px-4 py-3 text-start text-sm font-medium text-gray-500';
 </script>
 
@@ -218,6 +237,17 @@ const th = 'px-4 py-3 text-start text-sm font-medium text-gray-500';
                   >
                     <DocumentTextIcon class="h-5 w-5" />
                   </RouterLink>
+                  <button
+                    v-if="isManager"
+                    type="button"
+                    class="p-2 text-gray-400 hover:text-danger-600 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:text-gray-400"
+                    :disabled="!!o.deleteBlockedBy || deleteMutation.isPending.value"
+                    :title="o.deleteBlockedBy ? t(`supplierOrders.remove.blocked.${o.deleteBlockedBy}`) : t('supplierOrders.remove.action')"
+                    :aria-label="`${t('supplierOrders.remove.action')} ${o.orderNumber}`"
+                    @click="deleteTarget = o"
+                  >
+                    <TrashIcon class="h-5 w-5" />
+                  </button>
                 </div>
               </td>
             </tr>
@@ -280,6 +310,17 @@ const th = 'px-4 py-3 text-start text-sm font-medium text-gray-500';
       type="success"
       @confirm="confirmReceive"
       @cancel="receiveTargets = []"
+    />
+    <ConfirmModal
+      :show="!!deleteTarget"
+      :title="deleteTarget ? t('supplierOrders.remove.title', { number: deleteTarget.orderNumber }) : ''"
+      :message="deleteTarget ? t('supplierOrders.remove.confirm', { number: deleteTarget.orderNumber, amount: formatCurrency(deleteTarget.totalAmount), supplier: deleteTarget.supplierName }) : ''"
+      :confirm-text="t('supplierOrders.remove.action')"
+      :cancel-text="t('common.cancel')"
+      type="danger"
+      :loading="deleteMutation.isPending.value"
+      @confirm="deleteTarget && !deleteMutation.isPending.value && deleteMutation.mutate(deleteTarget.id)"
+      @cancel="deleteTarget = null"
     />
     <Toast :show="toast.show" :message="toast.message" :type="toast.type" @close="toast.show = false" />
   </div>

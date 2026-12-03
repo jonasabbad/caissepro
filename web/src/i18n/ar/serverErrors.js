@@ -153,5 +153,12 @@ export default {
     purchaseCostLocked: "سعر شراء هذا الجهاز جزء من طلبية المورد الخاصة به: لا يمكن تعديله هنا",
     deviceInInvoicedPurchase: "هذا الجهاز جزء من عملية شراء تمت فوترتها: لا يمكن حذفه",
     deviceInPaidPurchase: "هذا الجهاز جزء من عملية شراء تم دفعها: لا يمكن حذفه",
+    imeiTwiceInOrder: "IMEI {imei} مُدخل مرتين في هذه الطلبية",
+    imeiExistsModel: "IMEI {imei} موجود مسبقاً ({brand} {model})",
+    imeiInStock: "IMEI {imei} موجود مسبقاً في المخزون",
+    orderDeleteManagers: "المدير وحده يمكنه حذف طلبية مورد",
+    orderDeleteReceived: "تم استلام هذه الطلبية (مخزون أو أجهزة): لا يمكن حذفها",
+    orderDeletePaid: "تم تسجيل دفعة على هذه الطلبية: لا يمكن حذفها",
+    orderDeleteInvoiced: "لهذه الطلبية فاتورة: لا يمكن حذفها",
   },
 };

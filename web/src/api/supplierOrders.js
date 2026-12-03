@@ -43,6 +43,8 @@ function mapOrder(o) {
     receivedDate: o.receivedAt || o.receivedDate,
     createdAt: o.createdAt,
     invoice: o.invoice || null,
+    // null when the order can be deleted; otherwise why not: received | paid | invoiced
+    deleteBlockedBy: o.deleteBlockedBy ?? null,
   };
 }
 
@@ -83,6 +85,9 @@ export const supplierOrdersApi = {
   },
   async updateItemUnits(id, itemId, units) {
     await http.patch(`/supplier-orders/${id}/items/${itemId}/units`, { units });
+  },
+  async remove(id) {
+    await http.delete(`/supplier-orders/${id}`);
   },
   async cancel(id) {
     await http.post(`/supplier-orders/${id}/cancel`);

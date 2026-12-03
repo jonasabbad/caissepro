@@ -155,5 +155,12 @@ export default {
     purchaseCostLocked: "Le coût de cet appareil fait partie de sa commande fournisseur : il ne peut pas être modifié ici",
     deviceInInvoicedPurchase: "Cet appareil fait partie d’un achat déjà facturé : il ne peut pas être supprimé",
     deviceInPaidPurchase: "Cet appareil fait partie d’un achat déjà payé : il ne peut pas être supprimé",
+    imeiTwiceInOrder: "L’IMEI {imei} est saisi deux fois dans cette commande",
+    imeiExistsModel: "L’IMEI {imei} existe déjà ({brand} {model})",
+    imeiInStock: "L’IMEI {imei} existe déjà en stock",
+    orderDeleteManagers: "Seul un responsable peut supprimer une commande fournisseur",
+    orderDeleteReceived: "Cette commande a déjà été réceptionnée (stock ou appareils) : elle ne peut pas être supprimée",
+    orderDeletePaid: "Un paiement a été enregistré sur cette commande : elle ne peut pas être supprimée",
+    orderDeleteInvoiced: "Cette commande a une facture : elle ne peut pas être supprimée",
   },
 };

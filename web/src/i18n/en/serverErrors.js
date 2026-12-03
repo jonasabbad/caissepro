@@ -153,5 +153,12 @@ export default {
     purchaseCostLocked: "This device’s cost is part of its supplier order: it cannot be changed here",
     deviceInInvoicedPurchase: "This device is part of a purchase that is already invoiced: it cannot be deleted",
     deviceInPaidPurchase: "This device is part of a purchase that is already paid: it cannot be deleted",
+    imeiTwiceInOrder: "IMEI {imei} is entered twice in this order",
+    imeiExistsModel: "IMEI {imei} already exists ({brand} {model})",
+    imeiInStock: "IMEI {imei} is already in stock",
+    orderDeleteManagers: "Only a manager can delete a supplier order",
+    orderDeleteReceived: "This order has already been received (stock or devices): it cannot be deleted",
+    orderDeletePaid: "A payment was recorded on this order: it cannot be deleted",
+    orderDeleteInvoiced: "This order has an invoice: it cannot be deleted",
   },
 };
