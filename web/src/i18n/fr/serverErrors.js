@@ -162,5 +162,6 @@ export default {
     orderDeleteReceived: "Cette commande a déjà été réceptionnée (stock ou appareils) : elle ne peut pas être supprimée",
     orderDeletePaid: "Un paiement a été enregistré sur cette commande : elle ne peut pas être supprimée",
     orderDeleteInvoiced: "Cette commande a une facture : elle ne peut pas être supprimée",
+    periodInvalid: "Période invalide",
   },
 };

@@ -35,6 +35,7 @@ export default {
     transactions: "المعاملات",
     invoices: "الفواتير",
     debts: "الديون",
+    profitLoss: "الأرباح والخسائر",
     reports: "التقارير",
     users: "المستخدمون",
     settings: "الإعدادات",

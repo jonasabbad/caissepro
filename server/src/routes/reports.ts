@@ -4,14 +4,17 @@ import { badRequest } from '../lib/errors.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { expensesWhere } from '../lib/expenses.js';
 import { authed, ok, type Req } from '../lib/route.js';
-import { endOfDay, qStr, startOfDay } from '../lib/pagination.js';
+import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/pagination.js';
 import { customerStats } from './customers.js';
 import { supplierStats } from './suppliers.js';
 import { invoicedOrderIds } from '../lib/suppliers.js';
 import { isoDay, revenueWhere } from './dashboard.js';
 import { businessPnl, repairFinancials } from '../lib/profit.js';
 import { parseJson } from '../lib/serialize.js';
-import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory, deviceLineNames, isDeviceInvoiceLine, isDeviceOrderLine } from '../lib/lineCategory.js';
+import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory } from '../lib/lineCategory.js';
+import { periodPurchases, profitAndLoss, profitAndLossEntries } from '../lib/profitLoss.js';
+import { isManager } from '../lib/auth.js';
+import { forbidden } from '../lib/errors.js';
 
 /** Category names for report rows; phones and devices are one category, named on screen. */
 async function categoryNames(tenantId: string) {
@@ -293,44 +296,13 @@ async function customersReport(tenantId: string, p: Period) {
 }
 
 async function suppliersReport(tenantId: string, p: Period) {
-  const [suppliers, orders, invoices, invoiced] = await Promise.all([
-    prisma.supplier.findMany({ where: { tenantId } }),
-    prisma.supplierOrder.findMany({ where: { tenantId, orderedAt: { gte: p.from, lte: p.to } }, orderBy: { orderedAt: 'desc' } }),
-    prisma.supplierInvoice.findMany({ where: { tenantId, status: 'confirmed', invoiceDate: { gte: p.from, lte: p.to } }, orderBy: { invoiceDate: 'desc' } }),
-    invoicedOrderIds(tenantId),
-  ]);
+  const [suppliers, purchases] = await Promise.all([prisma.supplier.findMany({ where: { tenantId } }), periodPurchases(tenantId, p.from, p.to)]);
+  const { orders } = purchases;
   const stats = await supplierStats(tenantId, suppliers.map((s) => s.id));
-  // One purchase per row: an invoiced order is counted through its invoice.
-  const countedOrders = orders.filter((o) => o.status !== 'draft' && o.status !== 'cancelled' && !invoiced.has(o.id));
-  const counted = [
-    ...countedOrders.map((o) => ({ supplierId: o.supplierId, totalAmount: o.totalAmount, orderedAt: o.orderedAt })),
-    ...invoices.map((i) => ({ supplierId: i.supplierId, totalAmount: i.total, orderedAt: i.invoiceDate })),
-  ].sort((a, b) => b.orderedAt.getTime() - a.orderedAt.getTime());
-  const totalSpent = r2(counted.reduce((s, o) => s + num(o.totalAmount), 0));
-  // Purchases by category, over the same purchases as totalSpent (an invoiced order through its invoice's lines):
-  // phones and devices of every type together in one row.
-  const invoiceOrderIds = invoices.map((i) => i.supplierOrderId).filter(Boolean) as string[];
-  const [orderLines, invoiceLines, invoiceOrderLines] = await Promise.all([
-    prisma.supplierOrderItem.findMany({ where: { supplierOrderId: { in: countedOrders.map((o) => o.id) } } }),
-    prisma.supplierInvoiceItem.findMany({ where: { invoiceId: { in: invoices.map((i) => i.id) } } }),
-    prisma.supplierOrderItem.findMany({ where: { supplierOrderId: { in: invoiceOrderIds } }, select: { supplierOrderId: true, itemType: true, brand: true, deviceModel: true, productName: true } }),
-  ]);
-  const boughtIds = [...new Set([...orderLines, ...invoiceLines].map((l) => l.productId).filter(Boolean))] as string[];
-  const boughtCat = new Map((await prisma.product.findMany({ where: { id: { in: boughtIds } }, select: { id: true, categoryId: true } })).map((x) => [x.id, x.categoryId]));
-  const catOf = (productId: string | null) => (productId && boughtCat.get(productId)) || UNCATEGORIZED;
-  const orderOf = new Map(invoices.map((i) => [i.id, i.supplierOrderId]));
-  const namesOf = new Map(invoiceOrderIds.map((id) => [id, deviceLineNames(invoiceOrderLines.filter((l) => l.supplierOrderId === id))]));
-  const purchaseCats = byCategory(
-    [
-      ...orderLines.map((l) => ({ key: isDeviceOrderLine(l) ? DEVICES_CATEGORY : catOf(l.productId), quantity: l.quantityOrdered, amount: num(l.totalCost) })),
-      ...invoiceLines.map((l) => {
-        const names = namesOf.get(orderOf.get(l.invoiceId) ?? '') ?? new Set<string>();
-        return { key: isDeviceInvoiceLine(l, names) ? DEVICES_CATEGORY : catOf(l.productId), quantity: l.quantity, amount: num(l.lineTotal) };
-      }),
-    ],
-    totalSpent,
-    r2,
-  );
+  // One purchase per row: an invoiced order is counted through its invoice (see periodPurchases).
+  const counted = purchases.counted.map((o) => ({ supplierId: o.supplierId, totalAmount: o.total, orderedAt: o.date }));
+  const totalSpent = purchases.total;
+  const purchaseCats = purchases.categories;
   const byStatus = new Map<string, number>();
   for (const o of orders) byStatus.set(o.status, (byStatus.get(o.status) ?? 0) + 1);
   const name = new Map(suppliers.map((s) => [s.id, s.name]));
@@ -507,6 +479,33 @@ export default async function reportRoutes(app: FastifyInstance) {
   });
 
   /** Spreadsheet export (CSV, ";"-separated with a BOM so Excel opens it with accents). The PDF is built in the browser. */
+  /** Profit & Loss of a period (managers only, like expenses): see lib/profitLoss.ts. */
+  app.get('/reports/profit-loss', async (req: Req<unknown, Record<string, string>>) => {
+    if (!isManager(req.auth.roles)) throw forbidden('Accès refusé');
+    const p = period(req.query);
+    if (p.from > p.to) throw badRequest('Période invalide');
+    return ok(await profitAndLoss(req.auth.tenantId, p.from, p.to));
+  });
+
+  /** The records behind it, newest first: search, type filter, pages; totals are those of the filtered rows. */
+  app.get('/reports/profit-loss/entries', async (req: Req<unknown, Record<string, string>>) => {
+    if (!isManager(req.auth.roles)) throw forbidden('Accès refusé');
+    const p = period(req.query);
+    if (p.from > p.to) throw badRequest('Période invalide');
+    const type = qStr(req.query.type);
+    const query = qStr(req.query.query)?.toLowerCase();
+    const page = pageParams(req.query, 25);
+    const rows = (await profitAndLossEntries(req.auth.tenantId, p.from, p.to)).filter(
+      (r) => (!type || r.type === type) && (!query || `${r.reference} ${r.description} ${r.category}`.toLowerCase().includes(query)),
+    );
+    const sum = (k: 'income' | 'expense' | 'stock' | 'profitImpact') => r2(rows.reduce((s, r) => s + r[k], 0));
+    return ok({
+      entries: rows.slice(page.skip, page.skip + page.limit),
+      totals: { income: sum('income'), expense: sum('expense'), stock: sum('stock'), profitImpact: sum('profitImpact') },
+      meta: pageMeta(rows.length, page),
+    });
+  });
+
   app.get('/reports/export', async (req: Req<unknown, Record<string, string>>, reply) => {
     const type = (qStr(req.query.type) ?? 'sales') as ReportType;
     if (!BUILDERS[type]) throw badRequest('Type de rapport invalide');

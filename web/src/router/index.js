@@ -74,6 +74,7 @@ const routes = [
       { path: 'transactions/:id', name: 'transaction-detail', component: page('transactions/TransactionDetailView') },
       { path: 'reports', name: 'reports', component: page('reports/ReportsView') },
       { path: 'expenses', name: 'expenses', component: page('expenses/ExpensesView'), meta: { managersOnly: true } },
+      { path: 'profit-loss', name: 'profit-loss', component: page('finance/ProfitLossView'), meta: { managersOnly: true } },
       { path: 'categories', name: 'categories', component: page('products/CategoriesView'), meta: { managersOnly: true } },
       { path: 'repairs', name: 'repairs', component: page('repairs/RepairsView') },
       { path: 'repairs/new', name: 'repair-new', component: page('repairs/RepairFormView') },

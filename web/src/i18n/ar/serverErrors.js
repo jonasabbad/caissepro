@@ -160,5 +160,6 @@ export default {
     orderDeleteReceived: "تم استلام هذه الطلبية (مخزون أو أجهزة): لا يمكن حذفها",
     orderDeletePaid: "تم تسجيل دفعة على هذه الطلبية: لا يمكن حذفها",
     orderDeleteInvoiced: "لهذه الطلبية فاتورة: لا يمكن حذفها",
+    periodInvalid: "فترة غير صالحة",
   },
 };

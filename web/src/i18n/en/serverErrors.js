@@ -160,5 +160,6 @@ export default {
     orderDeleteReceived: "This order has already been received (stock or devices): it cannot be deleted",
     orderDeletePaid: "A payment was recorded on this order: it cannot be deleted",
     orderDeleteInvoiced: "This order has an invoice: it cannot be deleted",
+    periodInvalid: "Invalid period",
   },
 };
