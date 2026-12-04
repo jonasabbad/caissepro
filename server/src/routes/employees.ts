@@ -5,6 +5,7 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { isManager } from '../lib/auth.js';
+import { isOwner } from '../lib/permissions.js';
 import { forbidden } from '../lib/errors.js';
 import { resolveStoreId } from '../lib/tenant.js';
 
@@ -91,6 +92,7 @@ export default async function employeeRoutes(app: FastifyInstance) {
   });
 
   app.post('/employees/:id/link-user', async (req: Req<{ userId: string }, unknown, { id: string }>) => {
+    if (!isOwner(req.auth.roles)) throw forbidden('Seul le propriétaire du compte peut gérer les accès des vendeurs');
     const existing = await prisma.employee.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Employee', req.params.id);
     const user = await prisma.user.findFirst({ where: { id: req.body?.userId, tenantId: req.auth.tenantId } });
@@ -100,6 +102,7 @@ export default async function employeeRoutes(app: FastifyInstance) {
   });
 
   app.delete('/employees/:id/link-user', async (req: Req<unknown, unknown, { id: string }>) => {
+    if (!isOwner(req.auth.roles)) throw forbidden('Seul le propriétaire du compte peut gérer les accès des vendeurs');
     const existing = await prisma.employee.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Employee', req.params.id);
     const e = await prisma.employee.update({ where: { id: existing.id }, data: { userId: null } });

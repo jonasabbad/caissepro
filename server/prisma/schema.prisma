@@ -79,6 +79,9 @@ model User {
   lastLoginAt                DateTime?
   accountDeletionRequestedAt DateTime?
   sellerMode                 Boolean   @default(false)
+  phone                      String?
+  // Per-module access {module: {view, create, edit, delete}} chosen by the owner; null = everything the role allows.
+  permissions                String?   @db.Text
   locale                     String? // fr | en | ar — interface language chosen by this user
   createdAt                  DateTime  @default(now())
   updatedAt                  DateTime  @updatedAt

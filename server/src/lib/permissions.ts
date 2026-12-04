@@ -1,0 +1,205 @@
+import type { FastifyRequest } from 'fastify';
+import { forbidden } from './errors.js';
+import { parseJson } from './serialize.js';
+import type { Role } from './auth.js';
+
+/**
+ * Seller permissions. Each team account can be limited, module by module, to viewing, creating, editing and/or
+ * deleting. They only ever narrow what the account's role allows (the role is the ceiling: a cashier never gets the
+ * expenses or the profit & loss, whatever is ticked). The owner (admin) always has everything and is the only one who
+ * manages accounts and permissions. An account whose permissions were never set keeps everything its role allows,
+ * as before this existed.
+ *
+ * Enforced on the server for every API request (`checkPermission`, called once the user is authenticated), from the
+ * route and the HTTP method: GET = view, POST = create (POST on an existing record = edit), PUT/PATCH = edit,
+ * DELETE (and cancelling / voiding) = delete.
+ */
+
+export const MODULES = [
+  'dashboard',
+  'pos',
+  'products',
+  'inventory',
+  'phones',
+  'sales',
+  'customers',
+  'repairs',
+  'supplierOrders',
+  'expenses',
+  'finance',
+  'reports',
+  'refunds',
+  'settings',
+  'sellers',
+] as const;
+export type Module = (typeof MODULES)[number];
+export const ACTIONS = ['view', 'create', 'edit', 'delete'] as const;
+export type Action = (typeof ACTIONS)[number];
+export type Permissions = Partial<Record<Module, Partial<Record<Action, boolean>>>>;
+
+/** The actions that mean something for each module. */
+export const MODULE_ACTIONS: Record<Module, Action[]> = {
+  dashboard: ['view'],
+  pos: ['view', 'create'],
+  products: ['view', 'create', 'edit', 'delete'],
+  inventory: ['view', 'create', 'edit'],
+  phones: ['view', 'create', 'edit', 'delete'],
+  sales: ['view', 'create', 'edit', 'delete'],
+  customers: ['view', 'create', 'edit', 'delete'],
+  repairs: ['view', 'create', 'edit', 'delete'],
+  supplierOrders: ['view', 'create', 'edit', 'delete'],
+  expenses: ['view', 'create', 'edit', 'delete'],
+  finance: ['view'],
+  reports: ['view'],
+  refunds: ['view', 'create', 'edit', 'delete'],
+  settings: ['view', 'edit'],
+  sellers: ['view', 'create', 'edit', 'delete'],
+};
+
+const all = (): Permissions => Object.fromEntries(MODULES.map((m) => [m, Object.fromEntries(MODULE_ACTIONS[m].map((a) => [a, true]))]));
+
+/**
+ * What a role can do at most. Mirrors the manager-only checks of the routes: a cashier cannot see expenses, the
+ * profit & loss or the refunds page, cancel a sale, delete a supplier order, change the settings or manage sellers.
+ */
+export function roleCeiling(roles: Role[]): Permissions {
+  const p = all();
+  if (roles.includes('admin') || roles.includes('super_admin') || roles.includes('manager')) return p;
+  p.expenses = {};
+  p.finance = {};
+  p.refunds = { create: true }; // returns at the till; the refunds page and supplier returns are for managers
+  p.sales = { view: true, create: true, edit: true }; // cancelling a sale is for managers
+  p.supplierOrders = { view: true, create: true, edit: true };
+  p.settings = { view: true };
+  p.sellers = { view: true };
+  return p;
+}
+
+/** A sensible start for a new seller account: sell, look up stock and customers, take repairs; no money figures. */
+export const SELLER_PRESET: Permissions = {
+  dashboard: {}, // it shows revenue and profit
+  pos: { view: true, create: true },
+  products: { view: true },
+  inventory: {},
+  phones: { view: true },
+  sales: { view: true },
+  customers: { view: true, create: true, edit: true },
+  repairs: { view: true, create: true, edit: true },
+  supplierOrders: {},
+  expenses: {},
+  finance: {},
+  reports: {},
+  refunds: { create: true },
+  settings: { view: true },
+  sellers: {},
+};
+
+export const isOwner = (roles: Role[]) => roles.includes('admin') || roles.includes('super_admin');
+
+/** Keeps only known modules / actions, as booleans. */
+export function cleanPermissions(input: unknown): Permissions {
+  const out: Permissions = {};
+  const src = (input && typeof input === 'object' ? input : {}) as Record<string, Record<string, unknown>>;
+  for (const m of MODULES) {
+    out[m] = {};
+    for (const a of MODULE_ACTIONS[m]) out[m]![a] = src[m]?.[a] === true;
+  }
+  return out;
+}
+
+/** The access an account really has: its permissions within its role's ceiling (everything for the owner). */
+export function effectivePermissions(user: { roles: Role[]; permissions: string | null }): Permissions {
+  const ceiling = roleCeiling(user.roles);
+  if (isOwner(user.roles)) return ceiling;
+  const chosen = user.permissions ? cleanPermissions(parseJson(user.permissions, {})) : null;
+  const out: Permissions = {};
+  for (const m of MODULES) {
+    out[m] = {};
+    for (const a of MODULE_ACTIONS[m]) out[m]![a] = !!ceiling[m]?.[a] && (chosen ? !!chosen[m]?.[a] : true);
+  }
+  return out;
+}
+
+export const can = (p: Permissions, m: Module, a: Action) => !!p[m]?.[a];
+
+/** Routes that every signed-in account needs whatever its permissions (session, own profile, reference data…). */
+const OPEN = new Set(['auth', 'reference', 'subscriptions', 'uploads', 'tenant', 'scanner', 'scan', 'tac', 'health', 'paper-orders', 'stores', 'catalog', 'accessory-catalog']);
+
+const MODULE_OF: Record<string, Module> = {
+  dashboard: 'dashboard',
+  checkout: 'pos',
+  reservations: 'pos',
+  products: 'products',
+  categories: 'products',
+  'label-templates': 'products',
+  inventory: 'inventory',
+  'inventory-movements': 'inventory',
+  'phone-seller': 'phones',
+  transactions: 'sales',
+  invoices: 'sales',
+  customers: 'customers',
+  repairs: 'repairs',
+  repairers: 'repairs',
+  suppliers: 'supplierOrders',
+  'supplier-orders': 'supplierOrders',
+  'supplier-invoices': 'supplierOrders',
+  expenses: 'expenses',
+  reports: 'reports',
+  refunds: 'refunds',
+  'supplier-returns': 'refunds',
+  settings: 'settings',
+  employees: 'sellers',
+  users: 'sellers',
+  sellers: 'sellers',
+};
+
+/** The module and action an API route needs, or null when it is open to every signed-in account. */
+export function routePermission(method: string, url: string): { module: Module; action: Action } | null {
+  const path = url.replace(/^\/api\/v1/, '').split('?')[0];
+  const parts = path.split('/').filter(Boolean);
+  const head = parts[0] ?? '';
+  if (OPEN.has(head)) return null;
+  let module = MODULE_OF[head];
+  if (!module) return null;
+  if (head === 'reports' && parts[1] === 'profit-loss') module = 'finance';
+  if (head === 'checkout' && parts[1] === 'return') return { module: 'refunds', action: 'create' };
+  if (head === 'checkout') return { module: 'pos', action: method === 'GET' ? 'view' : 'create' };
+  if (head === 'reservations') return { module: 'pos', action: method === 'GET' ? 'view' : 'create' };
+  const m = method.toUpperCase();
+  // The list of sellers a sale can be credited to, read by every till.
+  if (head === 'employees' && m === 'GET' && parts[1] === 'sellable') return null;
+  // Everyone reads the business settings (receipts, taxes…) and manages their own profile and password.
+  if (head === 'settings' && (m === 'GET' || parts[1] === 'profile' || parts[1] === 'change-password')) return null;
+  if (m === 'GET' || m === 'HEAD') return { module, action: 'view' };
+  if (m === 'DELETE') return { module, action: 'delete' };
+  if (m === 'PUT' || m === 'PATCH') return { module, action: 'edit' };
+  // POST: on an existing record it changes it (receive, pay, settle…); cancelling or voiding removes its effect.
+  const last = parts.at(-1) ?? '';
+  if (['cancel', 'void'].includes(last)) return { module, action: 'delete' };
+  return { module, action: parts.some((p) => p.startsWith(':')) ? 'edit' : 'create' };
+}
+
+/**
+ * Reads the products, phones and customers that the till needs are allowed to whoever may use the till, even when
+ * those pages are hidden from them; everything else needs the module's own permission.
+ */
+const TILL_READS: Module[] = ['products', 'phones', 'customers'];
+
+/** An action a module does not list (a module with no "delete", say) is judged by the closest one it has. */
+function normalize(module: Module, action: Action): Action {
+  const list = MODULE_ACTIONS[module];
+  if (list.includes(action)) return action;
+  return list.includes('edit') ? 'edit' : list.includes('create') ? 'create' : 'view';
+}
+
+export function checkPermission(req: FastifyRequest, user: { roles: Role[]; permissions: string | null }) {
+  if (isOwner(user.roles)) return;
+  const url = req.routeOptions?.url ?? req.url;
+  const found = routePermission(req.method, url);
+  if (!found) return;
+  const need = { module: found.module, action: normalize(found.module, found.action) };
+  const p = effectivePermissions(user);
+  if (can(p, need.module, need.action)) return;
+  if (need.action === 'view' && TILL_READS.includes(need.module) && can(p, 'pos', 'create')) return;
+  throw forbidden('Vous n’avez pas l’autorisation pour cette action', 'PERMISSION');
+}

@@ -5,6 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { prisma } from './prisma.js';
 import { forbidden, unauthorized } from './errors.js';
 import { parseJson } from './serialize.js';
+import { checkPermission } from './permissions.js';
 
 const ACCESS_SECRET = process.env.JWT_SECRET || 'dev-access-secret';
 const ACCESS_TTL_SECONDS = 60 * 60 * 8;
@@ -75,6 +76,8 @@ export async function authenticate(req: FastifyRequest) {
     impersonatorId: payload.impersonatorId,
   };
   (req as any).user = user;
+  // Per-account module permissions (lib/permissions.ts): every API route, checked on the server.
+  checkPermission(req, { roles: req.auth.roles, permissions: user.permissions });
 }
 
 export const isManager = (roles: Role[]) => roles.some((r) => r === 'admin' || r === 'manager');

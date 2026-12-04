@@ -54,7 +54,8 @@ import { settingsApi } from '@/api/misc';
 import LanguageSwitcher from '@/components/layout/LanguageSwitcher.vue';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import { useSidebar } from '@/composables/useSidebar';
-import { APP_CONFIG, Modules, Plans, Roles, SELLER_MODE_ROUTES } from '@/config/constants';
+import { APP_CONFIG, Modules, Roles, SELLER_MODE_ROUTES } from '@/config/constants';
+import { can, NAV_MODULES } from '@/utils/permissions';
 import { hasManagerRole } from '@/utils/format';
 
 const { t } = useI18n();
@@ -66,7 +67,9 @@ useScreenReceiver(auth.currentUser?.firstName);
 const sub = useSubscriptionStore();
 const { hasNavItem, productsLabelKey } = useActivity();
 
-const isCashierOnly = computed(() => auth.currentUser?.roles?.includes(Roles.CASHIER) && auth.currentUser?.roles?.length === 1);
+// A cashier account whose permissions were never set only has the till (POS-only screen, as before permissions).
+// Once the owner sets its permissions it gets the menu, showing only what it may open.
+const isCashierOnly = computed(() => auth.currentUser?.roles?.includes(Roles.CASHIER) && auth.currentUser?.roles?.length === 1 && !auth.currentUser?.customPermissions);
 const onSubscriptionPage = computed(() => route.path.startsWith('/app/subscription'));
 const isBlocked = computed(() => sub.blocked && !onSubscriptionPage.value);
 const gatewayEnabled = computed(() => sub.status?.platformSettings?.paymentGatewayEnabled ?? true);
@@ -145,12 +148,10 @@ const visibleNavigation = computed(() =>
     if (auth.sellerMode && !SELLER_MODE_ROUTES.has(router.resolve(item.href).name)) return false;
     if (item.id === 'scan') return true; // every activity
     if (!hasNavItem(item.id)) return false;
-    if (item.id === 'users') {
-      // Multi-user management is part of the paid plans.
-      const plan = sub.status?.plan;
-      return auth.currentUser?.roles?.includes(Roles.ADMIN) && [Plans.PROFESSIONNEL, Plans.PREMIUM, Plans.LIFETIME].includes(plan);
-    }
-    if (['employees', 'expenses', 'profitLoss', 'refunds', 'categories'].includes(item.id)) return hasManagerRole(auth.currentUser?.roles);
+    if (item.id === 'users') return false; // accounts are managed on the Sellers page
+    const user = auth.currentUser;
+    if (NAV_MODULES[item.id] && !can(user, NAV_MODULES[item.id], item.id === 'categories' ? 'edit' : 'view')) return false;
+    if (['employees', 'expenses', 'profitLoss', 'refunds', 'categories'].includes(item.id)) return hasManagerRole(user?.roles) || (!!user?.customPermissions && item.id === 'employees');
     return true;
   }),
 );

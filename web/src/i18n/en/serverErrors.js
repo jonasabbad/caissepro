@@ -189,5 +189,13 @@ export default {
     thisUnitReturnedToSupplier: "This device was returned to the supplier",
     orderDeleteReturned: "This order has supplier returns: cancel them first",
     saleHasReturns: "This sale has returns: it can no longer be cancelled",
+    noPermission: "You are not allowed to do this",
+    sellerNotFound: "Seller not found",
+    ownerManagesSellerAccess: "Only the account owner can manage sellers' access",
+    sellerHasNoLogin: "This seller has no login",
+    cannotChangeOwnAccess: "You cannot change your own access",
+    ownerAccountNotEditable: "The owner account cannot be changed here",
+    sellerHasAccount: "This seller already has an account",
+    passwordMin8: "The password must be at least 8 characters",
   },
 };

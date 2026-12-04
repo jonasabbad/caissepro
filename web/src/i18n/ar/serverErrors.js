@@ -189,5 +189,13 @@ export default {
     thisUnitReturnedToSupplier: "تم إرجاع هذا الجهاز إلى المورد",
     orderDeleteReturned: "لهذه الطلبية مرتجعات إلى المورد: ألغها أولاً",
     saleHasReturns: "لهذا البيع مرتجعات: لم يعد ممكناً إلغاؤه",
+    noPermission: "ليست لديك صلاحية القيام بهذا الإجراء",
+    sellerNotFound: "البائع غير موجود",
+    ownerManagesSellerAccess: "المالك وحده يمكنه إدارة صلاحيات البائعين",
+    sellerHasNoLogin: "ليس لهذا البائع حساب دخول",
+    cannotChangeOwnAccess: "لا يمكنك تعديل صلاحياتك الخاصة",
+    ownerAccountNotEditable: "لا يمكن تعديل حساب المالك هنا",
+    sellerHasAccount: "لهذا البائع حساب سابقاً",
+    passwordMin8: "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل",
   },
 };

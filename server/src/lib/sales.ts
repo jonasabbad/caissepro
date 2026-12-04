@@ -53,13 +53,21 @@ export const tradeInDeviceSchema = z.object({
   notes: z.string().optional(),
 });
 
-/** Sellers must be chosen at the till when the shop has employees and a manager account is selling. */
-async function assertSeller(auth: AuthContext, storeId: string | null, employeeId?: string | null) {
-  if (!isManager(auth.roles)) return;
+/**
+ * Who the sale is credited to. A seller's own account always sells as themself (the seller record linked to their
+ * account, never one sent by the browser). A manager account picks the seller, required when the shop has sellers.
+ */
+async function assertSeller(auth: AuthContext, storeId: string | null, employeeId?: string | null): Promise<string | null> {
+  if (!isManager(auth.roles)) {
+    const own = await prisma.employee.findFirst({ where: { tenantId: auth.tenantId, userId: auth.userId, isActive: true }, select: { id: true } });
+    return own?.id ?? null;
+  }
+  if (employeeId && !(await prisma.employee.count({ where: { id: employeeId, tenantId: auth.tenantId } }))) throw badRequest('Vendeur introuvable');
   const count = await prisma.employee.count({
     where: { tenantId: auth.tenantId, isActive: true, OR: [{ storeId: null }, { storeId: storeId ?? undefined }] },
   });
   if (count > 0 && !employeeId) throw badRequest('Sélectionnez le vendeur qui a réalisé la vente');
+  return employeeId || null;
 }
 
 interface PricedLine {
@@ -170,7 +178,7 @@ export async function createSale(
   opts: { tradeInDevices?: z.infer<typeof tradeInDeviceSchema>[] } = {},
 ) {
   const storeId = await resolveStoreId(auth.tenantId, auth.storeId);
-  await assertSeller(auth, storeId, input.employeeId);
+  const employeeId = await assertSeller(auth, storeId, input.employeeId);
   const needsCustomer = input.type === 'credit' || input.type === 'reservation' || (opts.tradeInDevices?.length ?? 0) > 0;
   if (needsCustomer && !input.customerId) throw badRequest('Sélectionnez un client');
   if (input.customerId) {
@@ -200,7 +208,7 @@ export async function createSale(
         tenantId: auth.tenantId,
         storeId,
         cashierId: auth.userId,
-        employeeId: input.employeeId || null,
+        employeeId,
         customerId: input.customerId || null,
         transactionNumber: makeRef('TRX'),
         type: input.type,

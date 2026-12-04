@@ -11,6 +11,8 @@ import {
 import { badRequest, unauthorized } from '../lib/errors.js';
 import { parseJson } from '../lib/serialize.js';
 import { ok, type Req } from '../lib/route.js';
+import { effectivePermissions } from '../lib/permissions.js';
+import type { Role } from '../lib/auth.js';
 
 /** The user object returned by /auth/me: user fields merged with tenant/subscription flags. */
 export async function buildProfile(userId: string) {
@@ -27,6 +29,10 @@ export async function buildProfile(userId: string) {
     lastName: user.lastName,
     sellerMode: user.sellerMode,
     locale: user.locale,
+    phone: user.phone,
+    permissions: effectivePermissions({ roles: parseJson<Role[]>(user.roles, []), permissions: user.permissions }),
+    // Set by the owner (Sellers page); without it the account has everything its role allows, as before.
+    customPermissions: !!user.permissions,
     applyTva: t?.applyTva ?? false,
     activityType: t?.activityType ?? 'phone_seller',
     enabledModules: parseJson<string[]>(t?.enabledModules, ['core']),

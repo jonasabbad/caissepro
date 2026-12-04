@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useSubscriptionStore } from '@/stores/subscription';
 import { Roles, SELLER_MODE_ROUTES } from '@/config/constants';
 import { hasManagerRole } from '@/utils/format';
+import { can, firstAllowedPage, pagePermission } from '@/utils/permissions';
 
 // Lazy view resolver. Screens not built yet resolve to a placeholder so the app stays usable.
 const views = import.meta.glob('../views/**/*.vue');
@@ -87,8 +88,10 @@ const routes = [
       { path: 'debts', name: 'debts', component: page('debts/DebtsView') },
       { path: 'settings', name: 'settings', component: page('settings/SettingsView') },
       { path: 'settings/label-templates', name: 'label-templates', component: page('settings/LabelTemplatesView') },
-      { path: 'users', name: 'users', component: page('users/UsersView') },
+      // Team accounts are managed on the Sellers page (one place for sellers, their logins and permissions).
+      { path: 'users', redirect: { name: 'employees' } },
       { path: 'employees', name: 'employees', component: page('employees/EmployeesView') },
+      { path: 'employees/:id', name: 'employee-detail', component: page('employees/SellerDetailView') },
       { path: 'subscription', name: 'subscription', component: page('subscription/PlanSelectionView') },
       { path: 'subscription/manage', name: 'subscription-manage', component: page('subscription/SubscriptionView') },
       { path: 'subscription/success', name: 'subscription-success', component: page('subscription/PaymentSuccessView') },
@@ -146,13 +149,19 @@ router.beforeEach(async (to, from) => {
     if (isSuperAdmin && !inSuperAdmin) return { name: 'superadmin-dashboard' };
     if (!isSuperAdmin && inSuperAdmin) return { name: 'dashboard' };
 
-    // Cashier-only accounts live in the POS.
-    if (!isSuperAdmin && user?.roles?.includes(Roles.CASHIER) && user?.roles?.length === 1 && to.path !== '/app/pos') {
+    // Cashier-only accounts whose permissions were never set live in the POS (as before permissions existed).
+    if (!isSuperAdmin && !user?.customPermissions && user?.roles?.includes(Roles.CASHIER) && user?.roles?.length === 1 && to.path !== '/app/pos') {
       return { name: 'pos' };
+    }
+    // Per-seller permissions: a page the account may not use sends it to the first one it may.
+    const needed = !isSuperAdmin && pagePermission(to.path);
+    if (needed && !can(user, needed.module, needed.action)) {
+      const fallback = firstAllowedPage(user);
+      return fallback === to.path ? true : { path: fallback };
     }
 
     // Financial and catalogue administration screens are for managers.
-    if (to.meta.managersOnly && !isSuperAdmin && !hasManagerRole(user?.roles)) return { name: 'dashboard' };
+    if (to.meta.managersOnly && !isSuperAdmin && !hasManagerRole(user?.roles)) return { path: firstAllowedPage(user) };
 
     // A locked account can only reach selling screens.
     if (auth.sellerMode && !SELLER_MODE_ROUTES.has(to.name)) {

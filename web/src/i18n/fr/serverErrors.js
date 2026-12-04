@@ -191,5 +191,13 @@ export default {
     thisUnitReturnedToSupplier: "Cet appareil a été retourné au fournisseur",
     orderDeleteReturned: "Cette commande a des retours fournisseur : annulez-les d’abord",
     saleHasReturns: "Cette vente a des retours : elle ne peut plus être annulée",
+    noPermission: "Vous n’avez pas l’autorisation pour cette action",
+    sellerNotFound: "Vendeur introuvable",
+    ownerManagesSellerAccess: "Seul le propriétaire du compte peut gérer les accès des vendeurs",
+    sellerHasNoLogin: "Ce vendeur n’a pas de compte de connexion",
+    cannotChangeOwnAccess: "Vous ne pouvez pas modifier vos propres accès",
+    ownerAccountNotEditable: "Le compte propriétaire ne peut pas être modifié ici",
+    sellerHasAccount: "Ce vendeur a déjà un compte",
+    passwordMin8: "Le mot de passe doit contenir au moins 8 caractères",
   },
 };
