@@ -9,10 +9,10 @@ import { customerStats } from './customers.js';
 import { supplierStats } from './suppliers.js';
 import { invoicedOrderIds } from '../lib/suppliers.js';
 import { isoDay, revenueWhere } from './dashboard.js';
-import { businessPnl, repairFinancials } from '../lib/profit.js';
+import { businessPnl, repairFinancials, revenueWhereSql } from '../lib/profit.js';
 import { parseJson } from '../lib/serialize.js';
 import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory } from '../lib/lineCategory.js';
-import { periodPurchases, profitAndLoss, profitAndLossEntries } from '../lib/profitLoss.js';
+import { describeSaleEntries, periodPurchases, profitAndLoss, profitAndLossEntries } from '../lib/profitLoss.js';
 import { isManager } from '../lib/auth.js';
 import { forbidden } from '../lib/errors.js';
 
@@ -39,22 +39,30 @@ async function salesReport(tenantId: string, p: Period) {
   // Only the fields the report uses; lines and payments are summed by the database (a year can hold tens of
   // thousands of sales: loading them with all their lines took seconds).
   const where = revenueWhere(tenantId, p.from, p.to);
-  const [txs, items, methodGroups] = await Promise.all([
+  const sqlWhere = revenueWhereSql(tenantId, p.from, p.to);
+  // Lines are summed by the database per product (and per name for devices): a year holds tens of thousands of them.
+  // `last` is the newest sale of each group, so products are taken newest first, as the lines were before.
+  const [txs, lineGroups, recentItems, methodGroups] = await Promise.all([
     prisma.transaction.findMany({
       where,
       select: { id: true, createdAt: true, totalAmount: true, totalProfit: true, employeeId: true, status: true, amountPaid: true, amountRemaining: true },
     }),
-    prisma.transactionItem.findMany({
-      where: { transaction: where },
-      select: { id: true, transactionId: true, productId: true, soldUnitId: true, productName: true, quantity: true, totalPrice: true },
-    }),
+    prisma.$queryRaw<{ productId: string | null; dev: number | bigint; productName: string; quantity: unknown; revenue: unknown; last: Date }[]>`
+      SELECT i.productId, (i.soldUnitId IS NOT NULL) AS dev, i.productName COLLATE utf8mb4_bin AS productName, SUM(i.quantity) AS quantity, SUM(i.totalPrice) AS revenue, MAX(t.createdAt) AS last
+      FROM \`TransactionItem\` i JOIN \`Transaction\` t ON t.id = i.transactionId
+      WHERE ${sqlWhere}
+      GROUP BY i.productId, dev, i.productName COLLATE utf8mb4_bin`,
+    prisma.$queryRaw<{ id: string; productId: string | null; soldUnitId: string | null; productName: string; quantity: number; totalPrice: unknown; soldAt: Date }[]>`
+      SELECT i.id, i.productId, i.soldUnitId, i.productName, i.quantity, i.totalPrice, t.createdAt AS soldAt
+      FROM \`TransactionItem\` i JOIN \`Transaction\` t ON t.id = i.transactionId
+      WHERE ${sqlWhere}
+      ORDER BY t.createdAt DESC, i.id ASC
+      LIMIT 20`,
     prisma.payment.groupBy({ by: ['method'], where: { transaction: where }, _sum: { amount: true }, _count: true }),
   ]);
-  // Newest sale first, as the report lists them (sorted here: sorting by the sale's date in the database meant a
-  // large join and sort).
-  const soldAt = new Map(txs.map((t) => [t.id, t.createdAt]));
-  items.sort((a, b) => soldAt.get(b.transactionId)!.getTime() - soldAt.get(a.transactionId)!.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const recentItems = items.slice(0, 20);
+  const groups = lineGroups
+    .map((g) => ({ productId: g.productId, dev: !!Number(g.dev), productName: g.productName, quantity: Number(num(g.quantity)), revenue: num(g.revenue), last: new Date(g.last) }))
+    .sort((a, b) => b.last.getTime() - a.last.getTime());
   const [returns, reservations] = await Promise.all([
     prisma.transaction.aggregate({ where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: p.from, lte: p.to } }, _sum: { totalProfit: true } }),
     prisma.transaction.findMany({ where: { tenantId, type: 'reservation', status: { not: 'cancelled' }, createdAt: { gte: p.from, lte: p.to } }, select: { amountPaid: true } }),
@@ -86,19 +94,19 @@ async function salesReport(tenantId: string, p: Period) {
     bySeller.set(key, s);
   }
   for (const g of methodGroups) byMethod.set(g.method, { method: g.method, amount: r2(num(g._sum.amount)), count: g._count });
-  for (const i of items) {
-    const k = i.productId ?? `unit:${i.productName}`;
-    const e = byProduct.get(k) ?? { productId: i.productId ?? k, name: i.productName, quantity: 0, revenue: 0 };
-    e.quantity += i.quantity;
-    e.revenue = r2(e.revenue + num(i.totalPrice));
+  for (const g of groups) {
+    const k = g.productId ?? `unit:${g.productName}`;
+    const e = byProduct.get(k) ?? { productId: g.productId ?? k, name: g.productName, quantity: 0, revenue: 0 };
+    e.quantity += g.quantity;
+    e.revenue = r2(e.revenue + g.revenue);
     byProduct.set(k, e);
   }
   // Sales by category: every phone and device sold (one by one, with its IMEI / serial) in one "Phones & devices" row.
-  const productIds = [...new Set(items.map((i) => i.productId).filter(Boolean))] as string[];
+  const productIds = [...new Set(groups.map((g) => g.productId).filter(Boolean))] as string[];
   const productCat = new Map((await prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, categoryId: true } })).map((x) => [x.id, x.categoryId]));
   const catNames = await categoryNames(tenantId);
   const salesCats = byCategory(
-    items.map((i) => ({ key: i.soldUnitId ? DEVICES_CATEGORY : ((i.productId && productCat.get(i.productId)) || UNCATEGORIZED), quantity: i.quantity, amount: num(i.totalPrice) })),
+    groups.map((g) => ({ key: g.dev ? DEVICES_CATEGORY : ((g.productId && productCat.get(g.productId)) || UNCATEGORIZED), quantity: g.quantity, amount: g.revenue })),
     totalSales,
     r2,
   );
@@ -106,10 +114,10 @@ async function salesReport(tenantId: string, p: Period) {
     id: i.id,
     type: i.soldUnitId ? 'unit' : 'product',
     name: i.productName,
-    quantity: i.quantity,
+    quantity: Number(i.quantity),
     ...(i.soldUnitId && { imei: imeis.get(i.soldUnitId) ?? null }),
     salePrice: num(i.totalPrice),
-    soldAt: soldAt.get(i.transactionId)!.toISOString(),
+    soldAt: new Date(i.soldAt).toISOString(),
   }));
   const collected = r2(txs.reduce((s, t) => s + num(t.amountPaid), 0));
   const profit = await businessPnl(tenantId, p.from, p.to);
@@ -124,7 +132,7 @@ async function salesReport(tenantId: string, p: Period) {
       pendingTransactions: txs.filter((t) => t.status === 'pending').length,
       totalProfit,
       averageTransaction: txs.length ? r2(totalSales / txs.length) : 0,
-      totalItems: items.reduce((a, i) => a + i.quantity, 0),
+      totalItems: groups.reduce((a, g) => a + g.quantity, 0),
       totalAmountCollected: collected,
       totalAmountPending: r2(txs.reduce((s, t) => s + Math.max(0, num(t.amountRemaining)), 0)),
       reservationCount: reservations.length,
@@ -495,12 +503,14 @@ export default async function reportRoutes(app: FastifyInstance) {
     const type = qStr(req.query.type);
     const query = qStr(req.query.query)?.toLowerCase();
     const page = pageParams(req.query, 25);
-    const rows = (await profitAndLossEntries(req.auth.tenantId, p.from, p.to)).filter(
+    // A text search reads every sale's lines (it matches their names); otherwise only the page's rows are described.
+    const rows = (await profitAndLossEntries(req.auth.tenantId, p.from, p.to, { withItems: !!query })).filter(
       (r) => (!type || r.type === type) && (!query || `${r.reference} ${r.description} ${r.category}`.toLowerCase().includes(query)),
     );
     const sum = (k: 'income' | 'expense' | 'stock' | 'profitImpact') => r2(rows.reduce((s, r) => s + r[k], 0));
+    const shown = rows.slice(page.skip, page.skip + page.limit);
     return ok({
-      entries: rows.slice(page.skip, page.skip + page.limit),
+      entries: query ? shown : await describeSaleEntries(shown),
       totals: { income: sum('income'), expense: sum('expense'), stock: sum('stock'), profitImpact: sum('profitImpact') },
       meta: pageMeta(rows.length, page),
     });

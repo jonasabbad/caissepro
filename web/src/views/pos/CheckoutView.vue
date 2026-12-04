@@ -239,7 +239,7 @@ watch(productMeta, (m) => {
 const { data: categoryCounts } = useQuery({ queryKey: ['pos-products', 'category-counts'], queryFn: () => productsApi.getCategoryCounts(), staleTime: 60_000 });
 const productGrid = ref(null);
 watch(page, () => productGrid.value?.scrollTo({ top: 0 }));
-const { data: inventoryUnits, isLoading: unitsLoading } = useQuery({
+const { data: inventoryUnits, isLoading: unitsLoading, suspense: unitsReady } = useQuery({
   queryKey: ['pos-inventory-units'],
   queryFn: () => soldUnitsApi.getInventory(),
   enabled: computed(() => isPhoneSeller.value && !cart.isReturnMode),
@@ -296,9 +296,13 @@ function goUnitPage(p) {
   nextTick(() => unitsSection.value?.scrollIntoView({ block: 'start' }));
 }
 const cartOnlyDevices = computed(() => cart.items.length > 0 && cart.items.every((i) => i.soldUnit !== undefined));
-const gridLoading = computed(
+// Everything the grid shows is loaded (a scanned code waits for it: devices are found in the list in stock).
+const dataLoading = computed(
   () => productsLoading.value || (isPhoneSeller.value && (unitsLoading.value || soldUnitsLoading.value)) || (cart.isReturnMode && soldItemsLoading.value),
 );
+// Devices in stock still coming: the products are shown meanwhile (the device list is the larger one).
+const unitsPending = computed(() => isPhoneSeller.value && !cart.isReturnMode && unitsLoading.value);
+const gridLoading = computed(() => (cart.isReturnMode ? dataLoading.value : productsLoading.value || (unitsPending.value && !filteredProducts.value.length)));
 
 // ── Adding devices ──
 function selectUnit(u) {
@@ -526,6 +530,8 @@ async function lookup() {
     scanTimer = null;
   }
   try {
+    // The page shows products before the device list arrives: a code typed or scanned that early waits for it.
+    if (unitsPending.value) await unitsReady().catch(() => undefined);
     if (isPhoneSeller.value && inventoryUnits.value) {
       const lq = q.toLowerCase();
       const unit = inventoryUnits.value.find((u) => u.ref?.toLowerCase() === lq || u.imei?.toLowerCase() === lq || u.serialNumber?.toLowerCase() === lq);
@@ -584,6 +590,7 @@ async function addScannedCode(raw) {
   if (cart.isReturnMode) return;
   scanError.value = '';
   unknownCode.value = '';
+  if (unitsPending.value) await unitsReady().catch(() => undefined);
   const res = await resolveScan(raw, { units: isPhoneSeller.value ? (inventoryUnits.value ?? []) : [], findByCode: findProductByCode });
   if (res.kind === 'invalid') return sayScan('error', t('pos.scanSheet.invalid', { code: res.code || '—' }));
   if (res.kind === 'error') return sayScan('error', t('pos.lookupError'));
@@ -641,7 +648,7 @@ watch(
   { immediate: true },
 );
 watch(
-  () => [route.query.scan, gridLoading.value],
+  () => [route.query.scan, dataLoading.value],
   ([code, loading]) => {
     if (typeof code !== 'string' || !code || loading) return;
     router.replace({ query: { ...route.query, scan: undefined } });
@@ -1195,6 +1202,10 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           </div>
           <div v-if="showUnits && productMeta.total" class="mt-4 border-t border-gray-100 pt-3">
             <Pagination v-model:page="page" v-model:page-size="pageSize" :total-pages="productMeta.totalPages" :total="productMeta.total" :page-sizes="PAGE_SIZES" />
+          </div>
+          <div v-if="unitsPending && filteredProducts.length" class="mt-6 flex items-center gap-2 border-t border-gray-200 pt-6 text-xs font-semibold uppercase tracking-wide text-gray-500" role="status">
+            <span class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-700" />
+            {{ t('pos.devicesInStock') }}
           </div>
           <template v-if="showUnits">
             <p ref="unitsSection" :class="['mb-2 scroll-mt-3 text-xs font-semibold uppercase tracking-wide text-gray-500', filteredProducts.length && 'mt-6 border-t border-gray-200 pt-6']">{{ t('pos.devicesInStock') }} <span class="text-gray-400">{{ filteredUnits.length }}</span></p>

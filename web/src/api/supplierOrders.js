@@ -53,6 +53,12 @@ export const supplierOrdersApi = {
     const { data } = await http.get('/supplier-orders', { params });
     return (data.data.orders || []).map(mapOrder);
   },
+  /** One page of orders, with the totals over all of them and the open orders (for "Receive all"). */
+  async getPage(params = {}) {
+    const { data } = await http.get('/supplier-orders', { params });
+    const d = data.data;
+    return { orders: (d.orders || []).map(mapOrder), openOrders: (d.openOrders || []).map(mapOrder), summary: d.summary, meta: d.meta };
+  },
   async getById(id) {
     const { data } = await http.get(`/supplier-orders/${id}`);
     return mapOrder(data.data.order);

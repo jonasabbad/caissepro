@@ -26,6 +26,18 @@ export const inventoryMovementsApi = {
         : null,
     }));
   },
+  /** One page of the Stock movements page (product movements + device arrivals and sales), with totals. */
+  async getFeed(p = {}) {
+    const { data } = await http.get('/inventory-movements/feed', {
+      params: { productId: p.productId, type: p.type, dateFrom: p.dateFrom, dateTo: p.dateTo, withUnits: p.withUnits ? 1 : undefined, page: p.page, limit: p.limit },
+    });
+    return data.data;
+  },
+  /** Products for the page's filter (id and name). */
+  async getFilterProducts() {
+    const { data } = await http.get('/inventory-movements/products');
+    return data.data.products;
+  },
   getByProduct(productId) {
     return this.getAll({ productId });
   },

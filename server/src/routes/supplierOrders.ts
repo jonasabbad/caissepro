@@ -7,7 +7,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { isManager } from '../lib/auth.js';
-import { qStr } from '../lib/pagination.js';
+import { pageMeta, pageParams, qStr } from '../lib/pagination.js';
 import { makeRef } from '../lib/refs.js';
 import { moveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
@@ -257,8 +257,30 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       const suppliers = await prisma.supplier.findMany({ where: { tenantId: req.auth.tenantId, name: { contains: query } }, select: { id: true } });
       where.OR = [{ orderNumber: { contains: query } }, { supplierId: { in: suppliers.map((s) => s.id) } }, { items: { some: { productName: { contains: query } } } }];
     }
-    const orders = await prisma.supplierOrder.findMany({ where, include, orderBy: { createdAt: 'desc' } });
-    return ok({ orders: await presentMany(req.auth.tenantId, orders) });
+    // Without `page`: every order, as before.
+    if (req.query.page === undefined) {
+      const orders = await prisma.supplierOrder.findMany({ where, include, orderBy: { createdAt: 'desc' } });
+      return ok({ orders: await presentMany(req.auth.tenantId, orders) });
+    }
+    // One page of orders, with the figures that cover all of them: orders still open and what is left to pay
+    // (money read as the page shows it: from the confirmed invoice when there is one), and the open orders themselves
+    // (few) for "Receive all".
+    const p = pageParams(req.query, 25, 200);
+    const [all, pageRows, open] = await Promise.all([
+      prisma.supplierOrder.findMany({ where, select: { id: true, status: true, totalAmount: true, amountPaid: true, amountRemaining: true } }),
+      prisma.supplierOrder.findMany({ where, include, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: p.skip, take: p.limit }),
+      prisma.supplierOrder.findMany({ where: { ...where, status: { in: ['pending', 'partial'] } }, include, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] }),
+    ]);
+    const invoices = await orderInvoices(req.auth.tenantId, all.map((o) => o.id));
+    const owed = all.filter((o) => o.status !== 'draft' && o.status !== 'cancelled');
+    const totalDebt = r2(owed.reduce((s, o) => s + num(orderMoney({ ...o, payments: '[]' }, invoices.get(o.id)).amountRemaining), 0));
+    const [orders, openOrders] = await Promise.all([presentMany(req.auth.tenantId, pageRows), presentMany(req.auth.tenantId, open)]);
+    return ok({
+      orders,
+      openOrders,
+      summary: { pending: all.filter((o) => ['draft', 'pending', 'partial'].includes(o.status)).length, totalDebt },
+      meta: pageMeta(all.length, p),
+    });
   });
 
   app.get('/supplier-orders/:id', async (req: Req<unknown, unknown, { id: string }>) =>

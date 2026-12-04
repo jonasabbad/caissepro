@@ -1,9 +1,9 @@
 <script setup>
 import { intlLocale } from '@/i18n';
 import { stockReasonLabel } from '@/utils/stockReason';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useQuery } from '@tanstack/vue-query';
+import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -15,9 +15,8 @@ import {
   WrenchIcon,
 } from '@heroicons/vue/24/outline';
 import { inventoryMovementsApi } from '@/api/inventory';
-import { productsApi } from '@/api/products';
-import { soldUnitsApi } from '@/api/soldUnits';
 import { useAuthStore } from '@/stores/auth';
+import Pagination from '@/components/ui/Pagination.vue';
 
 const { t } = useI18n();
 const auth = useAuthStore();
@@ -28,83 +27,34 @@ const productId = ref('');
 const dateFrom = ref('');
 const dateTo = ref('');
 
-const UNIT_TYPES = ['unit_entry', 'unit_sale'];
+const PAGE_SIZE = 50;
+const page = ref(1);
+watch([type, productId, dateFrom, dateTo], () => (page.value = 1));
 
-const { data: movements, isLoading: loadingMovements } = useQuery({
-  queryKey: ['inventory-movements', type, productId, dateFrom, dateTo],
+// One page at a time from the server: product movements merged with each phone's arrival and sale (phones are
+// tracked one by one), newest first; the totals cover every matching movement, not only the page.
+const { data: feed, isLoading } = useQuery({
+  queryKey: ['inventory-movements', type, productId, dateFrom, dateTo, page, isPhoneSeller],
   queryFn: () =>
-    inventoryMovementsApi.getAll({
-      type: type.value && !UNIT_TYPES.includes(type.value) ? type.value : undefined,
+    inventoryMovementsApi.getFeed({
+      type: type.value || undefined,
       productId: productId.value || undefined,
       dateFrom: dateFrom.value || undefined,
       dateTo: dateTo.value || undefined,
+      withUnits: isPhoneSeller.value,
+      page: page.value,
+      limit: PAGE_SIZE,
     }),
+  placeholderData: keepPreviousData,
+});
+const rows = computed(() => feed.value?.movements || []);
+const meta = computed(() => feed.value?.meta || { total: 0, totalPages: 0 });
+watch(meta, (m) => {
+  if (m.totalPages && page.value > m.totalPages) page.value = m.totalPages;
 });
 
-// Phones are tracked one by one: their arrival and sale are shown as synthetic movements.
-const { data: units, isLoading: loadingUnits } = useQuery({
-  queryKey: ['sold-units-all'],
-  queryFn: () => soldUnitsApi.getAll({ limit: 500 }),
-  enabled: isPhoneSeller,
-});
-
-const unitMovements = computed(() => {
-  if (!isPhoneSeller.value || !units.value?.units) return [];
-  const rows = [];
-  for (const u of units.value.units) {
-    const detail = u.storage ? `${u.storage} - ${u.color || ''}` : u.color;
-    rows.push({
-      id: `unit-entry-${u.id}`,
-      type: 'unit_entry',
-      productName: `${u.brand} ${u.model}`,
-      productSku: u.imei || u.serialNumber || '-',
-      quantity: 1,
-      previousStock: 0,
-      newStock: 1,
-      reference: u.imei || u.serialNumber,
-      reason: detail,
-      createdAt: u.createdAt,
-      createdBy: '',
-    });
-    if (u.soldAt) {
-      rows.push({
-        id: `unit-sale-${u.id}`,
-        type: 'unit_sale',
-        productName: `${u.brand} ${u.model}`,
-        productSku: u.imei || u.serialNumber || '-',
-        quantity: -1,
-        previousStock: 1,
-        newStock: 0,
-        reference: u.transactionId ? 'Transaction' : '',
-        reason: detail,
-        createdAt: u.soldAt,
-        createdBy: '',
-      });
-    }
-  }
-  return rows;
-});
-
-const rows = computed(() => {
-  const stock = movements.value || [];
-  let unitRows = unitMovements.value;
-  if (type.value) unitRows = UNIT_TYPES.includes(type.value) ? unitRows.filter((r) => r.type === type.value) : [];
-  if (productId.value) unitRows = [];
-  if (dateFrom.value) {
-    const from = new Date(dateFrom.value);
-    unitRows = unitRows.filter((r) => new Date(r.createdAt) >= from);
-  }
-  if (dateTo.value) {
-    const to = new Date(dateTo.value);
-    to.setHours(23, 59, 59, 999);
-    unitRows = unitRows.filter((r) => new Date(r.createdAt) <= to);
-  }
-  return [...stock, ...unitRows].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-});
-const isLoading = computed(() => loadingMovements.value || (isPhoneSeller.value && loadingUnits.value));
-
-const { data: productList } = useQuery({ queryKey: ['products', 'all-for-filter'], queryFn: () => productsApi.getAll({ limit: 500 }) });
-const products = computed(() => productList.value?.products || []);
+const { data: productList } = useQuery({ queryKey: ['inventory-movements', 'filter-products'], queryFn: () => inventoryMovementsApi.getFilterProducts(), staleTime: 300_000 });
+const products = computed(() => productList.value || []);
 
 const formatWhen = (d) =>
   new Date(d).toLocaleDateString(intlLocale(), { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -125,11 +75,7 @@ const TYPES = {
 };
 const typeInfo = (ty) => TYPES[ty] ?? TYPES.adjustment;
 
-const totals = computed(() => {
-  const entries = rows.value.filter((r) => r.quantity > 0).reduce((s, r) => s + r.quantity, 0);
-  const exits = rows.value.filter((r) => r.quantity < 0).reduce((s, r) => s + Math.abs(r.quantity), 0);
-  return { entries, exits, net: entries - exits };
-});
+const totals = computed(() => feed.value?.totals || { entries: 0, exits: 0, net: 0 });
 
 const hasFilters = computed(() => type.value || productId.value || dateFrom.value || dateTo.value);
 function clearFilters() {
@@ -240,6 +186,9 @@ function clearFilters() {
             </tr>
           </tbody>
         </table>
+        <div v-if="meta.totalPages > 1" class="border-t border-gray-200 p-4">
+          <Pagination v-model:page="page" :total-pages="meta.totalPages" :total="meta.total" :page-size="PAGE_SIZE" />
+        </div>
       </div>
       <div v-else class="p-8 text-center text-gray-500">
         <ArrowsRightLeftIcon class="mx-auto mb-3 h-12 w-12 text-gray-300" />

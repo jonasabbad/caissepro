@@ -1,6 +1,6 @@
-import { prisma } from './prisma.js';
+import { prisma, Prisma } from './prisma.js';
 import { num, r2 } from './serialize.js';
-import { businessPnl, repairsPnl } from './profit.js';
+import { businessPnl, repairsPnl, revenueWhereSql } from './profit.js';
 import { expensesWhere, EXPENSE_CATEGORIES } from './expenses.js';
 import { invoicedOrderIds } from './suppliers.js';
 import { revenueWhere } from '../routes/dashboard.js';
@@ -71,20 +71,24 @@ export async function periodPurchases(tenantId: string, from: Date, to: Date) {
  * the whole sale, tax) is reported on its own `adjustment` line rather than spread over the categories.
  */
 async function salesSplit(tenantId: string, from: Date, to: Date, net: { netRevenue: number; cogs: number }) {
+  // Summed by the database (products vs devices), not line by line here: a year can hold tens of thousands of lines.
+  const sums = (txWhere: Prisma.Sql) =>
+    prisma.$queryRaw<{ dev: number | bigint; quantity: unknown; revenue: unknown; cost: unknown }[]>`
+      SELECT (i.soldUnitId IS NOT NULL) AS dev, SUM(i.quantity) AS quantity, SUM(i.totalPrice) AS revenue, SUM(i.costPrice * i.quantity) AS cost
+      FROM \`TransactionItem\` i JOIN \`Transaction\` t ON t.id = i.transactionId
+      WHERE ${txWhere}
+      GROUP BY dev`;
   const [sold, returned] = await Promise.all([
-    prisma.transactionItem.findMany({ where: { transaction: revenueWhere(tenantId, from, to) }, select: { soldUnitId: true, quantity: true, totalPrice: true, costPrice: true } }),
-    prisma.transactionItem.findMany({
-      where: { transaction: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } } },
-      select: { soldUnitId: true, quantity: true, totalPrice: true, costPrice: true },
-    }),
+    sums(revenueWhereSql(tenantId, from, to)),
+    sums(Prisma.sql`t.tenantId = ${tenantId} AND t.type = 'return' AND t.status <> 'cancelled' AND t.createdAt >= ${from} AND t.createdAt <= ${to}`),
   ]);
   const acc = { products: { revenue: 0, cost: 0, quantity: 0 }, devices: { revenue: 0, cost: 0, quantity: 0 } };
-  for (const [items, sign] of [[sold, 1], [returned, -1]] as const) {
-    for (const i of items) {
-      const k = i.soldUnitId ? 'devices' : 'products';
-      acc[k].revenue = r2(acc[k].revenue + sign * num(i.totalPrice));
-      acc[k].cost = r2(acc[k].cost + sign * num(i.costPrice) * i.quantity);
-      acc[k].quantity += sign * i.quantity;
+  for (const [groups, sign] of [[sold, 1], [returned, -1]] as const) {
+    for (const g of groups) {
+      const k = Number(g.dev) ? 'devices' : 'products';
+      acc[k].revenue = r2(acc[k].revenue + sign * num(g.revenue));
+      acc[k].cost = r2(acc[k].cost + sign * num(g.cost));
+      acc[k].quantity += sign * Number(num(g.quantity));
     }
   }
   return {
@@ -189,16 +193,14 @@ export interface PnlEntry {
  * Every record behind the period's Profit & Loss, one row each. The profit impacts add up to the net profit:
  * a sale's margin, a return's lost margin, a repair's profit, minus each expense; purchases have none (inventory).
  */
-export async function profitAndLossEntries(tenantId: string, from: Date, to: Date): Promise<PnlEntry[]> {
+export async function profitAndLossEntries(tenantId: string, from: Date, to: Date, opts: { withItems?: boolean } = {}): Promise<PnlEntry[]> {
+  // Without `withItems`, sales and returns come without their lines (description and category left empty): a year
+  // holds tens of thousands of lines, and a page shows 25 rows — `describeSaleEntries` fills in the ones shown.
+  const withItems = opts.withItems !== false;
+  const saleSelect = { id: true, createdAt: true, transactionNumber: true, totalAmount: true, totalProfit: true, ...(withItems && { items: { select: { productName: true, soldUnitId: true, quantity: true } } }) };
   const [sales, returns, repairs, expenses, purchases, supplierReturns] = await Promise.all([
-    prisma.transaction.findMany({
-      where: revenueWhere(tenantId, from, to),
-      select: { id: true, createdAt: true, type: true, transactionNumber: true, totalAmount: true, totalProfit: true, items: { select: { productName: true, soldUnitId: true, quantity: true } } },
-    }),
-    prisma.transaction.findMany({
-      where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } },
-      select: { id: true, createdAt: true, transactionNumber: true, totalAmount: true, totalProfit: true, items: { select: { productName: true, soldUnitId: true, quantity: true } } },
-    }),
+    prisma.transaction.findMany({ where: revenueWhere(tenantId, from, to), select: saleSelect }) as Promise<SaleRow[]>,
+    prisma.transaction.findMany({ where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } }, select: saleSelect }) as Promise<SaleRow[]>,
     repairsPnl(tenantId, from, to),
     prisma.expense.findMany({ where: expensesWhere(tenantId, from, to), select: { id: true, date: true, title: true, category: true, amount: true, recipient: true } }),
     periodPurchases(tenantId, from, to),
@@ -212,16 +214,8 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
       })
     ).map((s) => [s.id, s.name]),
   );
-  const describe = (items: { productName: string; quantity: number }[]) =>
-    items
-      .slice(0, 3)
-      .map((i) => (i.quantity > 1 ? `${i.quantity} × ${i.productName}` : i.productName))
-      .join(', ') + (items.length > 3 ? ` +${items.length - 3}` : '');
-  const saleCategory = (items: { soldUnitId: string | null }[]) => {
-    const devices = items.some((i) => i.soldUnitId);
-    const products = items.some((i) => !i.soldUnitId);
-    return devices && products ? 'mixed' : devices ? 'devices' : 'products';
-  };
+  const describe = (items?: SaleItem[]) => (items ? describeItems(items) : '');
+  const saleCategory = (items?: SaleItem[]) => (items ? categoryOfItems(items) : '');
   const rows: PnlEntry[] = [
     ...sales.map((s) => ({
       id: s.id,
@@ -297,4 +291,28 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
     })),
   ];
   return rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? -1 : 1));
+}
+
+type SaleItem = { productName: string; soldUnitId: string | null; quantity: number };
+type SaleRow = { id: string; createdAt: Date; transactionNumber: string; totalAmount: unknown; totalProfit: unknown; items?: SaleItem[] };
+
+const describeItems = (items: SaleItem[]) =>
+  items
+    .slice(0, 3)
+    .map((i) => (i.quantity > 1 ? `${i.quantity} × ${i.productName}` : i.productName))
+    .join(', ') + (items.length > 3 ? ` +${items.length - 3}` : '');
+const categoryOfItems = (items: SaleItem[]) => {
+  const devices = items.some((i) => i.soldUnitId);
+  const products = items.some((i) => !i.soldUnitId);
+  return devices && products ? 'mixed' : devices ? 'devices' : 'products';
+};
+
+/** Fills in the description and category of the sale and return rows given (read without their lines). */
+export async function describeSaleEntries(rows: PnlEntry[]) {
+  const ids = rows.filter((r) => r.type === 'sale' || r.type === 'return').map((r) => r.id);
+  if (!ids.length) return rows;
+  const items = await prisma.transactionItem.findMany({ where: { transactionId: { in: ids } }, select: { transactionId: true, productName: true, soldUnitId: true, quantity: true }, orderBy: { id: 'asc' } });
+  const byTx = new Map<string, SaleItem[]>();
+  for (const i of items) (byTx.get(i.transactionId) ?? byTx.set(i.transactionId, []).get(i.transactionId)!).push(i);
+  return rows.map((r) => (r.type === 'sale' || r.type === 'return' ? { ...r, description: describeItems(byTx.get(r.id) ?? []), category: categoryOfItems(byTx.get(r.id) ?? []) } : r));
 }

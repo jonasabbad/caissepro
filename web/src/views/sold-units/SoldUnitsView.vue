@@ -130,20 +130,11 @@ const units = computed(() => data.value?.units || []);
 const total = computed(() => data.value?.meta?.total || 0);
 const totalPages = computed(() => data.value?.meta?.totalPages || 1);
 
-const unitIds = computed(() => units.value.map((u) => u.id));
+// Repair count per device (badges): one grouped request for the whole business, not one request per row.
 const { data: repairCounts } = useQuery({
-  queryKey: ['unit-repair-counts', unitIds],
-  queryFn: async () => {
-    const counts = {};
-    await Promise.all(
-      unitIds.value.map(async (id) => {
-        const repairs = await repairsApi.getBySoldUnit(id).catch(() => []);
-        if (repairs.length > 0) counts[id] = repairs.length;
-      }),
-    );
-    return counts;
-  },
-  enabled: computed(() => unitIds.value.length > 0),
+  queryKey: ['unit-repair-counts'],
+  queryFn: () => repairsApi.countsByUnit(),
+  enabled: computed(() => units.value.length > 0),
 });
 
 const toast = ref({ show: false, message: '', type: 'success' });

@@ -230,6 +230,8 @@ model SoldUnit {
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
 
+  @@index([tenantId, createdAt])
+  @@index([transactionId])
   @@index([tenantId, soldAt])
   @@index([tenantId, imei])
 }
@@ -292,6 +294,8 @@ model CustomerPayment {
   allocations String   @default("[]") @db.Text // JSON [{transactionId, amount}]
   createdBy   String?
   createdAt   DateTime @default(now())
+
+  @@index([tenantId, createdAt])
 }
 
 model Supplier {
@@ -336,6 +340,7 @@ model SupplierOrder {
 
   items SupplierOrderItem[]
 
+  @@index([tenantId, createdAt])
   @@index([tenantId])
 }
 
@@ -431,6 +436,9 @@ model TransactionItem {
   returnedQuantity Int         @default(0)
   originalItemId   String? // return line: the sale line it comes from
   returnCondition  String? // return line: resellable (back in stock) | damaged (written off; devices go back flagged)
+
+  @@index([soldUnitId])
+  @@index([productId])
 }
 
 model Payment {
@@ -542,6 +550,8 @@ model Repair {
 
   expenses RepairExpense[]
 
+  @@index([tenantId, realizedAt])
+  @@index([soldUnitId])
   @@index([tenantId])
 }
 

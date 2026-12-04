@@ -1,13 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ArchiveBoxArrowDownIcon, BanknotesIcon, ClipboardDocumentListIcon, DocumentTextIcon, EyeIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PlusIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { supplierOrdersApi } from '@/api/supplierOrders';
 import { apiErrorMessage } from '@/api/http';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import Toast from '@/components/ui/Toast.vue';
+import Pagination from '@/components/ui/Pagination.vue';
 import { formatCurrency, formatDate, hasManagerRole } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import { payBadge, statusInfo } from '@/utils/supplierOrderStatus';
@@ -20,19 +21,22 @@ const search = ref('');
 const status = ref('');
 const supplierId = computed(() => route.query.supplierId || undefined);
 
-const { data: orders, isLoading } = useQuery({
-  queryKey: ['supplier-orders', search, status, supplierId],
-  queryFn: () => supplierOrdersApi.getAll({ query: search.value || undefined, status: status.value || undefined, supplierId: supplierId.value }),
+const PAGE_SIZE = 25;
+const page = ref(1);
+watch([search, status, supplierId], () => (page.value = 1));
+// One page of orders; the totals (open orders, left to pay) and "Receive all" cover every order, from the server.
+const { data: pageData, isLoading } = useQuery({
+  queryKey: ['supplier-orders', search, status, supplierId, page],
+  queryFn: () => supplierOrdersApi.getPage({ query: search.value || undefined, status: status.value || undefined, supplierId: supplierId.value, page: page.value, limit: PAGE_SIZE }),
+  placeholderData: keepPreviousData,
+});
+const orders = computed(() => pageData.value?.orders);
+const meta = computed(() => pageData.value?.meta || { total: 0, totalPages: 0 });
+watch(meta, (m) => {
+  if (m.totalPages && page.value > m.totalPages) page.value = m.totalPages;
 });
 
-const summary = computed(() =>
-  orders.value
-    ? {
-        pending: orders.value.filter((o) => ['draft', 'pending', 'partial'].includes(o.status)).length,
-        totalDebt: orders.value.filter((o) => o.status !== 'draft' && o.status !== 'cancelled').reduce((s, o) => s + o.amountRemaining, 0),
-      }
-    : { pending: 0, totalDebt: 0 },
-);
+const summary = computed(() => pageData.value?.summary ?? { pending: 0, totalDebt: 0 });
 
 const payOpen = ref(false);
 const payOrder = ref(null);
@@ -78,8 +82,9 @@ const submitMutation = useMutation({
 const openLines = (o) => o.items.filter((i) => i.receivedQuantity < i.quantity);
 const isOpen = (o) => ['pending', 'partial'].includes(o.status) && openLines(o).length > 0;
 const canReceive = (o) => isOpen(o) && openLines(o).every((i) => i.itemType !== 'unit');
-const eligible = computed(() => (orders.value ?? []).filter(canReceive));
-const withDevices = computed(() => (orders.value ?? []).filter((o) => isOpen(o) && !canReceive(o)).length);
+const openOrders = computed(() => pageData.value?.openOrders ?? []);
+const eligible = computed(() => openOrders.value.filter(canReceive));
+const withDevices = computed(() => openOrders.value.filter((o) => isOpen(o) && !canReceive(o)).length);
 
 const receiveTargets = ref([]);
 const receiveBulk = ref(false);
@@ -254,6 +259,9 @@ const th = 'px-4 py-3 text-start text-sm font-medium text-gray-500';
             </tr>
           </tbody>
         </table>
+        <div v-if="meta.totalPages > 1" class="border-t border-gray-200 p-4">
+          <Pagination v-model:page="page" :total-pages="meta.totalPages" :total="meta.total" :page-size="PAGE_SIZE" />
+        </div>
       </div>
       <div v-else class="p-8 text-center text-gray-500">
         <ClipboardDocumentListIcon class="mx-auto mb-3 h-12 w-12 text-gray-300" />

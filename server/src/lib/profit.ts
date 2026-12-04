@@ -118,6 +118,11 @@ const revenueWhere = (tenantId: string, from: Date, to: Date, storeId?: string |
   ...(storeId && { storeId }),
 });
 
+/** The same sales as `revenueWhere`, for SQL over `Transaction` aliased `t` (sums done by the database). */
+export const revenueWhereSql = (tenantId: string, from: Date, to: Date, storeId?: string | null) =>
+  Prisma.sql`t.tenantId = ${tenantId} AND t.createdAt >= ${from} AND t.createdAt <= ${to} AND t.status <> 'cancelled'
+    AND (t.type IN ('sale', 'credit', 'exchange') OR (t.type = 'reservation' AND t.status = 'completed'))${storeId ? Prisma.sql` AND t.storeId = ${storeId}` : Prisma.empty}`;
+
 /** Sales side for a period: revenue, refunds and the cost of what was (net) sold. */
 export async function salesPnl(tenantId: string, from: Date, to: Date, storeId?: string | null) {
   const [rev, ret] = await Promise.all([
