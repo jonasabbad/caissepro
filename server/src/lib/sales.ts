@@ -524,7 +524,9 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
         quantity: 1,
         paid,
         refund: r2(Math.min(item.refundAmount, paid)),
-        cost: num(unit.purchasePrice) + num(unit.repairCost),
+        // The cost the sale recorded for this device (what its profit was computed on), not today's purchase price /
+        // repair cost: those can have been edited since, and the return must take back exactly what the sale charged.
+        cost: saleLine ? num(saleLine.costPrice) : num(unit.purchasePrice) + num(unit.repairCost),
         originalTx: unit.transactionId,
         originalItemId: saleLine?.id ?? null,
         condition: item.condition,

@@ -9,7 +9,7 @@ import { customerStats } from './customers.js';
 import { supplierStats } from './suppliers.js';
 import { invoicedOrderIds } from '../lib/suppliers.js';
 import { isoDay, revenueWhere } from './dashboard.js';
-import { businessPnl, repairFinancials, revenueWhereSql } from '../lib/profit.js';
+import { businessPnl, repairFinancials, revenueWhereSql, salesPnl } from '../lib/profit.js';
 import { parseJson } from '../lib/serialize.js';
 import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory } from '../lib/lineCategory.js';
 import { describeSaleEntries, periodPurchases, profitAndLoss, profitAndLossEntries } from '../lib/profitLoss.js';
@@ -58,19 +58,21 @@ async function salesReport(tenantId: string, p: Period) {
       WHERE ${sqlWhere}
       ORDER BY t.createdAt DESC, i.id ASC
       LIMIT 20`,
-    prisma.payment.groupBy({ by: ['method'], where: { transaction: where }, _sum: { amount: true }, _count: true }),
+    // An exchange's credit is not a payment method: it is the returned item's value moved to its replacement.
+    prisma.payment.groupBy({ by: ['method'], where: { method: { not: 'exchange' }, transaction: where }, _sum: { amount: true }, _count: true }),
   ]);
   const groups = lineGroups
     .map((g) => ({ productId: g.productId, dev: !!Number(g.dev), productName: g.productName, quantity: Number(num(g.quantity)), revenue: num(g.revenue), last: new Date(g.last) }))
     .sort((a, b) => b.last.getTime() - a.last.getTime());
-  const [returns, reservations] = await Promise.all([
-    prisma.transaction.aggregate({ where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: p.from, lte: p.to } }, _sum: { totalProfit: true } }),
+  const [totalsPnl, reservations] = await Promise.all([
+    // Same totals as the P&L and the dashboard: exchange credit left out of sales, returns and write-offs in profit.
+    salesPnl(tenantId, p.from, p.to),
     prisma.transaction.findMany({ where: { tenantId, type: 'reservation', status: { not: 'cancelled' }, createdAt: { gte: p.from, lte: p.to } }, select: { amountPaid: true } }),
   ]);
   const unitIds = recentItems.map((i) => i.soldUnitId).filter(Boolean) as string[];
   const imeis = new Map((await prisma.soldUnit.findMany({ where: { id: { in: unitIds } }, select: { id: true, imei: true } })).map((u) => [u.id, u.imei]));
-  const totalSales = r2(txs.reduce((s, t) => s + num(t.totalAmount), 0));
-  const totalProfit = r2(txs.reduce((s, t) => s + num(t.totalProfit), 0) + num(returns._sum.totalProfit));
+  const totalSales = totalsPnl.revenue;
+  const totalProfit = totalsPnl.grossProfit;
 
   const byDay = new Map<string, { date: string; sales: number; transactions: number; profit: number }>();
   const bySeller = new Map<string, { employeeId: string | null; name: string; sales: number; transactions: number; profit: number }>();

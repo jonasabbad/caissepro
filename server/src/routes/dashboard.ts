@@ -97,9 +97,22 @@ export default async function dashboardRoutes(app: FastifyInstance) {
   app.get('/dashboard/sales-trend', async (req: Req<unknown, Record<string, string>>) => {
     const w = window(req.query);
     const storeId = qStr(req.query.storeId);
-    const [rows, returns] = await Promise.all([
-      prisma.transaction.findMany({ where: revenueWhere(req.auth.tenantId, w.from, w.to, storeId), select: { createdAt: true, totalAmount: true, totalProfit: true } }),
+    const [rows, returns, writeOffs] = await Promise.all([
+      prisma.transaction.findMany({
+        where: revenueWhere(req.auth.tenantId, w.from, w.to, storeId),
+        select: { createdAt: true, totalAmount: true, totalProfit: true, exchangeId: true, payments: { where: { method: 'exchange' }, select: { amount: true } } },
+      }),
       prisma.transaction.findMany({ where: returnsWhere(req.auth.tenantId, w.from, w.to, storeId), select: { createdAt: true, totalProfit: true } }),
+      // Quarantined devices written off: a loss on the day of the decision (lib/profit.ts salesPnl).
+      prisma.transactionItem.findMany({
+        where: {
+          defectiveStatus: 'written_off',
+          soldUnitId: { not: null },
+          defectiveUpdatedAt: { gte: w.from, lte: w.to },
+          transaction: { tenantId: req.auth.tenantId, type: 'return', status: { not: 'cancelled' }, ...(storeId && { storeId }) },
+        },
+        select: { costPrice: true, quantity: true, defectiveUpdatedAt: true },
+      }),
     ]);
     const days = new Map<string, { date: string; sales: number; profit: number; count: number; repairRevenue: number; repairProfit: number }>();
     for (let d = new Date(w.from); d <= w.to; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1))
@@ -107,9 +120,14 @@ export default async function dashboardRoutes(app: FastifyInstance) {
     for (const r of rows) {
       const e = days.get(isoDay(r.createdAt));
       if (!e) continue;
-      e.sales = r2(e.sales + num(r.totalAmount));
+      // A product exchange's replacement: only the money beyond the returned item's value is a sale.
+      e.sales = r2(e.sales + num(r.totalAmount) - r.payments.reduce((s, x) => s + num(x.amount), 0));
       e.profit = r2(e.profit + num(r.totalProfit));
-      e.count++;
+      if (!r.exchangeId) e.count++;
+    }
+    for (const l of writeOffs) {
+      const e = days.get(isoDay(l.defectiveUpdatedAt!));
+      if (e) e.profit = r2(e.profit - num(l.costPrice) * l.quantity);
     }
     for (const r of returns) {
       const e = days.get(isoDay(r.createdAt));
