@@ -14,6 +14,7 @@ import { learnModelBarcode } from './scan.js';
 import { lockPurchase, purchaseFields, recordSupplierPurchase, resolvePurchase, sourceOf } from '../lib/purchaseSource.js';
 import { canonicalName, nameKey } from '../lib/deviceNames.js';
 import { lockOrder, orderInvoices } from '../lib/orderMoney.js';
+import { moveDeviceDisposition } from '../lib/defective.js';
 
 const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
@@ -480,11 +481,16 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
     if (!existing.defectiveAt) throw badRequest('Cet appareil n’est pas en quarantaine');
+    const lost = await prisma.transactionItem.count({ where: { soldUnitId: existing.id, returnCondition: 'damaged', defectiveStatus: 'written_off', transaction: { tenantId: req.auth.tenantId } } });
+    if (lost) throw badRequest('Cet appareil a été passé en perte : il ne peut pas être remis en vente');
     const note = `Contrôlé et remis en vente le ${new Date().toLocaleDateString('fr-FR')}`;
-    const unit = await prisma.soldUnit.update({
-      where: { id: existing.id },
-      data: { defectiveAt: null, defectiveReason: null, notes: existing.notes ? `${existing.notes}
+    const unit = await prisma.$transaction(async (tx) => {
+      await moveDeviceDisposition(tx, req.auth.tenantId, existing.id, 'quarantined', 'released');
+      return tx.soldUnit.update({
+        where: { id: existing.id },
+        data: { defectiveAt: null, defectiveReason: null, notes: existing.notes ? `${existing.notes}
 ${note}` : note },
+      });
     });
     return ok({ unit: serialize(unit) });
   });

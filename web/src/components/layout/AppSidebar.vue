@@ -38,7 +38,7 @@ const SECTIONS = [
   { key: 'sales', ids: ['pos', 'scan', 'cashDrawer', 'transactions', 'invoices', 'customers', 'repairs', 'appointments', 'services', 'tables', 'kitchen', 'menu'] },
   { key: 'inventory', ids: ['products', 'soldUnits', 'categories', 'inventoryMovements'] },
   { key: 'purchasing', ids: ['suppliers', 'supplierOrders', 'supplierInvoices'] },
-  { key: 'finance', ids: ['debts', 'expenses', 'profitLoss', 'refunds', 'reports'] },
+  { key: 'finance', ids: ['debts', 'expenses', 'profitLoss', 'refunds', 'defectiveItems', 'reports'] },
   { key: 'management', ids: ['users', 'employees'] },
 ];
 const groups = computed(() => {

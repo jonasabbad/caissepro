@@ -34,6 +34,7 @@ const PAGE_MODULES = [
   ['/app/expenses', 'expenses'],
   ['/app/profit-loss', 'finance'],
   ['/app/refunds', 'refunds'],
+  ['/app/defective-items', 'refunds'],
   ['/app/reports', 'reports'],
   ['/app/employees', 'sellers'],
   ['/app/users', 'sellers'],
@@ -67,6 +68,7 @@ export const NAV_MODULES = {
   expenses: 'expenses',
   profitLoss: 'finance',
   refunds: 'refunds',
+  defectiveItems: 'refunds',
   reports: 'reports',
   employees: 'sellers',
 };

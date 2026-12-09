@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { badRequest, notFound } from './errors.js';
@@ -82,6 +83,8 @@ const REASON_LABEL: Record<(typeof EXCHANGE_REASONS)[number], string> = {
 export async function processExchange(auth: AuthContext, input: ExchangeInput) {
   const storeId = await resolveStoreId(auth.tenantId, auth.storeId);
   const exchangeNumber = makeRef('ECH');
+  // Known up front: both records it writes (the return and the replacement sale) carry it.
+  const exchangeId = randomUUID();
 
   return prisma.$transaction(async (tx) => {
     // 1. The original sale: of this business, not cancelled, fully paid (a credit sale is settled first).
@@ -146,6 +149,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
       lines: taken.lines.map((l) => ({ ...l, refund: l.paid })),
       customerId: original.customerId,
       reason,
+      exchangeId,
       payments: [
         { method: EXCHANGE_CREDIT, amount: applied, reference: exchangeNumber },
         ...(refund > 0 ? [{ method: input.refundMethod, amount: refund, reference: input.refundReference }] : []),
@@ -173,6 +177,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
         totalCost: t.totalCost,
         totalProfit: t.totalProfit,
         originalTransactionId: original.id,
+        exchangeId,
         notes: `Échange ${exchangeNumber} (vente d’origine ${original.transactionNumber})`,
         items: {
           create: lines.map((l) => ({
@@ -221,6 +226,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
     // 7. The audit row tying it all together.
     const exchange = await tx.exchange.create({
       data: {
+        id: exchangeId,
         tenantId: auth.tenantId,
         storeId,
         exchangeNumber,

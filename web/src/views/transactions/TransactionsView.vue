@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useQuery } from '@tanstack/vue-query';
-import { ArrowDownTrayIcon, DocumentTextIcon, EyeIcon, MagnifyingGlassIcon, PrinterIcon } from '@heroicons/vue/24/outline';
+import { ArrowDownTrayIcon, ArrowsRightLeftIcon, DocumentTextIcon, EyeIcon, MagnifyingGlassIcon, PrinterIcon } from '@heroicons/vue/24/outline';
 import { transactionsApi } from '@/api/transactions';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
@@ -72,6 +72,8 @@ const receiptChange = computed(() => {
   return paid > tot ? paid - tot : 0;
 });
 function openReceipt(tx) {
+  // Half of a product exchange: the exchange's own receipt (both sides and the difference).
+  if (tx.exchange) return router.push(`/app/exchanges/${tx.exchange.id}?print=1`);
   receiptTx.value = tx;
   showReceipt.value = true;
 }
@@ -112,6 +114,7 @@ async function exportCsv() {
           <option :value="null">{{ t('transactions.allTypes') }}</option>
           <option value="sale">{{ t('transactions.type.sale') }}</option>
           <option value="return">{{ t('transactions.type.return') }}</option>
+          <option value="product_exchange">{{ t('transactions.type.product_exchange') }}</option>
           <option value="exchange">{{ t('transactions.type.exchange') }}</option>
           <option value="credit">{{ t('transactions.type.credit') }}</option>
           <option value="reservation">{{ t('transactions.type.reservation') }}</option>
@@ -166,7 +169,13 @@ async function exportCsv() {
                   <span class="font-medium text-stone-700">{{ tx.employee.firstName }} {{ tx.employee.lastName }}</span>
                 </div>
               </td>
-              <td class="px-4 py-3"><span :class="['font-medium', TYPE_COLOR[tx.type] || 'text-gray-600']">{{ t(`transactions.type.${tx.type}`) }}</span></td>
+              <td class="px-4 py-3">
+                <template v-if="tx.exchange">
+                  <span class="inline-flex items-center gap-1 font-medium text-indigo-700"><ArrowsRightLeftIcon class="h-4 w-4" /> {{ t(`transactions.exchangeRole.${tx.exchange.role}`) }}</span>
+                  <RouterLink :to="`/app/exchanges/${tx.exchange.id}`" class="block font-mono text-xs text-primary-600 hover:underline" @click.stop>{{ tx.exchange.number }}</RouterLink>
+                </template>
+                <span v-else :class="['font-medium', TYPE_COLOR[tx.type] || 'text-gray-600']">{{ t(`transactions.type.${tx.type}`) }}</span>
+              </td>
               <td class="px-4 py-3 whitespace-nowrap">
                 <div class="font-medium text-gray-900">{{ formatCurrency(tx.totalAmount) }}</div>
                 <div v-if="tx.status === 'partial'" class="flex items-center gap-2 mt-0.5">

@@ -13,6 +13,45 @@ import { moveCaisse } from '../lib/caisse.js';
 const PERSON = { id: true, firstName: true, lastName: true, phone: true, email: true } as const;
 const USER = { id: true, firstName: true, lastName: true, email: true } as const;
 
+/**
+ * Product exchange links of some sales records: for a record that is half of an exchange, the exchange (number, its
+ * role — the items brought back or the replacement sale —, the original sale and the other half); for an original
+ * sale, the exchanges made from it.
+ */
+export async function exchangeLinks(tenantId: string, rows: { id: string; exchangeId: string | null }[]) {
+  const ids = rows.map((r) => r.id);
+  const exchanges = await prisma.exchange.findMany({
+    where: { tenantId, OR: [{ id: { in: rows.map((r) => r.exchangeId).filter(Boolean) as string[] } }, { originalTransactionId: { in: ids } }] },
+    select: { id: true, exchangeNumber: true, originalTransactionId: true, returnTransactionId: true, saleTransactionId: true, balance: true, createdAt: true },
+  });
+  const numbers = new Map(
+    (
+      await prisma.transaction.findMany({
+        where: { tenantId, id: { in: [...new Set(exchanges.flatMap((e) => [e.originalTransactionId, e.returnTransactionId, e.saleTransactionId]))] } },
+        select: { id: true, transactionNumber: true },
+      })
+    ).map((t) => [t.id, t.transactionNumber]),
+  );
+  const link = (e: (typeof exchanges)[number]) => ({
+    id: e.id,
+    number: e.exchangeNumber,
+    balance: r2(num(e.balance)),
+    createdAt: e.createdAt.toISOString(),
+    original: { id: e.originalTransactionId, number: numbers.get(e.originalTransactionId) ?? null },
+    returned: { id: e.returnTransactionId, number: numbers.get(e.returnTransactionId) ?? null },
+    replacement: { id: e.saleTransactionId, number: numbers.get(e.saleTransactionId) ?? null },
+  });
+  const out = new Map<string, { exchange: (ReturnType<typeof link> & { role: 'returned' | 'replacement' }) | null; exchangesFrom: ReturnType<typeof link>[] }>();
+  for (const r of rows) {
+    const own = r.exchangeId ? exchanges.find((e) => e.id === r.exchangeId) : undefined;
+    out.set(r.id, {
+      exchange: own ? { ...link(own), role: own.returnTransactionId === r.id ? 'returned' : 'replacement' } : null,
+      exchangesFrom: exchanges.filter((e) => e.originalTransactionId === r.id).map(link),
+    });
+  }
+  return out;
+}
+
 /** Transaction with customer, cashier, seller, items (+ phone details) and payments. */
 export async function loadTransaction(tenantId: string, id: string) {
   const t = await prisma.transaction.findFirst({ where: { id, tenantId }, include: { items: true, payments: { orderBy: { receivedAt: 'asc' } } } });
@@ -26,8 +65,14 @@ export async function loadTransaction(tenantId: string, id: string) {
     prisma.soldUnit.findMany({ where: { tenantId, id: { in: t.items.map((i) => i.soldUnitId).filter(Boolean) as string[] } } }),
   ]);
   const unitById = new Map(units.map((u) => [u.id, u]));
+  const [links, original] = await Promise.all([
+    exchangeLinks(tenantId, [t]).then((m) => m.get(t.id)!),
+    t.originalTransactionId ? prisma.transaction.findFirst({ where: { id: t.originalTransactionId, tenantId }, select: { transactionNumber: true } }) : null,
+  ]);
   return serialize({
     ...t,
+    ...links,
+    originalNumber: original?.transactionNumber ?? null,
     customer,
     cashier,
     employee,
@@ -45,7 +90,8 @@ export default async function transactionRoutes(app: FastifyInstance) {
     return {
       tenantId,
       ...(qStr(q.customerId) ? { customerId: q.customerId } : {}),
-      ...(qStr(q.type) ? { type: q.type } : {}),
+      // "product_exchange": both halves of product exchanges; "return": plain customer returns only.
+      ...(q.type === 'product_exchange' ? { exchangeId: { not: null } } : q.type === 'return' ? { type: 'return', exchangeId: null } : qStr(q.type) ? { type: q.type } : {}),
       ...(qStr(q.status) ? { status: q.status } : {}),
       ...(created ? { createdAt: created } : {}),
       // One look-up in the sale's lines for both the name and the SKU (two separate ones doubled the work).
@@ -68,9 +114,15 @@ export default async function transactionRoutes(app: FastifyInstance) {
     ]);
     const c = new Map(customers.map((x) => [x.id, x]));
     const e = new Map(employees.map((x) => [x.id, x]));
+    const links = await exchangeLinks(req.auth.tenantId, rows.filter((r) => r.exchangeId));
     return ok({
       transactions: serialize(
-        rows.map((r) => ({ ...r, customer: r.customerId ? (c.get(r.customerId) ?? null) : null, employee: r.employeeId ? (e.get(r.employeeId) ?? null) : null })),
+        rows.map((r) => ({
+          ...r,
+          exchange: links.get(r.id)?.exchange ?? null,
+          customer: r.customerId ? (c.get(r.customerId) ?? null) : null,
+          employee: r.employeeId ? (e.get(r.employeeId) ?? null) : null,
+        })),
       ),
       meta: pageMeta(total, p),
     });
@@ -93,7 +145,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
       return [
         r.transactionNumber,
         r.createdAt.toISOString().replace('T', ' ').slice(0, 16),
-        r.type,
+        r.exchangeId ? 'product_exchange' : r.type,
         r.status,
         cust ? `${cust.firstName} ${cust.lastName}`.trim() : '',
         r.items.map((i) => `${i.quantity}x ${i.productName}`).join(' | '),
@@ -186,6 +238,8 @@ export default async function transactionRoutes(app: FastifyInstance) {
     if (!t) throw notFound('Transaction', req.params.id);
     if (t.status === 'cancelled') throw badRequest('Transaction déjà annulée');
     if (t.type === 'return') throw badRequest("Un retour ne peut pas être annulé");
+    // Half of a product exchange: undoing it alone would leave the other half (and the swapped items) wrong.
+    if (t.exchangeId) throw badRequest('Cette vente fait partie d’un échange : elle ne peut pas être annulée seule');
     // Its refunds already gave part of the money back: cancelling would refund it a second time.
     if (t.items.some((i) => i.returnedQuantity > 0)) throw badRequest('Cette vente a des retours : elle ne peut plus être annulée');
     await prisma.$transaction(async (tx) => {

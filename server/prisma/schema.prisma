@@ -406,6 +406,8 @@ model Transaction {
   tradeInValue          Decimal   @default(0)
   originalTransactionId String?
   returnReason          String?   @db.Text // customer return: why the goods came back
+  // Product exchange (swap) this record belongs to: its return of the item(s) brought back, or its replacement sale.
+  exchangeId            String?
   notes                 String?   @db.Text
   cancelReason          String?   @db.Text
   cancelledAt           DateTime?
@@ -417,6 +419,7 @@ model Transaction {
 
   @@index([tenantId, createdAt])
   @@index([tenantId, customerId])
+  @@index([exchangeId])
 }
 
 model TransactionItem {
@@ -439,6 +442,11 @@ model TransactionItem {
   returnedQuantity Int         @default(0)
   originalItemId   String? // return line: the sale line it comes from
   returnCondition  String? // return line: resellable (back in stock) | damaged (written off; devices go back flagged)
+  // Damaged return line: what became of the item — quarantined (a device, kept aside) | released (checked, back on
+  // sale) | written_off (a loss) | returned_to_supplier. A damaged product leaves the stock at once (written_off).
+  defectiveStatus    String?
+  defectiveUpdatedAt DateTime?
+  defectiveNote      String?     @db.Text
 
   @@index([soldUnitId])
   @@index([productId])

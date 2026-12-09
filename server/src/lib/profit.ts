@@ -123,20 +123,43 @@ export const revenueWhereSql = (tenantId: string, from: Date, to: Date, storeId?
   Prisma.sql`t.tenantId = ${tenantId} AND t.createdAt >= ${from} AND t.createdAt <= ${to} AND t.status <> 'cancelled'
     AND (t.type IN ('sale', 'credit', 'exchange') OR (t.type = 'reservation' AND t.status = 'completed'))${storeId ? Prisma.sql` AND t.storeId = ${storeId}` : Prisma.empty}`;
 
-/** Sales side for a period: revenue, refunds and the cost of what was (net) sold. */
+/**
+ * Sales side for a period: revenue, refunds and the cost of what was (net) sold.
+ *
+ * A product exchange is written as a return plus a replacement sale, the return's value paying for the sale (payment
+ * "exchange"). That value is neither a sale nor a refund: it is taken out of both, so gross sales and refunds only show
+ * money that really changed hands (net revenue, which both sides cancel out of, is unchanged).
+ * Devices written off after coming back defective are a cost of the period (their cost had come back with the return).
+ */
 export async function salesPnl(tenantId: string, from: Date, to: Date, storeId?: string | null) {
-  const [rev, ret] = await Promise.all([
+  const returnWhere: Prisma.TransactionWhereInput = { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to }, ...(storeId && { storeId }) };
+  const [rev, ret, credit, exchangeSales, writeOffs] = await Promise.all([
     prisma.transaction.aggregate({ where: revenueWhere(tenantId, from, to, storeId), _sum: { totalAmount: true, totalProfit: true }, _count: true }),
-    prisma.transaction.aggregate({
-      where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to }, ...(storeId && { storeId }) },
-      _sum: { totalAmount: true, totalProfit: true },
-    }),
+    prisma.transaction.aggregate({ where: returnWhere, _sum: { totalAmount: true, totalProfit: true } }),
+    prisma.payment.aggregate({ where: { method: 'exchange', transaction: returnWhere }, _sum: { amount: true } }),
+    prisma.transaction.count({ where: { ...revenueWhere(tenantId, from, to, storeId), exchangeId: { not: null } } }),
+    deviceWriteOffs(tenantId, from, to, storeId),
   ]);
-  const revenue = r2(num(rev._sum.totalAmount));
-  const refunds = r2(num(ret._sum.totalAmount));
+  const exchangeCredit = r2(num(credit._sum.amount));
+  const revenue = r2(num(rev._sum.totalAmount) - exchangeCredit);
+  const refunds = r2(num(ret._sum.totalAmount) - exchangeCredit);
   const netRevenue = r2(revenue - refunds);
-  const grossProfit = r2(num(rev._sum.totalProfit) + num(ret._sum.totalProfit));
-  return { count: rev._count, revenue, refunds, netRevenue, cogs: r2(netRevenue - grossProfit), grossProfit };
+  const grossProfit = r2(num(rev._sum.totalProfit) + num(ret._sum.totalProfit) - writeOffs);
+  return { count: rev._count - exchangeSales, exchanges: exchangeSales, exchangeCredit, revenue, refunds, netRevenue, cogs: r2(netRevenue - grossProfit), grossProfit, deviceWriteOffs: writeOffs };
+}
+
+/** Cost of the devices written off in the period (quarantined after a return, then declared a loss). */
+export async function deviceWriteOffs(tenantId: string, from: Date, to: Date, storeId?: string | null) {
+  const rows = await prisma.transactionItem.findMany({
+    where: {
+      defectiveStatus: 'written_off',
+      soldUnitId: { not: null },
+      defectiveUpdatedAt: { gte: from, lte: to },
+      transaction: { tenantId, type: 'return', status: { not: 'cancelled' }, ...(storeId && { storeId }) },
+    },
+    select: { costPrice: true, quantity: true },
+  });
+  return r2(rows.reduce((s, i) => s + num(i.costPrice) * i.quantity, 0));
 }
 
 /** The whole business for a period: sales + realized repairs, with gross and net profit. */

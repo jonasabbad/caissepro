@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
-import { ArrowUturnLeftIcon, BanknotesIcon, ClockIcon, InformationCircleIcon, MagnifyingGlassIcon, TruckIcon, UserIcon } from '@heroicons/vue/24/outline';
+import { ArrowUturnLeftIcon, ArrowsRightLeftIcon, BanknotesIcon, ExclamationTriangleIcon, ClockIcon, InformationCircleIcon, MagnifyingGlassIcon, TruckIcon, UserIcon } from '@heroicons/vue/24/outline';
 import { refundsApi } from '@/api/refunds';
 import { apiErrorMessage } from '@/api/http';
 import { formatCurrency, formatDate } from '@/utils/format';
@@ -35,7 +35,19 @@ const cards = computed(() => {
   const s = summary.value;
   if (!s) return [];
   return [
-    { key: 'customer', icon: UserIcon, value: s.customer.refunded, hint: t('refunds.cards.customerHint', { n: s.customer.count, items: s.customer.items, damaged: s.customer.damagedItems }), tone: 'bg-amber-50 text-amber-600' },
+    {
+      key: 'customer',
+      icon: UserIcon,
+      value: s.customer.refunded,
+      // Product exchanges are counted apart: their items' value went to the replacement, not back to the customer.
+      hint: [
+        t('refunds.cards.customerHint', { n: s.customer.count, items: s.customer.items, damaged: s.customer.damagedItems }),
+        s.customer.exchanges ? t('refunds.cards.exchangesHint', { n: s.customer.exchanges, credit: money(s.customer.exchangeCredit) }) : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      tone: 'bg-amber-50 text-amber-600',
+    },
     { key: 'supplier', icon: TruckIcon, value: s.supplier.value, hint: t('refunds.cards.supplierHint', { n: s.supplier.count }), tone: 'bg-blue-50 text-blue-600' },
     {
       key: 'received',
@@ -61,7 +73,7 @@ const kind = ref('');
 const status = ref('');
 const page = ref(1);
 watch([range, debounced, kind, status], () => (page.value = 1));
-const STATUSES = ['refunded', 'pending', 'partial', 'settled', 'open', 'cancelled'];
+const STATUSES = ['refunded', 'exchanged', 'pending', 'partial', 'settled', 'open', 'cancelled'];
 const { data: history, isFetching: historyLoading } = useQuery({
   queryKey: ['refunds-history', params, debounced, kind, status, page],
   queryFn: () => refundsApi.history({ ...params.value, query: debounced.value || undefined, kind: kind.value || undefined, status: status.value || undefined, page: page.value, limit: 25 }),
@@ -70,12 +82,14 @@ const { data: history, isFetching: historyLoading } = useQuery({
 });
 const statusBadge = {
   refunded: 'bg-success-50 text-success-700',
+  exchanged: 'bg-purple-50 text-purple-700',
   settled: 'bg-success-50 text-success-700',
   partial: 'bg-amber-50 text-amber-700',
   pending: 'bg-danger-50 text-danger-700',
   cancelled: 'bg-gray-100 text-gray-500',
 };
-const open = (r) => router.push(r.kind === 'customer' ? `/app/transactions/${r.id}` : `/app/refunds/supplier/${r.id}`);
+const typeBadge = { return: 'bg-amber-50 text-amber-700', exchange: 'bg-purple-50 text-purple-700', supplier_return: 'bg-blue-50 text-blue-700' };
+const open = (r) => router.push(r.exchange ? `/app/exchanges/${r.exchange.id}` : r.kind === 'customer' ? `/app/transactions/${r.id}` : `/app/refunds/supplier/${r.id}`);
 const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.type === 'order' ? `/app/supplier-orders/${s.id}` : `/app/supplier-invoices/${s.id}`);
 </script>
 
@@ -89,6 +103,7 @@ const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.t
       <div class="flex flex-wrap gap-2">
         <RouterLink to="/app/refunds/customer/new" class="btn-primary inline-flex items-center gap-2"><ArrowUturnLeftIcon class="h-5 w-5" /> {{ t('refunds.newCustomer') }}</RouterLink>
         <RouterLink to="/app/refunds/supplier/new" class="btn-secondary inline-flex items-center gap-2"><TruckIcon class="h-5 w-5" /> {{ t('refunds.newSupplier') }}</RouterLink>
+        <RouterLink to="/app/defective-items" class="btn-secondary inline-flex items-center gap-2"><ExclamationTriangleIcon class="h-5 w-5" /> {{ t('defective.title') }}</RouterLink>
       </div>
     </div>
 
@@ -155,8 +170,9 @@ const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.t
           </div>
           <select v-model="kind" class="input sm:w-44" :aria-label="t('refunds.history.kind')">
             <option value="">{{ t('refunds.history.allKinds') }}</option>
-            <option value="customer">{{ t('refunds.kinds.customer') }}</option>
-            <option value="supplier">{{ t('refunds.kinds.supplier') }}</option>
+            <option value="return">{{ t('refunds.types.return') }}</option>
+            <option value="exchange">{{ t('refunds.types.exchange') }}</option>
+            <option value="supplier">{{ t('refunds.types.supplier_return') }}</option>
           </select>
           <select v-model="status" class="input sm:w-44" :aria-label="t('refunds.history.status')">
             <option value="">{{ t('refunds.history.allStatuses') }}</option>
@@ -185,7 +201,10 @@ const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.t
                 <p class="font-mono text-xs text-gray-400">{{ r.number }}</p>
               </td>
               <td class="px-4 py-2.5">
-                <span :class="['whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', r.kind === 'customer' ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700']">{{ t(`refunds.kinds.${r.kind}`) }}</span>
+                <span :class="['inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', typeBadge[r.type]]">
+                  <ArrowsRightLeftIcon v-if="r.type === 'exchange'" class="h-3.5 w-3.5" />{{ t(`refunds.types.${r.type}`) }}
+                </span>
+                <p v-if="r.exchange" class="mt-1 font-mono text-xs text-purple-700">{{ r.exchange.number }}</p>
               </td>
               <td class="max-w-[10rem] truncate px-4 py-2.5 text-gray-900">{{ r.party || '—' }}</td>
               <td class="max-w-xs px-4 py-2.5">
@@ -196,10 +215,14 @@ const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.t
               <td class="whitespace-nowrap px-4 py-2.5">
                 <RouterLink v-if="r.source" :to="sourceLink(r.source)" class="font-mono text-xs text-primary-600 hover:underline" @click.stop>{{ r.source.number }}</RouterLink>
                 <span v-else class="text-gray-400">—</span>
+                <p v-if="r.exchange?.saleNumber" class="text-xs text-gray-500">
+                  → <RouterLink :to="`/app/transactions/${r.exchange.saleId}`" class="font-mono text-primary-600 hover:underline" @click.stop>{{ r.exchange.saleNumber }}</RouterLink>
+                </p>
               </td>
               <td class="whitespace-nowrap px-4 py-2.5 text-end tabular-nums">
                 {{ money(r.amount) }}
-                <p v-if="r.method" class="text-xs text-gray-500">{{ t(`refunds.methods.${r.method}`) }}</p>
+                <p v-if="r.exchange" class="text-xs text-gray-500">{{ r.refunded > 0 ? t('refunds.history.refundedPart', { amount: money(r.refunded), method: t(`refunds.methods.${r.method}`) }) : t('refunds.history.noMoneyBack') }}</p>
+                <p v-else-if="r.method" class="text-xs text-gray-500">{{ t(`refunds.methods.${r.method}`) }}</p>
               </td>
               <td :class="['whitespace-nowrap px-4 py-2.5 text-end tabular-nums', r.outstanding > 0 ? 'font-semibold text-danger-700' : 'text-gray-400']">{{ r.outstanding > 0 ? money(r.outstanding) : '—' }}</td>
               <td class="px-4 py-2.5"><span :class="['whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', statusBadge[r.status]]">{{ t(`refunds.status.${r.status}`) }}</span></td>

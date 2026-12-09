@@ -10,6 +10,7 @@ import { lockInvoice, lockOrder } from './orderMoney.js';
 import { resolveStoreId } from './tenant.js';
 import { createUnit } from '../routes/soldUnits.js';
 import type { AuthContext } from './auth.js';
+import { moveDeviceDisposition } from './defective.js';
 
 /**
  * Supplier returns (purchase returns). Goods go back to the supplier at their original purchase cost:
@@ -258,6 +259,11 @@ export async function createSupplierReturn(auth: AuthContext, input: z.infer<typ
           data: { returnedToSupplierAt: new Date(), supplierReturnId: created.id },
         });
         if (done.count !== 1) throw conflict(`${i.imei ?? i.productName} n'est plus en stock`);
+        // Written off as a loss: its cost is already counted, it cannot also come back as a supplier credit.
+        const lost = await tx.transactionItem.count({ where: { soldUnitId: i.soldUnitId, returnCondition: 'damaged', defectiveStatus: 'written_off', transaction: { tenantId: auth.tenantId } } });
+        if (lost) throw badRequest(`${i.imei ?? i.productName} a été passé en perte : il ne peut plus être retourné au fournisseur`);
+        // A device kept aside after a customer return: it is now with the supplier.
+        await moveDeviceDisposition(tx, auth.tenantId, i.soldUnitId, 'quarantined', 'returned_to_supplier', `Retour fournisseur ${number}`);
       }
     }
     return created;
@@ -378,6 +384,7 @@ export async function cancelSupplierReturn(auth: AuthContext, id: string, reason
         if (exists) await moveStock(tx, { tenantId: auth.tenantId, productId: i.productId, delta: i.quantity, type: 'return', reference: r.number, notes: 'Annulation retour fournisseur', storeId: r.storeId, userId: auth.userId });
       }
     }
+    for (const i of r.items) if (i.soldUnitId) await moveDeviceDisposition(tx, auth.tenantId, i.soldUnitId, 'returned_to_supplier', 'quarantined');
     await tx.soldUnit.updateMany({ where: { tenantId: auth.tenantId, supplierReturnId: r.id }, data: { returnedToSupplierAt: null, supplierReturnId: null } });
     return tx.supplierReturn.update({ where: { id: r.id }, data: { status: 'cancelled', cancelledAt: new Date(), cancelReason: reason || null } });
   });

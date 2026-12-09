@@ -5,7 +5,7 @@ import { authed, ok, type Req } from '../lib/route.js';
 import { endOfDay, qStr, startOfDay } from '../lib/pagination.js';
 import { customerStats, customersWithPossibleDebt } from './customers.js';
 import { supplierStats } from './suppliers.js';
-import { businessPnl, repairsPnl } from '../lib/profit.js';
+import { businessPnl, repairsPnl, salesPnl } from '../lib/profit.js';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -51,13 +51,10 @@ function window(q: Record<string, string>, defaultDays = 30) {
 
 const pct = (cur: number, prev: number) => (prev === 0 ? (cur === 0 ? 0 : 100) : r2(((cur - prev) / Math.abs(prev)) * 100));
 
+/** Sales of the period without the value carried over by product exchanges (not new money), and the sales profit. */
 async function salesAndProfit(tenantId: string, from: Date, to: Date, storeId?: string | null) {
-  const [rev, ret] = await Promise.all([
-    prisma.transaction.aggregate({ where: revenueWhere(tenantId, from, to, storeId), _sum: { totalAmount: true, totalProfit: true }, _count: true }),
-    prisma.transaction.aggregate({ where: returnsWhere(tenantId, from, to, storeId), _sum: { totalProfit: true } }),
-  ]);
-  const sales = num(rev._sum.totalAmount);
-  return { sales: r2(sales), count: rev._count, profit: r2(num(rev._sum.totalProfit) + num(ret._sum.totalProfit)) };
+  const s = await salesPnl(tenantId, from, to, storeId);
+  return { sales: s.revenue, count: s.count, profit: s.grossProfit };
 }
 
 export default async function dashboardRoutes(app: FastifyInstance) {

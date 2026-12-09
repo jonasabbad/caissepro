@@ -51,7 +51,15 @@ const cards = computed(() => {
   const x = s.value;
   if (!x) return [];
   return [
-    { key: 'revenue', icon: BanknotesIcon, value: x.revenue, hint: x.refunds ? t('profitLoss.cards.revenueHint', { refunds: money(x.refunds) }) : '', tone: 'neutral' },
+    {
+      key: 'revenue',
+      icon: BanknotesIcon,
+      value: x.revenue,
+      hint: [x.refunds ? t('profitLoss.cards.revenueHint', { refunds: money(x.refunds) }) : '', x.exchangesCount ? t('profitLoss.cards.exchangesHint', { n: x.exchangesCount }) : '']
+        .filter(Boolean)
+        .join(' · '),
+      tone: 'neutral',
+    },
     { key: 'cogs', icon: ShoppingCartIcon, value: x.costOfSales, hint: t('profitLoss.cards.cogsHint'), tone: 'neutral' },
     { key: 'grossProfit', icon: CalculatorIcon, value: x.grossProfit, hint: t('profitLoss.cards.grossHint', { pct: pct(x.grossMargin) }), tone: x.grossProfit < 0 ? 'loss' : 'profit' },
     { key: 'expenses', icon: ReceiptPercentIcon, value: x.expenses, hint: t('profitLoss.cards.expensesHint', { n: x.expensesCount }), tone: 'neutral' },
@@ -137,7 +145,7 @@ const donutOptions = computed(() => ({
 const donutSeries = computed(() => expenseRows.value.map((e) => e.amount));
 
 // ── Detailed records ──
-const TYPES = ['sale', 'return', 'repair', 'expense', 'purchase', 'supplier_return'];
+const TYPES = ['sale', 'return', 'exchange', 'write_off', 'repair', 'expense', 'purchase', 'supplier_return'];
 const search = ref('');
 const debounced = ref('');
 let timer;
@@ -162,6 +170,8 @@ const { data: entries, isFetching: entriesLoading } = useQuery({
 const typeBadge = {
   sale: 'bg-success-50 text-success-700',
   return: 'bg-amber-50 text-amber-700',
+  exchange: 'bg-indigo-50 text-indigo-700',
+  write_off: 'bg-orange-50 text-orange-700',
   repair: 'bg-purple-50 text-purple-700',
   expense: 'bg-danger-50 text-danger-700',
   purchase: 'bg-blue-50 text-blue-700',
@@ -339,7 +349,8 @@ const methodLines = computed(() => (tm('profitLoss.method.lines') || []).map((l)
                 <td class="whitespace-nowrap px-4 py-2.5 text-gray-600">{{ formatDate(e.date) }}</td>
                 <td class="px-4 py-2.5"><span :class="['whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium', typeBadge[e.type]]">{{ t(`profitLoss.types.${e.type}`) }}</span></td>
                 <td class="max-w-xs px-4 py-2.5">
-                  <p v-if="e.reference" class="font-mono text-xs text-gray-500">{{ e.reference }}</p>
+                  <RouterLink v-if="e.type === 'exchange'" :to="`/app/exchanges/${e.id}`" class="font-mono text-xs text-primary-600 hover:underline">{{ e.reference }}</RouterLink>
+                  <p v-else-if="e.reference" class="font-mono text-xs text-gray-500">{{ e.reference }}</p>
                   <p class="truncate text-gray-900" :title="e.description">{{ e.description }}</p>
                 </td>
                 <td class="whitespace-nowrap px-4 py-2.5 text-gray-600">{{ categoryLabel(e) }}</td>
@@ -382,6 +393,8 @@ const methodLines = computed(() => (tm('profitLoss.method.lines') || []).map((l)
         <h2 class="mb-2 font-semibold text-gray-900">{{ t('profitLoss.method.title') }}</h2>
         <ul class="list-disc space-y-1 ps-5">
           <li v-for="(l, i) in methodLines" :key="i">{{ l }}</li>
+          <li>{{ t('profitLoss.method.exchanges') }}</li>
+          <li>{{ t('profitLoss.method.writeOffs') }}</li>
         </ul>
       </section>
     </template>

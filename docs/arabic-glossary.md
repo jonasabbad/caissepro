@@ -23,6 +23,9 @@ Standard Arabic. Brand names, model names, IMEI, ICE, RIB, SKU codes and amounts
 | Product return | إرجاع · مرتجع | |
 | Trade-in | استبدال | استرجاع |
 | Product exchange (swap at the till) | تبديل منتج · تبديل | استبدال (that is trade-in) |
+| Defective / damaged item | منتج معيب | تالف، معطوب (alone) |
+| Write-off (declared a loss) | شطب كخسارة · شُطب كخسارة | إتلاف |
+| Defective stock (device kept aside) | مخزون المعيب | الحجر |
 | Credit sale / pay by credit | بيع بالدين / بالدين | كريدي، آجل |
 | Debt payment | تسديد دين | |
 | Deposit (reservation) | العربون | |

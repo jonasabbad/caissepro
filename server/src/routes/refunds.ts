@@ -17,6 +17,7 @@ import {
   type Settlement,
 } from '../lib/supplierReturns.js';
 import { paidShare } from '../lib/sales.js';
+import { EXCHANGE_CREDIT } from '../lib/exchanges.js';
 
 /**
  * Refund management: customer returns (sales returns, see lib/sales.ts processReturn) and supplier returns (purchase
@@ -42,6 +43,10 @@ const fullName = (c?: { firstName: string; lastName: string | null } | null) => 
 export interface RefundRow {
   id: string;
   kind: 'customer' | 'supplier';
+  /** A customer's goods coming back: a plain return (refunded) or the first half of a product exchange (swapped). */
+  type: 'return' | 'exchange' | 'supplier_return';
+  /** The exchange this return belongs to, and the replacement sale it paid for. */
+  exchange: { id: string; number: string; saleId: string; saleNumber: string | null } | null;
   number: string;
   date: string;
   party: string | null;
@@ -75,27 +80,34 @@ async function refundRows(tenantId: string, from: Date, to: Date, opts: { suppli
     }),
   ]);
   const customerIds = [...new Set(customerReturns.map((t) => t.customerId).filter(Boolean))] as string[];
-  const saleIds = [...new Set(customerReturns.map((t) => t.originalTransactionId).filter(Boolean))] as string[];
+  const exchangeIds = [...new Set(customerReturns.map((t) => t.exchangeId).filter(Boolean))] as string[];
+  const exchanges = exchangeIds.length ? await prisma.exchange.findMany({ where: { tenantId, id: { in: exchangeIds } }, select: { id: true, exchangeNumber: true, saleTransactionId: true } }) : [];
+  const saleIds = [...new Set([...customerReturns.map((t) => t.originalTransactionId), ...exchanges.map((e) => e.saleTransactionId)].filter(Boolean))] as string[];
   const supplierIds = [...new Set(supplierReturns.map((r) => r.supplierId))];
   const orderIds = supplierReturns.map((r) => r.supplierOrderId).filter(Boolean) as string[];
   const invoiceIds = supplierReturns.map((r) => r.supplierInvoiceId).filter(Boolean) as string[];
   const [customers, sales, suppliers, orders, invoices] = await Promise.all([
     prisma.customer.findMany({ where: { tenantId, id: { in: customerIds } }, select: { id: true, firstName: true, lastName: true } }),
-    prisma.transaction.findMany({ where: { id: { in: saleIds } }, select: { id: true, transactionNumber: true } }),
+    prisma.transaction.findMany({ where: { tenantId, id: { in: saleIds } }, select: { id: true, transactionNumber: true } }),
     prisma.supplier.findMany({ where: { id: { in: supplierIds } }, select: { id: true, name: true } }),
     prisma.supplierOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, orderNumber: true } }),
     prisma.supplierInvoice.findMany({ where: { id: { in: invoiceIds } }, select: { id: true, number: true } }),
   ]);
   const byId = <T extends { id: string }>(xs: T[]) => new Map(xs.map((x) => [x.id, x]));
-  const [cMap, sMap, supMap, oMap, iMap] = [byId(customers), byId(sales), byId(suppliers), byId(orders), byId(invoices)];
+  const [cMap, sMap, supMap, oMap, iMap, eMap] = [byId(customers), byId(sales), byId(suppliers), byId(orders), byId(invoices), byId(exchanges)];
   const describe = (items: { productName: string; quantity: number }[]) => items.map((i) => (i.quantity > 1 ? `${i.productName} ×${i.quantity}` : i.productName)).join(', ');
 
   const rows: RefundRow[] = [];
   for (const t of customerReturns) {
     const sale = t.originalTransactionId ? sMap.get(t.originalTransactionId) : undefined;
+    const ex = t.exchangeId ? eMap.get(t.exchangeId) : undefined;
+    // Money really given back: the part of an exchange's return that paid for the replacement is not a refund.
+    const money = t.payments.filter((p) => p.method !== EXCHANGE_CREDIT);
     rows.push({
       id: t.id,
       kind: 'customer',
+      type: ex ? 'exchange' : 'return',
+      exchange: ex ? { id: ex.id, number: ex.exchangeNumber, saleId: ex.saleTransactionId, saleNumber: sMap.get(ex.saleTransactionId)?.transactionNumber ?? null } : null,
       number: t.transactionNumber,
       date: t.createdAt.toISOString(),
       party: fullName(t.customerId ? cMap.get(t.customerId) : null),
@@ -104,10 +116,10 @@ async function refundRows(tenantId: string, from: Date, to: Date, opts: { suppli
       items: describe(t.items),
       quantity: t.items.reduce((s, i) => s + i.quantity, 0),
       amount: r2(num(t.totalAmount)),
-      refunded: t.status === 'cancelled' ? 0 : r2(num(t.totalAmount)),
+      refunded: t.status === 'cancelled' ? 0 : r2(money.reduce((s, p) => s + num(p.amount), 0)),
       outstanding: 0,
-      method: t.payments[0]?.method ?? null,
-      status: t.status === 'cancelled' ? 'cancelled' : 'refunded',
+      method: money[0]?.method ?? (ex ? EXCHANGE_CREDIT : (t.payments[0]?.method ?? null)),
+      status: t.status === 'cancelled' ? 'cancelled' : ex ? 'exchanged' : 'refunded',
       reason: t.returnReason,
       damaged: t.items.filter((i) => i.returnCondition === 'damaged').reduce((s, i) => s + i.quantity, 0),
     });
@@ -118,6 +130,8 @@ async function refundRows(tenantId: string, from: Date, to: Date, opts: { suppli
     rows.push({
       id: r.id,
       kind: 'supplier',
+      type: 'supplier_return',
+      exchange: null,
       number: r.number,
       date: r.createdAt.toISOString(),
       party: supMap.get(r.supplierId)?.name ?? null,
@@ -223,8 +237,9 @@ export default async function refundRoutes(app: FastifyInstance) {
       const x = new Date(d);
       return x >= from && x <= to;
     };
+    // Only money: an exchange's credit applied to the replacement is not a refund.
     const byMethod: Record<string, number> = {};
-    for (const t of customer) for (const p of t.payments) byMethod[p.method] = r2((byMethod[p.method] ?? 0) + num(p.amount));
+    for (const t of customer) for (const p of t.payments) if (p.method !== EXCHANGE_CREDIT) byMethod[p.method] = r2((byMethod[p.method] ?? 0) + num(p.amount));
     const supplierInPeriod = open.filter((r) => inPeriod(r.createdAt));
     let received = 0;
     let credited = 0;
@@ -238,11 +253,15 @@ export default async function refundRoutes(app: FastifyInstance) {
       }
     }
     const pending = open.filter((r) => outstandingOf(r) > 0);
-    const customerTotal = r2(customer.reduce((s, t) => s + num(t.totalAmount), 0));
+    const customerTotal = r2(Object.values(byMethod).reduce((s, v) => s + v, 0));
+    const swapped = customer.filter((t) => t.exchangeId);
     return ok({
       period: { from: from.toISOString(), to: to.toISOString() },
       customer: {
-        count: customer.length,
+        count: customer.length - swapped.length,
+        exchanges: swapped.length,
+        // Value of the items swapped in exchanges (credited to their replacements, not paid back).
+        exchangeCredit: r2(customer.reduce((s, t) => s + t.payments.filter((p) => p.method === EXCHANGE_CREDIT).reduce((a, p) => a + num(p.amount), 0), 0)),
         refunded: customerTotal,
         byMethod,
         items: customer.reduce((s, t) => s + t.items.reduce((a, i) => a + i.quantity, 0), 0),
@@ -269,9 +288,9 @@ export default async function refundRoutes(app: FastifyInstance) {
     const page = pageParams(req.query, 25);
     const rows = (await refundRows(req.auth.tenantId, from, to, { supplierOrderId: qStr(req.query.supplierOrderId) })).filter(
       (r) =>
-        (!kind || r.kind === kind) &&
+        (!kind || r.kind === kind || r.type === kind) &&
         (!status || (status === 'open' ? r.outstanding > 0 : r.status === status)) &&
-        (!query || `${r.number} ${r.party ?? ''} ${r.source?.number ?? ''} ${r.items} ${r.reason ?? ''}`.toLowerCase().includes(query)),
+        (!query || `${r.number} ${r.exchange?.number ?? ''} ${r.party ?? ''} ${r.source?.number ?? ''} ${r.items} ${r.reason ?? ''}`.toLowerCase().includes(query)),
     );
     return ok({
       rows: rows.slice(page.skip, page.skip + page.limit),

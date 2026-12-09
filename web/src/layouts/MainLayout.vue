@@ -133,6 +133,7 @@ const navigation = computed(() => [
   { id: 'expenses', name: t('nav.expenses'), href: '/app/expenses', icon: ReceiptPercentIcon },
   { id: 'profitLoss', name: t('nav.profitLoss'), href: '/app/profit-loss', icon: ScaleIcon },
   { id: 'refunds', name: t('nav.refunds'), href: '/app/refunds', icon: ArrowUturnLeftIcon },
+  { id: 'defectiveItems', name: t('nav.defectiveItems'), href: '/app/defective-items', icon: ExclamationTriangleIcon },
   { id: 'reports', name: t('nav.reports'), href: '/app/reports', icon: ChartBarIcon },
   { id: 'users', name: t('nav.users'), href: '/app/users', icon: UsersIcon },
   { id: 'employees', name: t('employees.title'), href: '/app/employees', icon: UserGroupIcon },
@@ -151,7 +152,7 @@ const visibleNavigation = computed(() =>
     if (item.id === 'users') return false; // accounts are managed on the Sellers page
     const user = auth.currentUser;
     if (NAV_MODULES[item.id] && !can(user, NAV_MODULES[item.id], item.id === 'categories' ? 'edit' : 'view')) return false;
-    if (['employees', 'expenses', 'profitLoss', 'refunds', 'categories'].includes(item.id)) return hasManagerRole(user?.roles) || (!!user?.customPermissions && item.id === 'employees');
+    if (['employees', 'expenses', 'profitLoss', 'refunds', 'defectiveItems', 'categories'].includes(item.id)) return hasManagerRole(user?.roles) || (!!user?.customPermissions && item.id === 'employees');
     return true;
   }),
 );

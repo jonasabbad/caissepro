@@ -576,7 +576,16 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
 export async function writeReturn(
   tx: Tx,
   auth: AuthContext,
-  o: { storeId: string | null; lines: ReturnLine[]; customerId: string | null; reason: string | null; payments: { method: string; amount: number; reference?: string | null }[]; number?: string },
+  o: {
+    storeId: string | null;
+    lines: ReturnLine[];
+    customerId: string | null;
+    reason: string | null;
+    payments: { method: string; amount: number; reference?: string | null }[];
+    number?: string;
+    /** Set when the return is the first half of a product exchange. */
+    exchangeId?: string;
+  },
 ) {
   // A damaged product does not come back into stock: its cost is not taken back out of the cost of sales.
   const reversedCost = (l: ReturnLine) => (l.condition === 'damaged' && !l.soldUnitId ? 0 : l.cost);
@@ -600,6 +609,7 @@ export async function writeReturn(
       totalProfit: r2(totalCost - refundTotal),
       originalTransactionId: o.lines[0]?.originalTx ?? null,
       returnReason: o.reason || null,
+      exchangeId: o.exchangeId ?? null,
       items: {
         create: o.lines.map((l) => ({
           productId: l.productId,
@@ -613,6 +623,8 @@ export async function writeReturn(
           profit: r2(reversedCost(l) - l.refund),
           originalItemId: l.originalItemId,
           returnCondition: l.condition,
+          // Damaged: a product is written off at once, a device is kept aside (quarantined) until a manager decides.
+          ...(l.condition === 'damaged' && { defectiveStatus: l.soldUnitId ? 'quarantined' : 'written_off', defectiveUpdatedAt: new Date() }),
         })),
       },
       payments: payments.length ? { create: payments.map((p) => ({ method: p.method, amount: r2(p.amount), reference: p.reference || null })) } : undefined,

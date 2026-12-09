@@ -147,6 +147,7 @@ const MODULE_OF: Record<string, Module> = {
   reports: 'reports',
   refunds: 'refunds',
   'supplier-returns': 'refunds',
+  'defective-items': 'refunds',
   settings: 'settings',
   employees: 'sellers',
   users: 'sellers',

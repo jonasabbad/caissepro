@@ -1,5 +1,5 @@
 <script setup>
-import { intlLocale } from '@/i18n';
+import { dt, intlLocale } from '@/i18n';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
@@ -110,6 +110,23 @@ const receiptItems = computed(() =>
 );
 const receiptCustomer = computed(() => (tx.value?.customer ? `${tx.value.customer.firstName} ${tx.value.customer.lastName || ''}`.trim() : undefined));
 const receiptMethod = computed(() => tx.value?.payments?.[0]?.method || 'cash');
+// A plain customer return prints as a return slip (what was refunded and how), never as "payment received".
+const returnReceipt = computed(() => {
+  const x = tx.value;
+  if (!x || x.type !== 'return' || x.exchange) return {};
+  const lines = [];
+  if (x.originalTransactionId) lines.push(dt('doc.customerReturn.original', { number: x.originalNumber || '' }));
+  if (x.returnReason) lines.push(dt('doc.customerReturn.reason', { reason: x.returnReason }));
+  for (const p of x.payments || []) lines.push(dt('doc.customerReturn.refunded', { amount: formatCurrency(p.amount), method: dt(`doc.methods.${p.method}`) }));
+  return { title: dt('doc.customerReturn.title'), docLabel: dt('doc.customerReturn.docLabel'), extraLines: lines, hidePayment: true };
+});
+/** Half of a product exchange: its receipt is the exchange's (both sides and the difference), not this record alone. */
+function print() {
+  if (!tx.value) return;
+  if (tx.value.exchange) router.push(`/app/exchanges/${tx.value.exchange.id}?print=1`);
+  else showReceipt.value = true;
+}
+const typeText = (x) => (x.exchange ? t(`transactions.exchangeRole.${x.exchange.role}`) : t(`transactions.type.${x.type}`));
 const receiptChange = computed(() => {
   if (!tx.value) return 0;
   const paid = Number(tx.value.amountPaid) || 0;
@@ -133,7 +150,7 @@ const receiptChange = computed(() => {
         <RouterLink v-if="canExchange" :to="`/app/exchanges/new?sale=${tx.id}`" class="btn-secondary inline-flex items-center gap-2">
           <ArrowsRightLeftIcon class="w-5 h-5" /> {{ t('exchanges.exchangeItem') }}
         </RouterLink>
-        <button class="btn-secondary inline-flex items-center gap-2" @click="tx && (showReceipt = true)"><PrinterIcon class="w-5 h-5" /> {{ t('common.print') }}</button>
+        <button class="btn-secondary inline-flex items-center gap-2" @click="print"><PrinterIcon class="w-5 h-5" /> {{ t('common.print') }}</button>
       </div>
     </div>
 
@@ -156,6 +173,35 @@ const receiptChange = computed(() => {
     </div>
 
     <template v-else-if="tx">
+      <!-- Half of a product exchange: what it is and the records it is tied to. -->
+      <section v-if="tx.exchange" class="card border-indigo-200 bg-indigo-50/50 p-4">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex items-start gap-3">
+            <ArrowsRightLeftIcon class="mt-0.5 h-5 w-5 shrink-0 text-indigo-600" />
+            <div class="text-sm">
+              <p class="font-semibold text-indigo-900">{{ t(`transactions.exchangeBanner.${tx.exchange.role}`, { number: tx.exchange.number }) }}</p>
+              <p class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-gray-700">
+                <span>{{ t('transactions.exchangeBanner.originalLabel') }} <RouterLink :to="`/app/transactions/${tx.exchange.original.id}`" class="font-mono text-primary-600 hover:underline">{{ tx.exchange.original.number }}</RouterLink></span>
+                <span v-if="tx.exchange.role === 'replacement'">{{ t('transactions.exchangeBanner.returnedLabel') }} <RouterLink :to="`/app/transactions/${tx.exchange.returned.id}`" class="font-mono text-primary-600 hover:underline">{{ tx.exchange.returned.number }}</RouterLink></span>
+                <span v-else>{{ t('transactions.exchangeBanner.replacementLabel') }} <RouterLink :to="`/app/transactions/${tx.exchange.replacement.id}`" class="font-mono text-primary-600 hover:underline">{{ tx.exchange.replacement.number }}</RouterLink></span>
+              </p>
+              <p class="mt-1 text-xs text-gray-500">{{ t(`transactions.exchangeBanner.${tx.exchange.role}Hint`) }}</p>
+            </div>
+          </div>
+          <RouterLink :to="`/app/exchanges/${tx.exchange.id}`" class="btn-secondary btn-sm shrink-0 font-mono">{{ tx.exchange.number }}</RouterLink>
+        </div>
+      </section>
+      <section v-if="tx.exchangesFrom?.length" class="card p-4 text-sm">
+        <p class="mb-2 flex items-center gap-2 font-medium text-gray-900"><ArrowsRightLeftIcon class="h-4 w-4 text-indigo-600" /> {{ t('transactions.exchangesFrom') }}</p>
+        <ul class="space-y-1">
+          <li v-for="e in tx.exchangesFrom" :key="e.id" class="flex flex-wrap items-center gap-x-3 text-gray-700">
+            <RouterLink :to="`/app/exchanges/${e.id}`" class="font-mono text-primary-600 hover:underline">{{ e.number }}</RouterLink>
+            <span>→ <RouterLink :to="`/app/transactions/${e.replacement.id}`" class="font-mono text-primary-600 hover:underline">{{ e.replacement.number }}</RouterLink></span>
+            <span class="text-gray-500">{{ e.balance > 0 ? t('exchanges.collected') : e.balance < 0 ? t('exchanges.refunded') : t('exchanges.even') }}<template v-if="e.balance"> {{ formatCurrency(Math.abs(e.balance)) }}</template></span>
+          </li>
+        </ul>
+      </section>
+
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="card p-4">
           <div class="flex items-center gap-3">
@@ -175,7 +221,7 @@ const receiptChange = computed(() => {
             <div class="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center"><DocumentTextIcon class="w-5 h-5 text-gray-500" /></div>
             <div>
               <p class="text-sm text-gray-500">{{ t('transactions.typeLabel') }}</p>
-              <p class="font-medium text-gray-900">{{ t(`transactions.type.${tx.type}`) }}</p>
+              <p class="font-medium text-gray-900">{{ typeText(tx) }}</p>
             </div>
           </div>
         </div>
@@ -361,6 +407,7 @@ const receiptChange = computed(() => {
       :store-name="auth.storeName || 'CaissePro'"
       :cashier-name="auth.currentUser ? `${auth.currentUser.firstName} ${auth.currentUser.lastName}` : undefined"
       :date="tx.createdAt"
+      v-bind="returnReceipt"
       @close="showReceipt = false"
     />
 

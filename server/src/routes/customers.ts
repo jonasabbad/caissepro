@@ -48,7 +48,7 @@ export async function customerStats(tenantId: string, ids: string[]) {
   const [txs, refunds, reservations] = await Promise.all([
     prisma.transaction.findMany({
       where: { tenantId, customerId: { in: ids }, status: { not: 'cancelled' } },
-      select: { customerId: true, type: true, amountPaid: true, amountRemaining: true, totalAmount: true },
+      select: { customerId: true, type: true, amountPaid: true, amountRemaining: true, totalAmount: true, exchangeId: true },
     }),
     prisma.reservationRefund.findMany({ where: { tenantId, customerId: { in: ids }, status: { not: 'completed' } } }),
     prisma.soldUnit.findMany({ where: { tenantId, reservedByCustomerId: { in: ids }, soldAt: null, reservedAt: { not: null } }, select: { reservedByCustomerId: true } }),
@@ -73,11 +73,17 @@ export async function customerStats(tenantId: string, ids: string[]) {
     const sales = mine.filter((t) => t.type !== 'return' && t.type !== 'reservation');
     const returns = mine.filter((t) => t.type === 'return');
     const debt = sales.reduce((s, t) => s + num(t.amountRemaining), 0);
+    // A product exchange's return mostly paid for its replacement: only what exceeded it was given back.
+    const refunded = returns.reduce((s, t) => {
+      if (!t.exchangeId) return s + num(t.amountPaid);
+      const replacement = sales.find((x) => x.exchangeId === t.exchangeId);
+      return s + Math.max(0, num(t.amountPaid) - num(replacement?.amountPaid));
+    }, 0);
     const credit = num(c.currentBalance);
     out.set(c.id, {
       transactionCount: mine.length,
       totalSpent: r2(sales.reduce((s, t) => s + num(t.amountPaid), 0) - returns.reduce((s, t) => s + num(t.amountPaid), 0)),
-      totalRefunded: r2(returns.reduce((s, t) => s + num(t.amountPaid), 0)),
+      totalRefunded: r2(refunded),
       balance: r2(credit - debt),
       debt: r2(debt),
       reservationCount: (reservationsBy.get(c.id) ?? []).length,
@@ -186,7 +192,8 @@ export default async function customerRoutes(app: FastifyInstance) {
   app.get('/customers/:id/payments', async (req: Req<unknown, unknown, { id: string }>) => {
     const [txPayments, customerPayments] = await Promise.all([
       prisma.payment.findMany({
-        where: { transaction: { tenantId: req.auth.tenantId, customerId: req.params.id } },
+        // An exchange's credit moves no money: it is not a payment of the customer's.
+        where: { method: { not: 'exchange' }, transaction: { tenantId: req.auth.tenantId, customerId: req.params.id } },
         include: { transaction: { select: { transactionNumber: true, type: true } } },
       }),
       prisma.customerPayment.findMany({ where: { tenantId: req.auth.tenantId, customerId: req.params.id } }),
