@@ -15,8 +15,10 @@ if (process.env.DATABASE_URL) process.env.DATABASE_URL = process.env.DATABASE_UR
 // In production, refuse to start with the development fallback secrets (anyone could forge sessions).
 if (process.env.NODE_ENV === 'production') {
   for (const k of ['JWT_SECRET', 'JWT_REFRESH_SECRET']) {
-    if ((process.env[k] ?? '').length < 32) {
-      console.error(`${k} must be set to a random value of at least 32 characters`);
+    const v = process.env[k] ?? '';
+    // The values of .env.example are long enough but public: they must be replaced.
+    if (v.length < 32 || /change-me/i.test(v)) {
+      console.error(`${k} must be set to a random value of at least 32 characters (not the example value)`);
       process.exit(1);
     }
   }

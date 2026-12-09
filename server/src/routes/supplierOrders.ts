@@ -317,6 +317,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     const order = await loadOrder(req.auth.tenantId, req.params.id);
     const body = orderSchema.partial().parse(req.body);
     if (body.items && order.status !== 'draft') throw badRequest('Seule une commande en brouillon peut être modifiée');
+    if (body.supplierId && !(await prisma.supplier.count({ where: { id: body.supplierId, tenantId: req.auth.tenantId } }))) throw notFound('Supplier', body.supplierId);
     if (body.items) body.items = await withKnownNames(req.auth.tenantId, body.items);
     await prisma.$transaction(async (tx) => {
       if (body.items) {

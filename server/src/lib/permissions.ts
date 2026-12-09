@@ -192,10 +192,27 @@ function normalize(module: Module, action: Action): Action {
   return list.includes('edit') ? 'edit' : list.includes('create') ? 'create' : 'view';
 }
 
-export function checkPermission(req: FastifyRequest, user: { roles: Role[]; permissions: string | null }) {
-  if (isOwner(user.roles)) return;
+/**
+ * A locked account ("Verrouiller", seller mode) is handed to a seller at the till: until it is unlocked with the
+ * password it may only sell — the till, products, phones, customers, sales and repairs (no deleting or cancelling),
+ * returns at the till — whatever its role, the owner's included. Mirrors the screens the web app allows when locked.
+ */
+const SELLER_MODE_MODULES: Module[] = ['pos', 'products', 'phones', 'customers', 'sales', 'repairs'];
+
+function checkSellerMode(found: { module: Module; action: Action } | null, method: string, url: string) {
+  if (!found) return;
+  if (found.module === 'refunds' && found.action === 'create') return; // returns at the till
+  // Adding a phone to stock picks its supplier (the supplier list, and that supplier's open orders).
+  if (method === 'GET' && /^(\/api\/v1)?\/suppliers(\/|$|\?)/.test(url)) return;
+  if (SELLER_MODE_MODULES.includes(found.module) && found.action !== 'delete') return;
+  throw forbidden('Compte verrouillé en mode vendeur', 'SELLER_MODE');
+}
+
+export function checkPermission(req: FastifyRequest, user: { roles: Role[]; permissions: string | null; sellerMode?: boolean }) {
   const url = req.routeOptions?.url ?? req.url;
   const found = routePermission(req.method, url);
+  if (user.sellerMode) checkSellerMode(found, req.method.toUpperCase(), url);
+  if (isOwner(user.roles)) return;
   if (!found) return;
   const need = { module: found.module, action: normalize(found.module, found.action) };
   const p = effectivePermissions(user);

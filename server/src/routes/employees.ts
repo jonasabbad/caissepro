@@ -19,6 +19,11 @@ const employeeSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+/** A store of this business (or none). */
+async function assertStore(tenantId: string, storeId?: string | null) {
+  if (storeId && !(await prisma.store.count({ where: { id: storeId, tenantId } }))) throw badRequest('Magasin introuvable');
+}
+
 /** Sellers: people credited with sales at the till (they don't need a user account). */
 export default async function employeeRoutes(app: FastifyInstance) {
   authed(app);
@@ -65,6 +70,7 @@ export default async function employeeRoutes(app: FastifyInstance) {
   app.post('/employees', async (req: Req<z.infer<typeof employeeSchema>>, reply) => {
     if (!isManager(req.auth.roles)) throw forbidden();
     const body = employeeSchema.parse(req.body);
+    await assertStore(req.auth.tenantId, body.storeId);
     const e = await prisma.employee.create({ data: { tenantId: req.auth.tenantId, ...body, storeId: body.storeId || null } });
     reply.status(201);
     return ok({ employee: serialize((await withStores([e]))[0]) });
@@ -75,6 +81,7 @@ export default async function employeeRoutes(app: FastifyInstance) {
     const existing = await prisma.employee.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Employee', req.params.id);
     const body = employeeSchema.partial().parse(req.body);
+    await assertStore(req.auth.tenantId, body.storeId);
     const e = await prisma.employee.update({
       where: { id: existing.id },
       data: { ...body, ...(body.storeId !== undefined && { storeId: body.storeId || null }) },

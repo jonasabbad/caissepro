@@ -77,7 +77,7 @@ export async function authenticate(req: FastifyRequest) {
   };
   (req as any).user = user;
   // Per-account module permissions (lib/permissions.ts): every API route, checked on the server.
-  checkPermission(req, { roles: req.auth.roles, permissions: user.permissions });
+  checkPermission(req, { roles: req.auth.roles, permissions: user.permissions, sellerMode: user.sellerMode });
 }
 
 export const isManager = (roles: Role[]) => roles.some((r) => r === 'admin' || r === 'manager');

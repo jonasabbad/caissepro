@@ -239,6 +239,10 @@ export default async function productRoutes(app: FastifyInstance) {
   app.post('/products/:id/adjust-stock', async (req: Req<z.infer<typeof adjustSchema>, unknown, { id: string }>) => {
     const body = adjustSchema.parse(req.body);
     if (body.quantity === 0) throw badRequest('La quantité doit être différente de zéro');
+    // The sign must match the kind of movement: a delivery or a return adds stock, damage and loss remove it
+    // (a free "adjustment" goes either way).
+    if ((body.type === 'purchase' || body.type === 'return') && body.quantity < 0) throw badRequest('Une entrée de stock doit avoir une quantité positive');
+    if ((body.type === 'damage' || body.type === 'loss') && body.quantity > 0) throw badRequest('Une perte ou une casse doit avoir une quantité négative');
     const product = await prisma.$transaction(async (tx) => {
       const existing = await tx.product.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
       if (!existing) throw notFound('Product', req.params.id);

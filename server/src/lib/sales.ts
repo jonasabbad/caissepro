@@ -87,6 +87,8 @@ interface PricedLine {
 
 async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput['items']) {
   const lines: PricedLine[] = [];
+  const unitIds = items.map((i) => i.soldUnitId).filter(Boolean);
+  if (new Set(unitIds).size !== unitIds.length) throw badRequest('Le même appareil figure deux fois dans le panier');
   for (const item of items) {
     if (item.soldUnitId) {
       const unit = await tx.soldUnit.findFirst({ where: { id: item.soldUnitId, tenantId } });
@@ -152,7 +154,9 @@ export function withoutChange<P extends { method: string; amount: number }>(paym
 }
 
 function totals(lines: PricedLine[], discountAmount: number, taxRate: number) {
+  // A discount can bring the sale down to 0, never below (a negative total would take money out of the figures).
   const subtotal = r2(lines.reduce((s, l) => s + l.totalPrice, 0));
+  if (discountAmount > subtotal) throw badRequest('La remise ne peut pas dépasser le total de la vente');
   const taxAmount = r2(((subtotal - discountAmount) * taxRate) / 100);
   const totalAmount = r2(subtotal + taxAmount - discountAmount);
   const totalCost = r2(lines.reduce((s, l) => s + l.costPrice * l.quantity, 0));
@@ -354,8 +358,9 @@ async function sellUnit(tx: Tx, auth: AuthContext, unitId: string, transactionId
       });
     }
   }
-  await tx.soldUnit.update({
-    where: { id: unit.id },
+  // Atomic: of two tills selling the same phone at the same moment, only one sale goes through.
+  const done = await tx.soldUnit.updateMany({
+    where: { id: unit.id, tenantId: auth.tenantId, soldAt: null, returnedToSupplierAt: null },
     data: {
       soldAt: new Date(),
       transactionId,
@@ -368,6 +373,7 @@ async function sellUnit(tx: Tx, auth: AuthContext, unitId: string, transactionId
       warrantyExpiresAt: unit.hasWarranty && unit.warrantyDays ? new Date(Date.now() + unit.warrantyDays * 86400_000) : null,
     },
   });
+  if (done.count !== 1) throw conflict(`${unit.brand} ${unit.model} est déjà vendu`);
 }
 
 /**

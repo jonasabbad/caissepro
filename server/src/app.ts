@@ -11,7 +11,16 @@ import { UPLOAD_DIR } from './lib/uploads.js';
 import { mkdirSync } from 'node:fs';
 
 export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; cert: Buffer } } = {}): Promise<FastifyInstance> {
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 10 * 1024 * 1024, ...(opts.https ? { https: opts.https } : {}) }) as unknown as FastifyInstance;
+  // TRUST_PROXY = number of reverse proxies in front of the API (e.g. 1 on Hostinger), so req.ip is the client's
+  // address (used by the sign-in brute-force limits) without trusting addresses a client could make up.
+  const proxyHops = Number(process.env.TRUST_PROXY) || 0;
+  const app = Fastify({
+    logger: opts.logger ?? false,
+    bodyLimit: 10 * 1024 * 1024,
+    // Fastify accepts a hop count here (it trusts the n nearest proxies); its type definitions omit numbers.
+    ...(proxyHops > 0 ? { trustProxy: proxyHops as unknown as boolean } : {}),
+    ...(opts.https ? { https: opts.https } : {}),
+  }) as unknown as FastifyInstance;
 
   // Clients may POST action endpoints (submit, lock…) with a JSON content type and no body; treat that as {}.
   app.removeContentTypeParser('application/json');
@@ -29,8 +38,20 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
 
   await app.register(cors, { origin: true, credentials: true, exposedHeaders: ['x-cash-drawer', 'content-disposition'] });
 
+  // Basic hardening headers on every response (API, uploads, the SPA). Uploaded files are served with their own
+  // type only (no sniffing an image into HTML), and pages cannot be framed by another site (clickjacking).
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'SAMEORIGIN');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  });
+
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.statusCode).send(err.toJSON());
+    if (err instanceof HttpError) {
+      const retryAfter = (err as HttpError & { retryAfter?: number }).retryAfter;
+      if (retryAfter) reply.header('Retry-After', String(retryAfter));
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
     if (err instanceof ZodError) {
       const errors: Record<string, string> = {};
       for (const issue of err.issues) errors[issue.path.join('.') || '_'] = issue.message;

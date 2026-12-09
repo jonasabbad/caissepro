@@ -18,11 +18,12 @@ export async function loadTransaction(tenantId: string, id: string) {
   const t = await prisma.transaction.findFirst({ where: { id, tenantId }, include: { items: true, payments: { orderBy: { receivedAt: 'asc' } } } });
   if (!t) throw notFound('Transaction', id);
   const [customer, cashier, employee, store, units] = await Promise.all([
-    t.customerId ? prisma.customer.findUnique({ where: { id: t.customerId }, select: PERSON }) : null,
-    t.cashierId ? prisma.user.findUnique({ where: { id: t.cashierId }, select: USER }) : null,
-    t.employeeId ? prisma.employee.findUnique({ where: { id: t.employeeId }, select: { id: true, firstName: true, lastName: true } }) : null,
-    t.storeId ? prisma.store.findUnique({ where: { id: t.storeId } }) : null,
-    prisma.soldUnit.findMany({ where: { id: { in: t.items.map((i) => i.soldUnitId).filter(Boolean) as string[] } } }),
+    // Linked records are read within the business only, whatever id the row holds.
+    t.customerId ? prisma.customer.findFirst({ where: { id: t.customerId, tenantId }, select: PERSON }) : null,
+    t.cashierId ? prisma.user.findFirst({ where: { id: t.cashierId, tenantId }, select: USER }) : null,
+    t.employeeId ? prisma.employee.findFirst({ where: { id: t.employeeId, tenantId }, select: { id: true, firstName: true, lastName: true } }) : null,
+    t.storeId ? prisma.store.findFirst({ where: { id: t.storeId, tenantId } }) : null,
+    prisma.soldUnit.findMany({ where: { tenantId, id: { in: t.items.map((i) => i.soldUnitId).filter(Boolean) as string[] } } }),
   ]);
   const unitById = new Map(units.map((u) => [u.id, u]));
   return serialize({
@@ -230,6 +231,9 @@ export default async function transactionRoutes(app: FastifyInstance) {
     const t = await prisma.transaction.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!t) throw notFound('Transaction', req.params.id);
     const body = z.object({ notes: z.string().optional(), employeeId: z.string().nullable().optional(), customerId: z.string().nullable().optional() }).parse(req.body ?? {});
+    // Only a customer / seller of this business can be attached (no pointing a sale at another business's records).
+    if (body.customerId && !(await prisma.customer.count({ where: { id: body.customerId, tenantId: req.auth.tenantId } }))) throw notFound('Customer', body.customerId);
+    if (body.employeeId && !(await prisma.employee.count({ where: { id: body.employeeId, tenantId: req.auth.tenantId } }))) throw badRequest('Vendeur introuvable');
     await prisma.transaction.update({ where: { id: t.id }, data: body });
     return ok({ transaction: await loadTransaction(req.auth.tenantId, t.id) });
   });

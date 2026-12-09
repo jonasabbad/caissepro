@@ -8,6 +8,7 @@ import { getTenant, resolveStoreId, tenantSettings } from '../lib/tenant.js';
 import { hashPassword, isManager, verifyPassword } from '../lib/auth.js';
 import { forbidden } from '../lib/errors.js';
 import { buildProfile } from './auth.js';
+import { guarded } from '../lib/rateLimit.js';
 
 const opt = z.string().trim().optional().nullable();
 const businessInfoSchema = z
@@ -165,7 +166,8 @@ export default async function settingsRoutes(app: FastifyInstance) {
       .object({ currentPassword: z.string().min(1), newPassword: z.string().min(6, 'Le mot de passe doit contenir au moins 6 caractères') })
       .parse(req.body ?? {});
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.auth.userId } });
-    if (!(await verifyPassword(body.currentPassword, user.passwordHash))) throw badRequest('Mot de passe actuel incorrect');
+    const { ok: good } = await guarded(req, user.email, async () => ({ ok: await verifyPassword(body.currentPassword, user.passwordHash), value: null }));
+    if (!good) throw badRequest('Mot de passe actuel incorrect');
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(body.newPassword) } });
     return ok({ changed: true });
   });

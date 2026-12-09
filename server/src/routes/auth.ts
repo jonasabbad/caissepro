@@ -13,6 +13,7 @@ import { parseJson } from '../lib/serialize.js';
 import { ok, type Req } from '../lib/route.js';
 import { effectivePermissions } from '../lib/permissions.js';
 import type { Role } from '../lib/auth.js';
+import { guarded, ipKey, tokenFailures } from '../lib/rateLimit.js';
 
 /** The user object returned by /auth/me: user fields merged with tenant/subscription flags. */
 export async function buildProfile(userId: string) {
@@ -55,10 +56,13 @@ export default async function authRoutes(app: FastifyInstance) {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) throw unauthorized('Adresse email ou mot de passe invalide');
     const { email, password } = parsed.data;
-    const user = await prisma.user.findUnique({ where: { email } });
-    if (!user || !user.isActive || !(await verifyPassword(password, user.passwordHash))) {
-      throw unauthorized('Adresse email ou mot de passe invalide');
-    }
+    // Brute force: wrong passwords are counted per account and per address (lib/rateLimit.ts).
+    const { value: user } = await guarded(req, email, async () => {
+      const u = await prisma.user.findUnique({ where: { email } });
+      const good = !!u && u.isActive && (await verifyPassword(password, u.passwordHash));
+      return { ok: good, value: good ? u : null };
+    });
+    if (!user) throw unauthorized('Adresse email ou mot de passe invalide');
     await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     const tokens = await issueTokens(user.id);
     return ok({ user: await buildProfile(user.id), tokens });
@@ -67,7 +71,12 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/auth/refresh', async (req: Req<{ refreshToken?: string }>) => {
     const token = req.body?.refreshToken;
     if (!token) throw badRequest('refreshToken requis');
-    const { userId, tokens } = await rotateRefreshToken(token);
+    const ip = ipKey(req);
+    if (ip) tokenFailures.check(ip);
+    const { userId, tokens } = await rotateRefreshToken(token).catch((e) => {
+      if (ip) tokenFailures.fail(ip);
+      throw e;
+    });
     return ok({ user: await buildProfile(userId), tokens });
   });
 
@@ -89,9 +98,11 @@ export default async function authRoutes(app: FastifyInstance) {
 
     r.post('/auth/unlock', async (req: Req<{ password?: string }>) => {
       const user = await prisma.user.findUniqueOrThrow({ where: { id: req.auth.userId } });
-      if (!req.body?.password || !(await verifyPassword(req.body.password, user.passwordHash))) {
-        throw unauthorized('Mot de passe incorrect');
-      }
+      const { ok: good } = await guarded(req, user.email, async () => ({
+        ok: !!req.body?.password && (await verifyPassword(req.body.password, user.passwordHash)),
+        value: null,
+      }));
+      if (!good) throw unauthorized('Mot de passe incorrect');
       await prisma.user.update({ where: { id: user.id }, data: { sellerMode: false } });
       return ok({ sellerMode: false });
     });
@@ -105,9 +116,12 @@ export default async function authRoutes(app: FastifyInstance) {
     // Account deletion request (processed by a platform admin).
     r.delete('/auth/me', async (req: Req<{ password?: string }>) => {
       const user = await prisma.user.findUniqueOrThrow({ where: { id: req.auth.userId } });
-      if (req.body?.password && !(await verifyPassword(req.body.password, user.passwordHash))) {
-        throw unauthorized('Mot de passe incorrect');
-      }
+      // The password is required: a token alone (left open on a shared till) must not close the account.
+      const { ok: good } = await guarded(req, user.email, async () => ({
+        ok: !!req.body?.password && (await verifyPassword(req.body.password, user.passwordHash)),
+        value: null,
+      }));
+      if (!good) throw unauthorized('Mot de passe incorrect');
       await prisma.user.update({ where: { id: user.id }, data: { accountDeletionRequestedAt: new Date() } });
       await revokeUserTokens(user.id);
       return ok({ requested: true });

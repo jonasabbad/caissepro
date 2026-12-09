@@ -300,6 +300,7 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     if (inv.status === 'cancelled') throw badRequest('Facture annulée');
     const body = invoiceSchema.omit({ confirm: true }).parse(req.body);
     if (inv.supplierOrderId && body.supplierId !== inv.supplierId) throw badRequest('Le fournisseur d’une facture de commande ne peut pas changer');
+    if (!(await prisma.supplier.count({ where: { id: body.supplierId, tenantId } }))) throw notFound('Supplier', body.supplierId);
     await assertProducts(tenantId, body.items);
     // Lines already (partly) received keep their product and cannot go below what is in stock.
     for (const old of inv.items.filter((i) => i.quantityReceived > 0)) {
