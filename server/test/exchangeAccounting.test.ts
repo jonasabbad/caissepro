@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
 import { actionAttempts } from '../src/lib/rateLimit.js';
 
@@ -16,7 +16,7 @@ const sell = async (api: Api, items: any[]) => {
   expect(r.status).toBe(200);
   return r.body.data.transaction;
 };
-const day = () => new Date().toISOString().slice(0, 10);
+const day = () => localDay();
 const pnl = async (api: Api) => (await api.get(`/reports/profit-loss?dateFrom=${day()}&dateTo=${day()}`)).body.data;
 const entries = async (api: Api, type = '') => (await api.get(`/reports/profit-loss/entries?dateFrom=${day()}&dateTo=${day()}&limit=100${type && `&type=${type}`}`)).body.data;
 

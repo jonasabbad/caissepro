@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 
-const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 describe('cash drawer', () => {
   it('logs every cash flow with the observed types, reasons and running balance', async () => {

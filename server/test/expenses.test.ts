@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { categoryId, newTenant } from './helpers.js';
+import { categoryId, localDay, newTenant } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const noon = () => `${today()}T12:00:00.000Z`;
 
 async function drawer(api: any, storeId: string) {

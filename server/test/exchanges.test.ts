@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { getApp, newTenant } from './helpers.js';
+import { getApp, localDay, newTenant } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
 import { actionAttempts } from '../src/lib/rateLimit.js';
 
@@ -58,7 +58,7 @@ describe('product exchange', () => {
     expect(row).toMatchObject({ originalTransactionId: sale.id, userId: user.id, storeId: store.id, reasonNote: 'Ne tient pas' });
 
     // Accounting: revenue = 100 (sale) − 50 (return) + 80 (new sale) = 130 = what the customer paid in money.
-    const day = new Date().toISOString().slice(0, 10);
+    const day = localDay();
     const pnl = (await api.get(`/reports/profit-loss?dateFrom=${day}&dateTo=${day}`)).body.data;
     expect(pnl.summary.revenue).toBe(130);
     // Money received: 100 (sale) + 30 (difference). The exchange credit (50 on the return, 50 on the new sale) is not money.

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma.js';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 
-const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 describe('dashboard', () => {
   it('computes KPIs, trend, top products, low stock and payment breakdown from real records', async () => {
@@ -36,7 +35,7 @@ describe('dashboard', () => {
     expect(k.newCustomersToday).toBe(1);
 
     const today = localDay();
-    const yesterday = localDay(new Date(Date.now() - 86_400_000));
+    const yesterday = localDay(-1);
     const range = (await api.get(`/dashboard/kpis?startDate=${yesterday}&endDate=${today}`)).body.data.kpis;
     expect(range.dailySales.total).toBe(390);
 

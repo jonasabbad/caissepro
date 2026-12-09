@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 import { prisma } from '../src/lib/prisma.js';
 import { actionAttempts } from '../src/lib/rateLimit.js';
 
 afterEach(() => actionAttempts.clear());
 
 type Api = Awaited<ReturnType<typeof newTenant>>['api'];
-const day = new Date().toISOString().slice(0, 10);
+const day = localDay();
 const sell = async (api: Api, item: Record<string, unknown>, amount: number) =>
   (await api.post('/checkout', { items: [{ quantity: 1, ...item, unitPrice: amount }], payments: [{ method: 'cash', amount }] })).body.data.transaction;
 /** Every screen's profit for today: they must agree. */

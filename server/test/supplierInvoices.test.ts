@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma.js';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const today = () => localDay();
+const daysAgo = (n: number) => localDay(-n);
 
 async function setup() {
   const t = await newTenant();

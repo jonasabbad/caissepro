@@ -78,6 +78,16 @@ export function client(app: FastifyInstance, token: string) {
   };
 }
 
+/**
+ * A date as the app counts days: local time (src/lib/pagination.ts startOfDay), never the UTC day of toISOString(),
+ * which is still yesterday in Morocco between midnight and 1 a.m. `offset`: days from today (-1 = yesterday).
+ */
+export function localDay(offset = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export async function categoryId(slug: string) {
   return (await prisma.category.findFirstOrThrow({ where: { slug } })).id;
 }

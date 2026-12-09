@@ -1,4 +1,5 @@
 import { prisma } from './prisma.js';
+import { isoDay } from './pagination.js';
 import { num, parseJson, r2 } from './serialize.js';
 import { balanceEffectOf, outstandingOf, type Settlement } from './supplierReturns.js';
 
@@ -161,7 +162,7 @@ export async function supplierStatement(tenantId: string, supplierId: string, fr
   }
   // By day; on the same day purchases come before payments and returns, then by time.
   const isPurchase = (l: { kind: string }) => (l.kind === 'invoice' || l.kind === 'order' ? 0 : 1);
-  lines.sort((a, b) => a.date.slice(0, 10).localeCompare(b.date.slice(0, 10)) || isPurchase(a) - isPurchase(b) || a.date.localeCompare(b.date));
+  lines.sort((a, b) => isoDay(new Date(a.date)).localeCompare(isoDay(new Date(b.date))) || isPurchase(a) - isPurchase(b) || a.date.localeCompare(b.date));
   let balance = 0;
   let opening = 0;
   const entries: StatementEntry[] = [];

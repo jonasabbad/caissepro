@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma.js';
 import { formatInvoiceNumber, numbering } from '../src/lib/invoices.js';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 
 const year = new Date().getFullYear();
-const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 async function setup(legalStatus: string | null = 'auto_entrepreneur') {
   const t = await newTenant();

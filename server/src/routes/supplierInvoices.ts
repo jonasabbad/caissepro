@@ -5,7 +5,7 @@ import { prisma, Prisma, type Tx } from '../lib/prisma.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
-import { dateRange, pageMeta, pageParams, qStr } from '../lib/pagination.js';
+import { dateRange, isoDay, pageMeta, pageParams, qStr } from '../lib/pagination.js';
 import { moveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { invoiceState } from '../lib/suppliers.js';
@@ -68,7 +68,7 @@ type Loaded = Prisma.SupplierInvoiceGetPayload<{ include: typeof include }>;
 
 const asDate = (s: string) => new Date(`${s.slice(0, 10)}T12:00:00.000Z`);
 /** A payment dated today keeps the time it was recorded (history stays in order); another day is set to midday. */
-const paymentDate = (s?: string) => (!s || s.slice(0, 10) === new Date().toISOString().slice(0, 10) ? new Date() : asDate(s));
+const paymentDate = (s?: string) => (!s || s.slice(0, 10) === isoDay(new Date()) ? new Date() : asDate(s));
 
 function totals(items: { quantity: number; unitCost: number }[], discount: number, taxRate: number, extra: number) {
   const subtotal = r2(items.reduce((s, i) => s + r2(i.quantity * i.unitCost), 0));
@@ -272,7 +272,7 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
           number: await nextNumber(tx, tenantId, now),
           supplierOrderId: order.id,
           // Dated like the order by default (its payments came after it); editable before confirming.
-          invoiceDate: asDate(order.orderedAt.toISOString()),
+          invoiceDate: asDate(isoDay(order.orderedAt)),
           ...t,
           notes: order.notes,
           createdBy: req.auth.userId,

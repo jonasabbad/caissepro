@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma.js';
-import { newTenant } from './helpers.js';
+import { localDay, newTenant } from './helpers.js';
 
 /** Valid 15-digit IMEIs (Luhn), unique per call. */
 let imeiSeq = 35_100_000_000_000;
@@ -140,7 +140,7 @@ describe('supplier order: delete', () => {
     await api.post(`/supplier-orders/${order.id}/receive`, { items: [{ itemId: order.items[0].id, quantityReceived: 4 }], paymentAmount: 60 });
     expect([await stockOf(made.id), await drawer(api, store.id)]).toEqual([6, -60]);
     expect((await api.get(`/supplier-orders/${order.id}`)).body.data.order.deleteBlockedBy).toBeNull();
-    const day = new Date().toISOString().slice(0, 10);
+    const day = localDay();
     expect((await api.get(`/reports/profit-loss?dateFrom=${day}&dateTo=${day}`)).body.data.summary.purchases).toBe(100);
 
     expect((await api.delete(`/supplier-orders/${order.id}`)).status).toBe(200);

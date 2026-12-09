@@ -2,13 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { prisma, Prisma } from '../lib/prisma.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
-import { endOfDay, qStr, startOfDay } from '../lib/pagination.js';
+import { endOfDay, isoDay, qStr, startOfDay } from '../lib/pagination.js';
 import { customerStats, customersWithPossibleDebt } from './customers.js';
 import { supplierStats } from './suppliers.js';
 import { businessPnl, repairsPnl, salesPnl } from '../lib/profit.js';
-
-const pad = (n: number) => String(n).padStart(2, '0');
-export const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /**
  * Revenue-bearing transactions: sales, credit sales and trade-ins, plus reservations once fully paid.
