@@ -181,6 +181,7 @@ export default {
       supplier_order: 'Order',
       transfer: 'Transfer',
       damage: 'Breakage',
+      defective: 'Defective stock',
       loss: 'Loss',
       unit_entry: 'Device entry',
       unit_sale: 'Device sale',

@@ -103,11 +103,11 @@ export default async function dashboardRoutes(app: FastifyInstance) {
         select: { createdAt: true, totalAmount: true, totalProfit: true, exchangeId: true, payments: { where: { method: 'exchange' }, select: { amount: true } } },
       }),
       prisma.transaction.findMany({ where: returnsWhere(req.auth.tenantId, w.from, w.to, storeId), select: { createdAt: true, totalProfit: true } }),
-      // Quarantined devices written off: a loss on the day of the decision (lib/profit.ts salesPnl).
+      // Items written off after waiting in defective stock: a loss on the day of the decision (lib/profit.ts salesPnl).
       prisma.transactionItem.findMany({
         where: {
           defectiveStatus: 'written_off',
-          soldUnitId: { not: null },
+          returnCondition: 'damaged',
           defectiveUpdatedAt: { gte: w.from, lte: w.to },
           transaction: { tenantId: req.auth.tenantId, type: 'return', status: { not: 'cancelled' }, ...(storeId && { storeId }) },
         },

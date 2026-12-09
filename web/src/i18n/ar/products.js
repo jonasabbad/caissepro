@@ -214,6 +214,7 @@ export default {
       supplier_order: "طلبية",
       transfer: "نقل",
       damage: "تلف",
+      defective: "مخزون المعيب",
       loss: "ضياع",
       unit_entry: "دخول جهاز",
       unit_sale: "بيع جهاز",

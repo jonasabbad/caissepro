@@ -30,15 +30,15 @@ export default {
       toSupplier: 'Supplier return…',
     },
     confirm: {
-      released: 'The device was checked or repaired: it becomes available for sale again.',
-      written_off: 'The item is declared lost: its cost ({amount}) becomes a loss of the period. For a device this is final.',
+      released: 'The item was checked or repaired: it is available for sale again (a product goes back to sellable stock). No effect on profit.',
+      written_off: 'The item is declared lost: its cost ({amount}) becomes a loss dated today. This is final.',
       returned_to_supplier: 'The product, already out of stock, was sent back to the supplier. Stock does not change.',
     },
     note: 'Note (optional)',
     notePlaceholder: 'E.g. motherboard dead, sent back with slip no…',
     saved: 'Status updated',
     howItCounts:
-      'Values at purchase cost. A product brought back defective leaves stock at once (written off). A device is kept aside (in defective stock): it only counts as a loss once written off; put back on sale it is stock again; it goes back to the supplier through a supplier return.',
+      'Values at purchase cost. An item brought back defective in an exchange, or a device, stays in the shop’s defective stock with no loss: it only lowers profit once written off; put back on sale, it is sellable stock again. A defective product from a plain return is written off at once. A device goes back to its supplier through a supplier return.',
   },
   transactions: {
     type: { product_exchange: 'Product exchange' },
@@ -61,7 +61,7 @@ export default {
     method: {
       exchanges:
         'An exchange is a single line: the difference the customer paid (or got back) and the margin it changed. The returned item’s value carried over to the replacement is neither a sale nor a refund.',
-      writeOffs: 'A product brought back defective, or a defective device written off, is a loss at its purchase cost, on its own line.',
+      writeOffs: 'An item brought back defective in an exchange stays in defective stock with no loss. It becomes a loss at its purchase cost, on its own line, when written off — like the defective product of a plain return, lost at once.',
     },
   },
   refunds: {

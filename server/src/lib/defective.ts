@@ -2,14 +2,16 @@ import { prisma, Prisma } from './prisma.js';
 import { badRequest, conflict, notFound } from './errors.js';
 import { num, r2 } from './serialize.js';
 import type { AuthContext } from './auth.js';
+import { moveStock } from './stock.js';
 
 /**
  * Defective / damaged items: every line a customer brought back marked "damaged", from a plain return or a product
  * exchange, with what became of it (its disposition):
- *  - quarantined: a device kept aside, never offered for sale, waiting for a decision;
- *  - released: a device checked (or repaired) and put back on sale;
- *  - written_off: a loss — a damaged product leaves the stock at once; a device's cost becomes a cost of the period
- *    it is written off in (it had come back into stock with the return);
+ *  - quarantined: in the shop's defective stock — a device, or a product brought back in an exchange — kept out of
+ *    sale, at its cost (no loss), waiting for a decision;
+ *  - released: checked (or repaired) and put back on sale (a product goes back to the sellable stock);
+ *  - written_off: a loss — of a plain return's damaged product at once; of an item in defective stock, its cost
+ *    becomes a cost of the period it is written off in (it had come back with the return);
  *  - returned_to_supplier: sent back to the supplier (a device through a supplier return; a product, already out of
  *    stock, only marked so).
  */
@@ -74,6 +76,7 @@ export async function defectiveItems(tenantId: string, f: DefectiveFilters) {
 
   const rows = lines.map((l) => {
     const t = l.transaction;
+    const status = (l.defectiveStatus ?? (l.soldUnitId ? 'quarantined' : 'written_off')) as DefectiveStatus;
     const unit = l.soldUnitId ? uMap.get(l.soldUnitId) : undefined;
     // A device's cost came back with the return (its line holds it); a product's is its original sale line's.
     const unitCost = l.soldUnitId ? num(l.costPrice) : num(oMap.get(l.originalItemId ?? '')?.costPrice);
@@ -94,7 +97,10 @@ export async function defectiveItems(tenantId: string, f: DefectiveFilters) {
       unitCost: r2(unitCost),
       value: r2(unitCost * l.quantity),
       refundValue: r2(num(l.totalPrice)),
-      status: (l.defectiveStatus ?? (l.soldUnitId ? 'quarantined' : 'written_off')) as DefectiveStatus,
+      status,
+      // In the shop's defective stock at its cost (no loss), or already a loss.
+      inShop: status === 'quarantined',
+      actions: allowedMoves(l, status),
       statusAt: (l.defectiveUpdatedAt ?? t.createdAt).toISOString(),
       note: l.defectiveNote,
       reason: t.returnReason,
@@ -123,8 +129,9 @@ export async function defectiveItems(tenantId: string, f: DefectiveFilters) {
 
 /**
  * Changes what became of a damaged line (managers). Allowed moves:
- *  - device quarantined → released (back on sale) or written_off (a loss of its cost);
- *  - product written_off ↔ returned_to_supplier (already out of stock: only its record changes).
+ *  - in defective stock (quarantined), device or product → released (back on sale) or written_off (a loss of its cost);
+ *  - product written off at once (plain return) ↔ returned_to_supplier (already out of stock: only its record changes).
+ *    A product written off from defective stock stays so: its loss is booked on that date.
  * A device goes back to its supplier through a supplier return (which marks its line), never by hand here.
  * Atomic: two managers deciding at the same moment cannot both apply a move.
  */
@@ -137,9 +144,7 @@ export async function setDisposition(auth: AuthContext, lineId: string, input: {
     const current = (line.defectiveStatus ?? (line.soldUnitId ? 'quarantined' : 'written_off')) as DefectiveStatus;
     const next = input.status;
     if (current === next) throw badRequest('Cet article a déjà ce statut');
-    const allowed = line.soldUnitId
-      ? current === 'quarantined' && (next === 'released' || next === 'written_off')
-      : (current === 'written_off' && next === 'returned_to_supplier') || (current === 'returned_to_supplier' && next === 'written_off');
+    const allowed = allowedMoves(line, current).includes(next);
     if (!allowed) {
       throw badRequest(
         line.soldUnitId && next === 'returned_to_supplier'
@@ -154,6 +159,20 @@ export async function setDisposition(auth: AuthContext, lineId: string, input: {
     });
     if (done.count !== 1) throw conflict('Cet article vient d’être modifié : rechargez la page');
 
+    if (!line.soldUnitId && line.productId && next === 'released') {
+      // Back to the sellable stock of the shop it came back to.
+      const ret = await tx.transaction.findUniqueOrThrow({ where: { id: line.transactionId }, select: { storeId: true, transactionNumber: true } });
+      await moveStock(tx, {
+        tenantId: auth.tenantId,
+        productId: line.productId,
+        delta: line.quantity,
+        type: 'return',
+        reference: ret.transactionNumber,
+        notes: `Sorti du stock défectueux, remis en vente${note ? ` : ${note}` : ''}`,
+        storeId: ret.storeId,
+        userId: auth.userId,
+      });
+    }
     if (line.soldUnitId) {
       const unit = await tx.soldUnit.findFirst({ where: { id: line.soldUnitId, tenantId: auth.tenantId } });
       if (!unit) throw notFound('Sold unit', line.soldUnitId);
@@ -175,6 +194,18 @@ export async function setDisposition(auth: AuthContext, lineId: string, input: {
     }
     return tx.transactionItem.findUniqueOrThrow({ where: { id: line.id } });
   });
+}
+
+/**
+ * Decisions still open on a damaged line. Written off at once (plain return), the return took no cost back (its line
+ * holds 0): moving it to "returned to supplier" and back changes no figure. Written off from defective stock (cost
+ * taken back), or released, it is final. A device goes to its supplier through a supplier return.
+ */
+function allowedMoves(line: { soldUnitId: string | null; costPrice: unknown }, current: DefectiveStatus): DefectiveStatus[] {
+  if (current === 'quarantined') return ['released', 'written_off'];
+  const writtenOffAtOnce = !line.soldUnitId && num(line.costPrice) === 0;
+  if (!writtenOffAtOnce) return [];
+  return current === 'written_off' ? ['returned_to_supplier'] : current === 'returned_to_supplier' ? ['written_off'] : [];
 }
 
 const appendNote = (notes: string | null, line: string) => (notes ? `${notes}\n${line}` : line);

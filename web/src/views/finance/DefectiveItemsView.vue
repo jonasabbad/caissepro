@@ -65,17 +65,8 @@ const { data, isLoading, isFetching, error } = useQuery({
 const totals = computed(() => data.value?.totals);
 
 // ── Decisions ──
-/** What a manager can do with an item, by its kind and current status (the server checks the same rules). */
-const actionsOf = (r) =>
-  r.kind === 'device'
-    ? r.status === 'quarantined'
-      ? ['released', 'written_off']
-      : []
-    : r.status === 'written_off'
-      ? ['returned_to_supplier']
-      : r.status === 'returned_to_supplier'
-        ? ['written_off']
-        : [];
+/** What a manager can still decide for an item: given by the server, which checks the same rules. */
+const actionsOf = (r) => r.actions || [];
 const dialog = ref(null); // { row, status }
 const note = ref('');
 const toast = ref({ show: false, message: '', type: 'success' });

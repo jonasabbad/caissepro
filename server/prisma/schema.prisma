@@ -160,7 +160,7 @@ model InventoryMovement {
   productId        String
   product          Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
   storeId          String?
-  type             String // purchase | sale | return | adjustment | damage | loss | transfer_in | transfer_out | initial
+  type             String // purchase | sale | return | adjustment | damage | defective | loss | transfer_in | transfer_out | initial
   quantity         Int
   previousQuantity Int
   newQuantity      Int

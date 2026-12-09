@@ -30,15 +30,15 @@ export default {
       toSupplier: 'Retour fournisseur…',
     },
     confirm: {
-      released: 'L’appareil a été contrôlé ou réparé : il redevient disponible à la vente.',
-      written_off: 'L’article est déclaré perdu : son coût ({amount}) devient une perte de la période. Ce choix est définitif pour un appareil.',
+      released: 'L’article a été contrôlé ou réparé : il redevient disponible à la vente (un produit revient dans le stock vendable). Aucun effet sur le bénéfice.',
+      written_off: 'L’article est déclaré perdu : son coût ({amount}) devient une perte à la date d’aujourd’hui. Ce choix est définitif.',
       returned_to_supplier: 'Le produit, déjà sorti du stock, a été renvoyé au fournisseur. Le stock ne change pas.',
     },
     note: 'Note (facultatif)',
     notePlaceholder: 'Ex. : carte mère hors service, renvoyé avec le bon n°…',
     saved: 'Statut mis à jour',
     howItCounts:
-      'Valeurs au coût d’achat. Un produit rendu défectueux sort du stock tout de suite (passé en perte). Un appareil est mis de côté (en stock défectueux) : il ne compte comme perte que s’il est passé en perte ; remis en vente, il redevient du stock ; renvoyé au fournisseur, il passe par un retour fournisseur.',
+      'Valeurs au coût d’achat. Un article rendu défectueux lors d’un échange, ou un appareil, reste dans le stock défectueux du magasin, sans perte : il ne réduit le bénéfice que s’il est passé en perte ; remis en vente, il redevient du stock vendable. Un produit défectueux d’un simple retour est passé en perte tout de suite. Un appareil est renvoyé au fournisseur par un retour fournisseur.',
   },
   transactions: {
     type: { product_exchange: 'Échange de produit' },
@@ -61,7 +61,7 @@ export default {
     method: {
       exchanges:
         'Un échange est une seule ligne : la différence payée par le client (ou rendue) et la marge qu’il change. La valeur de l’article rendu reportée sur le remplacement n’est ni une vente ni un remboursement.',
-      writeOffs: 'Un produit rendu défectueux, ou un appareil défectueux passé en perte, est une perte à son coût d’achat, sur sa propre ligne.',
+      writeOffs: 'Un article rendu défectueux lors d’un échange reste dans le stock défectueux, sans perte. Il devient une perte à son coût d’achat, sur sa propre ligne, quand il est passé en perte — comme le produit défectueux d’un simple retour, perdu tout de suite.',
     },
   },
   refunds: {

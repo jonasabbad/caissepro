@@ -47,11 +47,11 @@ describe('product exchange', () => {
 
     // Drawer: only the 30 actually collected (the customer gave 50, 20 went back as change).
     expect(await drawer(api, store.id)).toBe(before + 30);
-    // Stock: the defective case came back and was written off (8 stays 8); one charger left.
+    // Stock: the defective case came back into the defective stock (sellable 8 stays 8); one charger left.
     expect(await stockOf(coque.id)).toBe(8);
     expect(await stockOf(chargeur.id)).toBe(4);
     const moves = await prisma.inventoryMovement.findMany({ where: { productId: coque.id }, orderBy: { createdAt: 'asc' } });
-    expect(moves.slice(-2).map((m) => [m.type, m.quantity])).toEqual([['return', 1], ['damage', -1]]);
+    expect(moves.slice(-2).map((m) => [m.type, m.quantity])).toEqual([['return', 1], ['defective', -1]]);
     // The original sale line records the returned piece; a second exchange of the same piece is refused.
     expect((await prisma.transactionItem.findUniqueOrThrow({ where: { id: sale.items[0].id } })).returnedQuantity).toBe(1);
     const row = await prisma.exchange.findUniqueOrThrow({ where: { id: ex.id } });

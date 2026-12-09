@@ -22,7 +22,7 @@ export default {
     conditions: {
       resellable: 'Revendable (retour en stock)',
       damaged: 'Défectueux',
-      damagedProduct: 'Ne revient pas en stock vendable : sorti du stock comme casse.',
+      damagedProduct: 'Gardé dans le stock défectueux du magasin, à son coût (aucune perte) : un responsable le remettra en vente ou le passera en perte.',
       damagedDevice: 'Mis en quarantaine : il ne sera plus proposé à la vente avant contrôle.',
     },
     alreadyReturned: 'Déjà rendu',

@@ -69,6 +69,7 @@ const TYPES = {
   transfer_in: { label: 'transfer', icon: ArrowsRightLeftIcon, cls: 'text-success-600 bg-success-50' },
   transfer_out: { label: 'transfer', icon: ArrowsRightLeftIcon, cls: 'text-danger-600 bg-danger-50' },
   damage: { label: 'damage', icon: WrenchIcon, cls: 'text-danger-600 bg-danger-50' },
+  defective: { label: 'defective', icon: WrenchIcon, cls: 'text-amber-600 bg-amber-50' },
   loss: { label: 'loss', icon: WrenchIcon, cls: 'text-danger-600 bg-danger-50' },
   unit_entry: { label: 'unit_entry', icon: DevicePhoneMobileIcon, cls: 'text-success-600 bg-success-50' },
   unit_sale: { label: 'unit_sale', icon: DevicePhoneMobileIcon, cls: 'text-danger-600 bg-danger-50' },

@@ -170,6 +170,7 @@ export default {
       supplier_order: 'Commande',
       transfer: 'Transfert',
       damage: 'Casse',
+      defective: 'Stock défectueux',
       loss: 'Perte',
       unit_entry: 'Entrée appareil',
       unit_sale: 'Vente appareil',

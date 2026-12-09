@@ -587,10 +587,17 @@ export async function writeReturn(
     number?: string;
     /** Set when the return is the first half of a product exchange. */
     exchangeId?: string;
+    /**
+     * Damaged products are kept in the shop's defective stock (at their cost, no loss yet) instead of being written off
+     * at once: a manager later puts them back on sale or writes them off (lib/defective.ts). Product exchanges do this.
+     */
+    keepDefective?: boolean;
   },
 ) {
-  // A damaged product does not come back into stock: its cost is not taken back out of the cost of sales.
-  const reversedCost = (l: ReturnLine) => (l.condition === 'damaged' && !l.soldUnitId ? 0 : l.cost);
+  // A damaged product written off at once does not come back: its cost stays a cost of sales (the loss). Kept in
+  // defective stock (exchanges), or resellable, or a device (quarantined): the cost comes back like any return.
+  const writtenOffNow = (l: ReturnLine) => l.condition === 'damaged' && !l.soldUnitId && !o.keepDefective;
+  const reversedCost = (l: ReturnLine) => (writtenOffNow(l) ? 0 : l.cost);
   const refundTotal = r2(o.lines.reduce((s, l) => s + l.refund, 0));
   const totalCost = r2(o.lines.reduce((s, l) => s + reversedCost(l), 0));
   const payments = o.payments.filter((p) => p.amount > 0);
@@ -626,7 +633,9 @@ export async function writeReturn(
           originalItemId: l.originalItemId,
           returnCondition: l.condition,
           // Damaged: a product is written off at once, a device is kept aside (quarantined) until a manager decides.
-          ...(l.condition === 'damaged' && { defectiveStatus: l.soldUnitId ? 'quarantined' : 'written_off', defectiveUpdatedAt: new Date() }),
+          // Damaged: a device, or a product kept aside (exchange), waits in defective stock for a manager's decision;
+          // otherwise a product is written off at once.
+          ...(l.condition === 'damaged' && { defectiveStatus: writtenOffNow(l) ? 'written_off' : 'quarantined', defectiveUpdatedAt: new Date() }),
         })),
       },
       payments: payments.length ? { create: payments.map((p) => ({ method: p.method, amount: r2(p.amount), reference: p.reference || null })) } : undefined,
@@ -637,7 +646,15 @@ export async function writeReturn(
     const move = { tenantId: auth.tenantId, productId: l.productId, reference: transaction.transactionNumber, storeId: o.storeId, userId: auth.userId };
     await moveStock(tx, { ...move, delta: l.quantity, type: 'return', notes: 'Retour client' });
     // Damaged: recorded coming back, then written off, so the inventory history shows both.
-    if (l.condition === 'damaged') await moveStock(tx, { ...move, delta: -l.quantity, type: 'damage', notes: `Retour client défectueux${o.reason ? ` : ${o.reason}` : ''}` });
+    // A damaged product never goes back to the sellable stock: written off (casse), or moved to defective stock.
+    if (l.condition === 'damaged') {
+      await moveStock(tx, {
+        ...move,
+        delta: -l.quantity,
+        type: writtenOffNow(l) ? 'damage' : 'defective',
+        notes: `${writtenOffNow(l) ? 'Retour client défectueux' : 'Mis en stock défectueux'}${o.reason ? ` : ${o.reason}` : ''}`,
+      });
+    }
   }
   const cashOut = r2(payments.filter((p) => p.method === 'cash').reduce((s, p) => s + p.amount, 0));
   if (cashOut > 0) {

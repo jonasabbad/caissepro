@@ -150,6 +150,8 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
       customerId: original.customerId,
       reason,
       exchangeId,
+      // The item brought back is kept in the shop's defective stock (no loss): a manager decides what becomes of it.
+      keepDefective: true,
       payments: [
         { method: EXCHANGE_CREDIT, amount: applied, reference: exchangeNumber },
         ...(refund > 0 ? [{ method: input.refundMethod, amount: refund, reference: input.refundReference }] : []),

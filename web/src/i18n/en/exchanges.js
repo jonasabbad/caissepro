@@ -22,7 +22,7 @@ export default {
     conditions: {
       resellable: 'Resellable (back in stock)',
       damaged: 'Defective',
-      damagedProduct: 'Does not go back into sellable stock: written off as damage.',
+      damagedProduct: 'Kept in the shop’s defective stock at its cost (no loss): a manager will put it back on sale or write it off.',
       damagedDevice: 'Quarantined: it will not be offered for sale until checked.',
     },
     alreadyReturned: 'Already returned',

@@ -129,7 +129,10 @@ export const revenueWhereSql = (tenantId: string, from: Date, to: Date, storeId?
  * A product exchange is written as a return plus a replacement sale, the return's value paying for the sale (payment
  * "exchange"). That value is neither a sale nor a refund: it is taken out of both, so gross sales and refunds only show
  * money that really changed hands (net revenue, which both sides cancel out of, is unchanged).
- * Devices written off after coming back defective are a cost of the period (their cost had come back with the return).
+ * Items kept in defective stock (a device, or a product brought back in an exchange) are no loss when they come back:
+ * their cost comes back with the return like any returned item. They become a cost of the period a manager writes
+ * them off in (laterWriteOffs). A damaged product of a plain return is written off at once (its return takes back no
+ * cost), so it is never counted again here.
  */
 export async function salesPnl(tenantId: string, from: Date, to: Date, storeId?: string | null) {
   const returnWhere: Prisma.TransactionWhereInput = { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to }, ...(storeId && { storeId }) };
@@ -138,22 +141,25 @@ export async function salesPnl(tenantId: string, from: Date, to: Date, storeId?:
     prisma.transaction.aggregate({ where: returnWhere, _sum: { totalAmount: true, totalProfit: true } }),
     prisma.payment.aggregate({ where: { method: 'exchange', transaction: returnWhere }, _sum: { amount: true } }),
     prisma.transaction.count({ where: { ...revenueWhere(tenantId, from, to, storeId), exchangeId: { not: null } } }),
-    deviceWriteOffs(tenantId, from, to, storeId),
+    laterWriteOffs(tenantId, from, to, storeId),
   ]);
   const exchangeCredit = r2(num(credit._sum.amount));
   const revenue = r2(num(rev._sum.totalAmount) - exchangeCredit);
   const refunds = r2(num(ret._sum.totalAmount) - exchangeCredit);
   const netRevenue = r2(revenue - refunds);
   const grossProfit = r2(num(rev._sum.totalProfit) + num(ret._sum.totalProfit) - writeOffs);
-  return { count: rev._count - exchangeSales, exchanges: exchangeSales, exchangeCredit, revenue, refunds, netRevenue, cogs: r2(netRevenue - grossProfit), grossProfit, deviceWriteOffs: writeOffs };
+  return { count: rev._count - exchangeSales, exchanges: exchangeSales, exchangeCredit, revenue, refunds, netRevenue, cogs: r2(netRevenue - grossProfit), grossProfit, laterWriteOffs: writeOffs };
 }
 
-/** Cost of the devices written off in the period (quarantined after a return, then declared a loss). */
-export async function deviceWriteOffs(tenantId: string, from: Date, to: Date, storeId?: string | null) {
+/**
+ * Cost of the items written off in the period after waiting in defective stock: the cost their return took back
+ * (a line written off at once took back nothing, so it adds 0 here: no loss is ever counted twice).
+ */
+export async function laterWriteOffs(tenantId: string, from: Date, to: Date, storeId?: string | null) {
   const rows = await prisma.transactionItem.findMany({
     where: {
       defectiveStatus: 'written_off',
-      soldUnitId: { not: null },
+      returnCondition: 'damaged',
       defectiveUpdatedAt: { gte: from, lte: to },
       transaction: { tenantId, type: 'return', status: { not: 'cancelled' }, ...(storeId && { storeId }) },
     },

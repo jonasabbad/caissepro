@@ -70,7 +70,7 @@ export async function periodPurchases(tenantId: string, from: Date, to: Date) {
  * period's net sales and cost of goods sold (lib/profit.ts): what the documents hold beyond their lines (a discount on
  * the whole sale, tax) is reported on its own `adjustment` line rather than spread over the categories.
  */
-async function salesSplit(tenantId: string, from: Date, to: Date, net: { netRevenue: number; cogs: number; deviceWriteOffs: number }) {
+async function salesSplit(tenantId: string, from: Date, to: Date, net: { netRevenue: number; cogs: number; laterWriteOffs: number }) {
   // Summed by the database (products vs devices), not line by line here: a year can hold tens of thousands of lines.
   const sums = (txWhere: Prisma.Sql) =>
     prisma.$queryRaw<{ dev: number | bigint; quantity: unknown; revenue: unknown; cost: unknown }[]>`
@@ -82,9 +82,10 @@ async function salesSplit(tenantId: string, from: Date, to: Date, net: { netReve
   const [sold, returned, damaged] = await Promise.all([
     sums(revenueWhereSql(tenantId, from, to)),
     sums(returnSql),
-    // Products brought back damaged: their cost is not taken back (they are written off) — shown as write-offs.
+    // Products brought back damaged and written off at once: the cost their return did not take back (the line holds
+    // 0) — shown as write-offs. Kept in defective stock (exchanges), the cost came back: nothing here.
     prisma.$queryRaw<{ cost: unknown }[]>`
-      SELECT SUM(o.costPrice * i.quantity) AS cost
+      SELECT SUM((o.costPrice - i.costPrice) * i.quantity) AS cost
       FROM \`TransactionItem\` i JOIN \`Transaction\` t ON t.id = i.transactionId JOIN \`TransactionItem\` o ON o.id = i.originalItemId
       WHERE ${returnSql} AND i.returnCondition = 'damaged' AND i.soldUnitId IS NULL`,
   ]);
@@ -99,7 +100,7 @@ async function salesSplit(tenantId: string, from: Date, to: Date, net: { netReve
   }
   const damagedProducts = r2(num(damaged[0]?.cost));
   acc.products.cost = r2(acc.products.cost - damagedProducts);
-  const writeOffs = r2(damagedProducts + net.deviceWriteOffs);
+  const writeOffs = r2(damagedProducts + net.laterWriteOffs);
   return {
     ...acc,
     writeOffs,
@@ -215,32 +216,35 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
   // holds tens of thousands of lines, and a page shows 25 rows — `describeSaleEntries` fills in the ones shown.
   const withItems = opts.withItems !== false;
   const saleSelect = { id: true, createdAt: true, transactionNumber: true, totalAmount: true, totalProfit: true, exchangeId: true, ...(withItems && { items: { select: { productName: true, soldUnitId: true, quantity: true } } }) };
-  const [allSales, allReturns, repairs, expenses, purchases, supplierReturns, damagedLines, deviceLosses] = await Promise.all([
+  const [allSales, allReturns, repairs, expenses, purchases, supplierReturns, damagedLines, laterLosses] = await Promise.all([
     prisma.transaction.findMany({ where: revenueWhere(tenantId, from, to), select: saleSelect }) as Promise<SaleRow[]>,
     prisma.transaction.findMany({ where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } }, select: saleSelect }) as Promise<SaleRow[]>,
     repairsPnl(tenantId, from, to),
     prisma.expense.findMany({ where: expensesWhere(tenantId, from, to), select: { id: true, date: true, title: true, category: true, amount: true, recipient: true } }),
     periodPurchases(tenantId, from, to),
     prisma.supplierReturn.findMany({ where: { tenantId, status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } }, select: { id: true, createdAt: true, number: true, supplierId: true, totalValue: true } }),
-    // Damaged products brought back in the period (written off at once).
+    // Damaged products brought back in the period (those of a plain return are written off at once).
     prisma.transactionItem.findMany({
       where: { returnCondition: 'damaged', soldUnitId: null, transaction: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } } },
-      select: { transactionId: true, productName: true, quantity: true, originalItemId: true },
+      select: { transactionId: true, productName: true, quantity: true, originalItemId: true, costPrice: true },
     }),
-    // Quarantined devices declared a loss in the period.
+    // Items kept in defective stock, then declared a loss in the period (devices, products of exchanges).
     prisma.transactionItem.findMany({
-      where: { defectiveStatus: 'written_off', soldUnitId: { not: null }, defectiveUpdatedAt: { gte: from, lte: to }, transaction: { tenantId, type: 'return', status: { not: 'cancelled' } } },
-      select: { id: true, productName: true, quantity: true, costPrice: true, defectiveUpdatedAt: true, transaction: { select: { transactionNumber: true } } },
+      where: { defectiveStatus: 'written_off', returnCondition: 'damaged', costPrice: { gt: 0 }, defectiveUpdatedAt: { gte: from, lte: to }, transaction: { tenantId, type: 'return', status: { not: 'cancelled' } } },
+      select: { id: true, productName: true, soldUnitId: true, quantity: true, costPrice: true, defectiveUpdatedAt: true, transaction: { select: { transactionNumber: true, exchangeId: true } } },
     }),
   ]);
-  // Cost of each return's damaged products (their original cost: the return line carries 0, nothing came back).
+  // Loss on each return's damaged products written off at once: their original cost, which the return line (0) did
+  // not take back. A product kept in defective stock took its cost back: no loss until it is written off.
   const originalCost = new Map(
     (await prisma.transactionItem.findMany({ where: { id: { in: damagedLines.map((l) => l.originalItemId).filter(Boolean) as string[] } }, select: { id: true, costPrice: true } })).map((o) => [o.id, num(o.costPrice)]),
   );
   const writtenOff = new Map<string, { cost: number; names: string[] }>();
   for (const l of damagedLines) {
+    const loss = r2(((originalCost.get(l.originalItemId ?? '') ?? 0) - num(l.costPrice)) * l.quantity);
+    if (loss <= 0) continue;
     const w = writtenOff.get(l.transactionId) ?? { cost: 0, names: [] };
-    w.cost = r2(w.cost + (originalCost.get(l.originalItemId ?? '') ?? 0) * l.quantity);
+    w.cost = r2(w.cost + loss);
     w.names.push(l.quantity > 1 ? `${l.quantity} × ${l.productName}` : l.productName);
     writtenOff.set(l.transactionId, w);
   }
@@ -292,13 +296,13 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
         stock: 0,
         profitImpact: -lossOf(t.id),
       })),
-    ...deviceLosses.map((l) => ({
+    ...laterLosses.map((l) => ({
       id: `wo-${l.id}`,
       date: l.defectiveUpdatedAt!.toISOString(),
       type: 'write_off' as const,
-      reference: l.transaction.transactionNumber,
+      reference: (l.transaction.exchangeId && exchangeNumberOf.get(l.transaction.exchangeId)) || l.transaction.transactionNumber,
       description: l.productName,
-      category: 'devices',
+      category: l.soldUnitId ? 'devices' : 'products',
       income: 0,
       expense: r2(num(l.costPrice) * l.quantity),
       stock: 0,

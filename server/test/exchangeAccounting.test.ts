@@ -21,7 +21,7 @@ const pnl = async (api: Api) => (await api.get(`/reports/profit-loss?dateFrom=${
 const entries = async (api: Api, type = '') => (await api.get(`/reports/profit-loss/entries?dateFrom=${day()}&dateTo=${day()}&limit=100${type && `&type=${type}`}`)).body.data;
 
 describe('returns and exchanges kept apart', () => {
-  it('an even swap of a damaged item is one exchange row (no −150 / +100 pair) plus a write-off of its cost; no false refund', async () => {
+  it('an even swap of a damaged item is one exchange row (no −150 / +100 pair), the damaged item kept in defective stock with no loss; no false refund', async () => {
     const { api } = await newTenant();
     const a = await product(api, 'Coque A', 150, 50);
     const b = await product(api, 'Coque B', 150, 50);
@@ -37,19 +37,18 @@ describe('returns and exchanges kept apart', () => {
 
     // P&L summary: gross sales and refunds only hold money that changed hands (150 sold, nothing refunded).
     const p = await pnl(api);
-    expect(p.summary).toMatchObject({ grossSales: 150, refunds: 0, revenue: 150, salesCount: 1, exchangesCount: 1, exchangeCredit: 150, writeOffs: 50 });
-    // 150 received − 50 (case sold) − 50 (replacement) = 50; the damaged case is a write-off, not "products" cost.
-    expect(p.summary.grossProfit).toBe(50);
-    expect(p.costs.find((c: any) => c.key === 'writeOffs').amount).toBe(50);
+    expect(p.summary).toMatchObject({ grossSales: 150, refunds: 0, revenue: 150, salesCount: 1, exchangesCount: 1, exchangeCredit: 150, writeOffs: 0 });
+    // 150 received − 50 (the replacement handed over) = 100; the damaged case is in defective stock at its 50, no loss.
+    expect(p.summary.grossProfit).toBe(100);
+    expect(p.costs.find((c: any) => c.key === 'writeOffs')).toBeUndefined();
     expect(p.costs.find((c: any) => c.key === 'products').amount).toBe(50);
 
-    // Entries: sale +100, exchange 0 (same price, same cost), write-off −50. They add up to the profit.
+    // Entries: sale +100, exchange 0 (same price, same cost), no write-off. They add up to the profit.
     const all = await entries(api);
     const types = all.entries.map((e: any) => e.type).sort();
-    expect(types).toEqual(['exchange', 'sale', 'write_off']);
+    expect(types).toEqual(['exchange', 'sale']);
     const exRow = all.entries.find((e: any) => e.type === 'exchange');
     expect(exRow).toMatchObject({ reference: ex.exchangeNumber, income: 0, profitImpact: 0, description: 'Coque A → Coque B' });
-    expect(all.entries.find((e: any) => e.type === 'write_off')).toMatchObject({ reference: ex.exchangeNumber, expense: 50, profitImpact: -50 });
     expect(all.totals.profitImpact).toBe(p.summary.netProfit);
     expect((await entries(api, 'return')).entries).toHaveLength(0);
 
