@@ -212,14 +212,14 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
             <Bars3Icon v-else class="h-6 w-6" />
           </button>
           <div class="flex flex-1 justify-center"><GlobalSearch /></div>
-          <div class="flex items-center gap-3">
+          <div class="flex shrink-0 items-center gap-1.5 sm:gap-3">
             <ScanIdentify />
             <PhoneScannerPair />
             <LanguageSwitcher compact />
             <template v-if="auth.hasModule(Modules.SELLER_MODE)">
               <button
                 v-if="auth.sellerMode"
-                class="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100"
+                class="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 sm:px-3 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100"
                 @click="showUnlock = true"
               >
                 <LockOpenIcon class="h-4 w-4" />
@@ -228,7 +228,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
               <button
                 v-else
                 :disabled="locking"
-                class="flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm font-medium text-stone-700 transition-colors hover:border-stone-300 hover:bg-gray-50 disabled:opacity-50"
+                class="flex items-center gap-2 rounded-lg border border-stone-200 px-2.5 py-2 sm:px-3 text-sm font-medium text-stone-700 transition-colors hover:border-stone-300 hover:bg-gray-50 disabled:opacity-50"
                 @click="lockAccount"
               >
                 <LockClosedIcon class="h-4 w-4" />
@@ -236,7 +236,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
               </button>
             </template>
             <button
-              class="flex items-center gap-2 rounded-lg border border-stone-200 px-3 py-2 text-sm font-medium text-stone-700 transition-colors hover:border-stone-300 hover:bg-gray-50"
+              class="flex items-center gap-2 rounded-lg border border-stone-200 px-2.5 py-2 sm:px-3 text-sm font-medium text-stone-700 transition-colors hover:border-stone-300 hover:bg-gray-50"
               @click="showPaperOrder = true"
             >
               <TicketIcon class="h-4 w-4" />
@@ -247,7 +247,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
                 <p class="text-sm font-medium text-gray-900">{{ auth.currentUser?.firstName }} {{ auth.currentUser?.lastName }}</p>
                 <p class="text-xs text-gray-500">{{ roleLabel }}</p>
               </div>
-              <div class="flex h-10 w-10 items-center justify-center rounded-full bg-primary-100">
+              <div class="hidden h-10 w-10 items-center justify-center rounded-full bg-primary-100 min-[360px]:flex">
                 <span class="text-sm font-medium text-primary-800">{{ initials }}</span>
               </div>
             </div>

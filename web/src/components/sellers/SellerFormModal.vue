@@ -96,7 +96,7 @@ function generate() {
   <Teleport to="body">
     <div v-if="show" class="modal-overlay" @click.self="!saving && emit('close')">
       <div class="modal-content max-w-xl" role="dialog" aria-modal="true" :aria-label="editing ? t('sellers.edit') : t('sellers.add')">
-        <form class="space-y-4 p-6" novalidate @submit.prevent="save">
+        <form class="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-6" novalidate @submit.prevent="save">
           <div class="flex items-center justify-between">
             <h2 class="text-lg font-semibold text-gray-900">{{ editing ? t('sellers.edit') : t('sellers.add') }}</h2>
             <button type="button" class="rounded p-1 hover:bg-gray-100" :aria-label="t('common.cancel')" @click="emit('close')"><XMarkIcon class="h-5 w-5 text-gray-500" /></button>

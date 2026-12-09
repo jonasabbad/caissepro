@@ -162,14 +162,14 @@ const canEditProfile = computed(() => can(auth.currentUser, 'sellers', 'edit') &
       <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div class="flex items-start gap-3">
           <RouterLink to="/app/employees" class="btn-secondary btn-sm mt-1 inline-flex items-center" :aria-label="t('common.back')"><ArrowLeftIcon class="h-4 w-4" /></RouterLink>
-          <div>
+          <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h1 class="text-2xl font-bold text-gray-900">{{ s.firstName }} {{ s.lastName }}</h1>
+              <h1 class="break-words text-2xl font-bold text-gray-900">{{ s.firstName }} {{ s.lastName }}</h1>
               <span :class="['rounded-full px-2.5 py-0.5 text-xs font-medium', s.isActive ? 'bg-success-50 text-success-700' : 'bg-gray-100 text-gray-600']">{{ s.isActive ? t('employees.active') : t('employees.inactive') }}</span>
               <span v-if="s.account" class="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">{{ t(`sellers.roles.${s.account.role}`) }}</span>
             </div>
             <dl class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-600">
-              <div v-if="s.account"><dt class="sr-only">{{ t('sellers.email') }}</dt><dd>{{ s.account.email }}</dd></div>
+              <div v-if="s.account"><dt class="sr-only">{{ t('sellers.email') }}</dt><dd class="break-all">{{ s.account.email }}</dd></div>
               <div v-else><dd class="text-gray-400">{{ t('employees.noAccount') }}</dd></div>
               <div v-if="s.phone"><dt class="sr-only">{{ t('employees.phone') }}</dt><dd>{{ s.phone }}</dd></div>
               <div><dt class="sr-only">{{ t('employees.store') }}</dt><dd>{{ s.storeName ?? t('employees.allStores') }}</dd></div>
@@ -196,7 +196,7 @@ const canEditProfile = computed(() => can(auth.currentUser, 'sellers', 'edit') &
       </div>
 
       <!-- Activity -->
-      <section class="card space-y-4 p-5" :aria-label="t('sellers.activity.title')">
+      <section class="card space-y-4 p-4 sm:p-5" :aria-label="t('sellers.activity.title')">
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h2 class="font-semibold text-gray-900">{{ t('sellers.activity.title') }}</h2>
           <div class="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1" role="group" :aria-label="t('reports.period')">
@@ -285,17 +285,17 @@ const canEditProfile = computed(() => can(auth.currentUser, 'sellers', 'edit') &
           </div>
         </div>
         <div class="overflow-x-auto">
-          <table class="w-full min-w-[560px] text-sm">
+          <table class="w-full text-xs sm:min-w-[560px] sm:text-sm">
             <thead class="bg-gray-50">
               <tr>
-                <th class="px-4 py-2 text-start font-medium text-gray-500">{{ t('sellers.permissions.module') }}</th>
-                <th v-for="a in PERMISSION_ACTIONS" :key="a" class="px-4 py-2 text-center font-medium text-gray-500">{{ t(`sellers.permissions.actions.${a}`) }}</th>
+                <th class="px-3 py-2 text-start font-medium text-gray-500 sm:px-4">{{ t('sellers.permissions.module') }}</th>
+                <th v-for="a in PERMISSION_ACTIONS" :key="a" class="px-1 py-2 text-center font-medium text-gray-500 sm:px-4">{{ t(`sellers.permissions.actions.${a}`) }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
               <tr v-for="m in model?.modules || []" :key="m">
-                <td class="px-4 py-2 text-gray-900">{{ t(`sellers.permissions.modules.${m}`) }}</td>
-                <td v-for="a in PERMISSION_ACTIONS" :key="a" class="px-4 py-2 text-center">
+                <td class="px-3 py-2 text-gray-900 sm:px-4">{{ t(`sellers.permissions.modules.${m}`) }}</td>
+                <td v-for="a in PERMISSION_ACTIONS" :key="a" class="px-1 py-2 text-center sm:px-4">
                   <template v-if="applies(m, a)">
                     <input
                       type="checkbox"
@@ -321,7 +321,7 @@ const canEditProfile = computed(() => can(auth.currentUser, 'sellers', 'edit') &
 
     <Teleport to="body">
       <div v-if="dialog" class="modal-overlay" @click.self="!busy && (dialog = '')">
-        <form class="modal-content max-w-md space-y-4 p-6" role="dialog" aria-modal="true" novalidate @submit.prevent="submitDialog">
+        <form class="modal-content max-w-md space-y-4 !overflow-y-auto p-4 sm:p-6" role="dialog" aria-modal="true" novalidate @submit.prevent="submitDialog">
           <h2 class="text-lg font-semibold text-gray-900">{{ t(`sellers.dialogs.${dialog}.title`) }}</h2>
           <p class="text-sm text-gray-500">{{ t(`sellers.dialogs.${dialog}.text`) }}</p>
           <p v-if="dError" class="rounded-lg border border-danger-200 bg-danger-50 p-3 text-sm text-danger-700" role="alert">{{ dError }}</p>

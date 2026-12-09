@@ -135,6 +135,12 @@
     @apply w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm transition-colors duration-200
       placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500;
   }
+  /* iPhone / iPad: Safari zooms the page in on a focused field smaller than 16px, and leaves it zoomed. */
+  @supports (-webkit-touch-callout: none) {
+    .input {
+      font-size: 1rem;
+    }
+  }
   .input-error {
     @apply border-red-500 focus:border-red-500 focus:ring-red-500;
   }
@@ -186,6 +192,15 @@
     opacity: 0;
   }
 
+  /*
+   * A sideways-scrolling box (wide tables) also holds its absolutely positioned content. Otherwise an `sr-only` label
+   * in a table's last column escapes the box and widens the whole page: phones then zoom out, and fixed elements
+   * (windows, header) are laid out for that wider page.
+   */
+  .overflow-x-auto {
+    position: relative;
+  }
+
   .table {
     @apply min-w-full divide-y divide-gray-200;
   }
@@ -223,6 +238,12 @@
   }
   .modal-content {
     @apply flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white shadow-xl;
+  }
+  /* The visible height: on phones 90vh also counts what the browser's bars cover. */
+  @supports (height: 1dvh) {
+    .modal-content {
+      max-height: 90dvh;
+    }
   }
   .modal-header {
     @apply flex items-center justify-between border-b border-gray-100 px-6 py-4;

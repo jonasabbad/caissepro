@@ -155,8 +155,9 @@ const roleBadge = { admin: 'bg-purple-50 text-purple-700', manager: 'bg-blue-50 
         <p v-if="!debounced && !status && !role" class="mt-1 text-sm text-gray-500">{{ t('sellers.emptyHint') }}</p>
       </div>
       <div v-else :class="['overflow-x-auto transition-opacity', isFetching && 'opacity-60']">
-        <table class="w-full min-w-[820px] text-sm">
-          <thead class="bg-gray-50">
+        <!-- Phones: each seller is a block (name and status, account, shop and last login, actions); a table from 768px. -->
+        <table class="block w-full text-sm md:min-w-[820px] md:[display:table]">
+          <thead class="hidden bg-gray-50 md:table-header-group">
             <tr>
               <th class="px-4 py-3 text-start font-medium text-gray-500">{{ t('employees.seller') }}</th>
               <th class="px-4 py-3 text-start font-medium text-gray-500">{{ t('employees.account') }}</th>
@@ -166,42 +167,42 @@ const roleBadge = { admin: 'bg-purple-50 text-purple-700', manager: 'bg-blue-50 
               <th class="px-4 py-3"><span class="sr-only">{{ t('sellers.actions') }}</span></th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100">
-            <tr v-for="s in sellers" :key="s.id" :class="!s.isActive && 'opacity-60'">
-              <td class="px-4 py-3">
+          <tbody class="block divide-y divide-gray-100 md:table-row-group">
+            <tr v-for="s in sellers" :key="s.id" :class="['grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-4 md:table-row', !s.isActive && 'opacity-60']">
+              <td class="min-w-0 break-words md:px-4 md:py-3">
                 <RouterLink :to="`/app/employees/${s.id}`" class="font-medium text-gray-900 hover:underline">{{ s.firstName }} {{ s.lastName }}</RouterLink>
                 <span v-if="s.isSelf" class="ms-1 text-xs text-gray-500">({{ t('sellers.you') }})</span>
                 <p v-if="s.phone" class="text-xs text-gray-500">{{ s.phone }}</p>
               </td>
-              <td class="px-4 py-3">
+              <td class="order-1 col-span-2 min-w-0 md:px-4 md:py-3">
                 <template v-if="s.account">
-                  <p class="max-w-[16rem] truncate text-gray-700">{{ s.account.email }}</p>
+                  <p class="break-all text-gray-700 md:max-w-[16rem] md:truncate">{{ s.account.email }}</p>
                   <span :class="['mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs font-medium', roleBadge[s.account.role]]">{{ t(`sellers.roles.${s.account.role}`) }}</span>
                 </template>
                 <span v-else class="text-xs text-gray-400">{{ t('employees.noAccount') }}</span>
               </td>
-              <td class="px-4 py-3 text-gray-600">{{ s.storeName ?? t('employees.allStores') }}</td>
-              <td class="whitespace-nowrap px-4 py-3 text-gray-600">{{ s.account?.lastLoginAt ? formatDateTime(s.account.lastLoginAt) : '—' }}</td>
-              <td class="px-4 py-3">
+              <td class="order-1 col-span-2 text-xs text-gray-600 md:px-4 md:py-3 md:text-sm"><span class="text-gray-500 md:hidden">{{ t('employees.store') }} : </span>{{ s.storeName ?? t('employees.allStores') }}</td>
+              <td class="order-1 col-span-2 text-xs text-gray-600 md:whitespace-nowrap md:px-4 md:py-3 md:text-sm"><span class="text-gray-500 md:hidden">{{ t('sellers.lastLogin') }} : </span>{{ s.account?.lastLoginAt ? formatDateTime(s.account.lastLoginAt) : '—' }}</td>
+              <td class="md:px-4 md:py-3">
                 <span :class="['inline-flex rounded-full px-2 py-0.5 text-xs font-medium', s.isActive ? 'bg-success-50 text-success-700' : 'bg-gray-100 text-gray-600']">{{ s.isActive ? t('employees.active') : t('employees.inactive') }}</span>
               </td>
-              <td class="px-4 py-3">
+              <td class="order-1 col-span-2 md:px-4 md:py-3">
                 <div class="flex items-center justify-end gap-1">
-                  <RouterLink :to="`/app/employees/${s.id}`" class="rounded p-1.5 hover:bg-gray-100" :title="t('sellers.view')" :aria-label="t('sellers.view')"><EyeIcon class="h-4 w-4 text-gray-500" /></RouterLink>
-                  <button v-if="allowed('edit') && (!s.isOwner || s.isSelf)" type="button" class="rounded p-1.5 hover:bg-gray-100" :title="t('sellers.edit')" :aria-label="t('sellers.edit')" @click="openEdit(s)">
+                  <RouterLink :to="`/app/employees/${s.id}`" class="rounded p-2.5 hover:bg-gray-100 md:p-1.5" :title="t('sellers.view')" :aria-label="t('sellers.view')"><EyeIcon class="h-4 w-4 text-gray-500" /></RouterLink>
+                  <button v-if="allowed('edit') && (!s.isOwner || s.isSelf)" type="button" class="rounded p-2.5 hover:bg-gray-100 md:p-1.5" :title="t('sellers.edit')" :aria-label="t('sellers.edit')" @click="openEdit(s)">
                     <PencilSquareIcon class="h-4 w-4 text-gray-500" />
                   </button>
                   <button
                     v-if="editableStatus(s)"
                     type="button"
-                    class="rounded p-1.5 hover:bg-gray-100"
+                    class="rounded p-2.5 hover:bg-gray-100 md:p-1.5"
                     :title="s.isActive ? t('employees.deactivate') : t('employees.reactivate')"
                     :aria-label="s.isActive ? t('employees.deactivate') : t('employees.reactivate')"
                     @click="statusTarget = s"
                   >
                     <NoSymbolIcon v-if="s.isActive" class="h-4 w-4 text-gray-500" /><CheckCircleIcon v-else class="h-4 w-4 text-success-600" />
                   </button>
-                  <button v-if="deletable(s)" type="button" class="rounded p-1.5 hover:bg-danger-50" :title="t('sellers.delete')" :aria-label="t('sellers.delete')" @click="deleteTarget = s">
+                  <button v-if="deletable(s)" type="button" class="rounded p-2.5 hover:bg-danger-50 md:p-1.5" :title="t('sellers.delete')" :aria-label="t('sellers.delete')" @click="deleteTarget = s">
                     <TrashIcon class="h-4 w-4 text-danger-600" />
                   </button>
                 </div>
