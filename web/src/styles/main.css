@@ -95,6 +95,11 @@
   [dir='rtl'] textarea {
     unicode-bidi: plaintext;
   }
+  /* Codes (receipt, order, IMEI numbers) are kept apart from the text around them: otherwise the date that follows
+     "TRX-…-KE47" is drawn glued to it ("KE4709 /12/2026"). */
+  [dir='rtl'] .font-mono {
+    unicode-bidi: isolate;
+  }
 }
 
 @layer components {

@@ -20,14 +20,19 @@ Standard Arabic. Brand names, model names, IMEI, ICE, RIB, SKU codes and amounts
 | Repair costs (on a repair) | تكاليف الإصلاح / تكلفة | مصروف |
 | Money in / out of the drawer | المبالغ الداخلة / الخارجة | المداخيل / المصاريف |
 | Refund (money back) | استرداد · ردّ المبلغ | استرجاع، إرجاع |
-| Product return | إرجاع · مرتجع | |
-| Trade-in | استبدال | استرجاع |
+| Product return · returned item | إرجاع · المنتج المرتجع | المُرجع (reads like المرجع, the reference) |
+| Trade-in | استبدال جهاز · استبدال | استرجاع |
+| Replacement item (exchange, supplier) | منتج بديل | استبدال (that is trade-in) |
 | Product exchange (swap at the till) | تبديل منتج · تبديل | استبدال (that is trade-in) |
-| Defective / damaged item | منتج معيب | تالف، معطوب (alone) |
-| Write-off (declared a loss) | شطب كخسارة · شُطب كخسارة | إتلاف |
-| Defective stock (device kept aside) | مخزون المعيب | الحجر |
+| Faulty / damaged item | سلع متضررة · منتج متضرر · جهاز متضرر | معيب، معيوب، معطّل، تالف (alone) |
+| Write-off (declared a loss) | تسجيل كخسارة · مسجّل كخسارة | شطب، إتلاف |
+| Faulty item set aside (not for sale) | موضوع جانباً | الحجر، مخزون المعيب |
 | Credit sale / pay by credit | بيع بالدين / بالدين | كريدي، آجل |
 | Debt payment | تسديد دين | |
+| Customer who owes money | زبون عليه دين · ديون الزبناء | مستحقات الزبناء (reads as owed to them) |
+| Already (done, paid, sold) | من قبل · تم … من قبل | مسبقاً ("paid in advance") |
+| Payment · payment method | الدفع · طريقة الدفع | الأداء، وسيلة الدفع |
+| Sales receipt · repair ticket | الوصل · تذكرة الإصلاح | التذكرة (for a receipt) |
 | Deposit (reservation) | العربون | |
 | Bank transfer · bank card | تحويل بنكي · بطاقة بنكية | تحويل، بطاقة |
 | Barcode | الباركود | الرمز الشريطي |
@@ -45,3 +50,17 @@ Notes
 - Do not describe positions as "right"/"left" in Arabic text: the layout is mirrored. Say "المجاورة" (adjacent).
 - Stored values (movement reasons, clothing colours and sizes, category names) are kept in French in the database and
   translated when displayed.
+
+# English wording
+
+Plain shop English, US spelling (color, check, catalog).
+
+| Concept | English | Not |
+|---|---|---|
+| Item returned broken | Faulty item · set aside | Defective stock, quarantined |
+| Declared a loss | Write off · written off | Declared lost |
+| Item given in an exchange | Replacement item | Replacement (alone) |
+| Item the customer returns | Returned item | Item brought back |
+| Legacy `exchange` transaction type | Trade-in | Exchange (that is the product swap) |
+| Money owed by customers | Owed by customers · customers who owe you | Receivables |
+| Repair given back | Handed over | Delivered |

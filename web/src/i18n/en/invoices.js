@@ -9,7 +9,7 @@ export default {
     editStandaloneDesc: 'Update an existing invoice',
     saveInvoice: 'Save changes',
     quarterly: { title: 'Invoice totals by quarter', annualTotal: 'Annual total' },
-    search: 'Search an invoice...',
+    search: 'Search for an invoice...',
     number: 'Invoice no.',
     date: 'Date',
     customer: 'Customer',

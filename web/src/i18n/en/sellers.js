@@ -1,6 +1,6 @@
 export default {
   "sellers": {
-    "subtitle": "Each seller has their own account (email and password) and you choose what they can do. Sales are credited to the seller who is signed in.",
+    "subtitle": "Each seller has their own login and you choose what they can do. Every sale is recorded under the seller who is signed in.",
     "add": "Add a seller",
     "edit": "Edit seller",
     "view": "View seller",
@@ -40,7 +40,7 @@ export default {
     "changeEmail": "Change email",
     "resetPassword": "New password",
     "createAccount": "Create their account",
-    "deactivateConfirm": "Deactivate {name}? They will no longer be able to sign in or be picked at the till. Their history is kept.",
+    "deactivateConfirm": "Deactivate {name}? They will no longer be able to sign in or be selected at the till. Their history is kept.",
     "activateConfirm": "Reactivate {name}? They will be able to sign in and sell again.",
     "deleteConfirm": "Delete {name}? If they already made sales or other operations, they are only deactivated to keep the history; otherwise their account is deleted for good.",
     "errors": {
@@ -89,28 +89,28 @@ export default {
       "type": "Type",
       "amount": "Amount",
       "none": "No activity in this period",
-      "creditedBy": "(credited by a manager)",
+      "creditedBy": "(recorded by a manager)",
       "types": {
         "sale": "Sale",
         "credit": "Credit sale",
-        "exchange": "Exchange",
-        "return": "Refund",
+        "exchange": "Trade-in",
+        "return": "Return",
         "reservation": "Reservation",
         "trade_in": "Trade-in"
       }
     },
     "permissions": {
       "title": "Permissions",
-      "module": "Module",
+      "module": "Section",
       "owner": "The owner has full access.",
       "self": "You cannot change your own permissions.",
       "readOnly": "Only the owner changes permissions.",
       "custom": "Permissions chosen for this seller.",
-      "roleDefaults": "Everything their role allows (not customised).",
+      "roleDefaults": "Everything their role allows (not customized).",
       "preset": "“Seller” access",
       "reset": "Role access",
       "notForRole": "Not allowed for this role",
-      "hint": "Greyed boxes are not allowed by the role (a seller never gets expenses or the profit & loss). Changes apply from the seller's next action.",
+      "hint": "Greyed-out boxes are not available for this role (a seller never sees expenses or profit & loss). Changes apply from the seller’s next action.",
       "actions": {
         "view": "View",
         "create": "Create",

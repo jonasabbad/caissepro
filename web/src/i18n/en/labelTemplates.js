@@ -48,7 +48,7 @@ export default {
     savedToAll: 'Configuration applied to all categories',
     selectAtLeastOne: 'Select at least one category',
     whereUsed: 'Where are labels used?',
-    usedInUnits: 'Units page: "Print label" button on each device',
+    usedInUnits: 'Phones page: "Print label" button on each device',
     usedInProducts: 'Products page: label printing for items in stock',
     products: 'products',
     barcode: 'Barcode',

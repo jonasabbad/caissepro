@@ -50,7 +50,7 @@ export default {
       renew: 'Renew',
       upgrade: 'Upgrade your plan',
     },
-    limits: { products: 'Products', units: 'Units', users: 'Users', stores: 'Stores' },
+    limits: { products: 'Products', units: 'Devices', users: 'Users', stores: 'Stores' },
     paymentSummary: 'Payment summary',
     paymentHistory: 'Payment history',
     noPayments: 'No payments yet',

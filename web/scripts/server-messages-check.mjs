@@ -15,6 +15,11 @@ const walk = (d) => fs.readdirSync(d).flatMap((f) => (fs.statSync(path.join(d, f
 const messages = new Set();
 for (const f of walk(serverSrc).filter((f) => f.endsWith('.ts'))) {
   const s = fs.readFileSync(f, 'utf8');
+  // Messages chosen by a condition (`cond ? 'A' : 'B'`) in an error helper, and zod addIssue messages.
+  for (const c of s.matchAll(/(?:badRequest|conflict|forbidden|unauthorized)\(\s*[^'"`\s)][^;]*;/g)) {
+    for (const m of c[0].matchAll(/[?:]\s*(['"`])((?:(?!\1).)+)\1/g)) messages.add(m[2]);
+  }
+  for (const m of s.matchAll(/addIssue\([^;]*?message: (['"`])((?:(?!\1).)+)\1/g)) messages.add(m[2]);
   // Error helpers and zod messages.
   for (const m of s.matchAll(/(?:badRequest|conflict|forbidden|unauthorized)\(\s*(['"`])((?:(?!\1).)*)\1/g)) messages.add(m[2]);
   for (const m of s.matchAll(/\.(?:min|max|email|regex|refine|positive|nonempty|int)\([^)'"`]*?(['"`])((?:(?!\1).)*[a-zé](?:(?!\1).)*)\1\)/g)) messages.add(m[2]);

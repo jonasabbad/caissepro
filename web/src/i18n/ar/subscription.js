@@ -52,7 +52,7 @@ export default {
     },
     limits: {
       products: "المنتجات",
-      units: "الوحدات",
+      units: "الأجهزة",
       users: "المستخدمون",
       stores: "المتاجر",
     },
@@ -90,7 +90,7 @@ export default {
     paymentNotVerified: "لم يتم تأكيد الدفع بعد",
     verificationFailed: "فشل التحقق",
     paymentFailed: "فشل الدفع",
-    paymentFailedMessage: "لم تتم عملية الدفع. حاول مرة أخرى أو اختر وسيلة دفع أخرى.",
+    paymentFailedMessage: "لم تتم عملية الدفع. حاول مرة أخرى أو اختر طريقة دفع أخرى.",
     failureReasons: "أسباب محتملة",
     reason: {
       insufficientFunds: "رصيد غير كافٍ",

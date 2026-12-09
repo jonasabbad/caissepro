@@ -21,7 +21,7 @@ export default {
       discount: "الخصم:",
       grandTotal: "المجموع:",
       payment: "الدفع ({method}):",
-      change: "الباقي المُرجَع:",
+      change: "الباقي للزبون:",
       method: "الطريقة: {method}",
       paid: "المدفوع",
       changeShort: "الباقي",

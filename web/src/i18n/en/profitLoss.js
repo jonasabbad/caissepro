@@ -1,7 +1,7 @@
 export default {
   "profitLoss": {
     "title": "Profit & Loss",
-    "subtitle": "How much the business actually earned or lost over the period",
+    "subtitle": "What the business really earned or lost in this period",
     "periods": {
       "today": "Today",
       "thisWeek": "This week",
@@ -20,7 +20,7 @@ export default {
     },
     "cards": {
       "revenue": "Total revenue",
-      "revenueHint": "Net of {refunds} refunds",
+      "revenueHint": "After {refunds} in refunds",
       "cogs": "Cost of goods sold",
       "cogsHint": "Cost of what was sold (incl. repair costs)",
       "grossProfit": "Gross profit",
@@ -30,7 +30,7 @@ export default {
       "netProfit": "Net profit / loss",
       "netHint": "{pct}% net margin",
       "purchases": "Supplier purchases",
-      "purchasesHint": "Added to stock, not deducted"
+      "purchasesHint": "Added to stock, not counted as a cost"
     },
     "breakdown": {
       "title": "Breakdown",
@@ -77,7 +77,7 @@ export default {
     },
     "entries": {
       "title": "Detailed records",
-      "search": "Search a reference, description or category…",
+      "search": "Search for a reference, description or category…",
       "allTypes": "All types",
       "date": "Date",
       "type": "Type",
@@ -118,6 +118,6 @@ export default {
         "Supplier purchases and payments, and cash moved in or out of the drawer, are not income or expenses."
       ]
     },
-    "error": "The Profit & Loss could not be loaded"
+    "error": "Profit & Loss could not be loaded"
   }
 };

@@ -45,7 +45,7 @@ const methods = (m) =>
         <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1" :aria-label="t('common.back')" @click="router.back()"><ArrowLeftIcon class="h-4 w-4" /></button>
         <div>
           <h1 class="flex items-center gap-2 text-2xl font-bold text-gray-900"><ArrowsRightLeftIcon class="h-6 w-6 text-primary-600" /> {{ t('exchanges.detailTitle') }}</h1>
-          <p v-if="ex" class="font-mono text-sm text-gray-500">{{ ex.exchangeNumber }} · {{ formatDateTime(ex.createdAt) }}</p>
+          <p v-if="ex" class="font-mono text-sm text-gray-500"><bdi>{{ ex.exchangeNumber }}</bdi> · <bdi>{{ formatDateTime(ex.createdAt) }}</bdi></p>
         </div>
       </div>
       <button v-if="ex" type="button" class="btn-secondary inline-flex items-center gap-2" @click="showReceipt = true"><PrinterIcon class="h-5 w-5" /> {{ t('common.print') }}</button>

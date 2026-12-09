@@ -19,7 +19,7 @@ export default {
       discount: 'Discount:',
       grandTotal: 'TOTAL:',
       payment: 'Payment ({method}):',
-      change: 'Change given:',
+      change: 'Change:',
       method: 'Method: {method}',
       paid: 'Paid',
       changeShort: 'Change',
