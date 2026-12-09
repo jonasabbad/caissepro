@@ -41,6 +41,7 @@ import ReceiptModal from '@/components/pos/ReceiptModal.vue';
 import ProductDetailsModal from '@/components/pos/ProductDetailsModal.vue';
 import PackChoiceModal from '@/components/pos/PackChoiceModal.vue';
 import UnitSelectionModal from '@/components/pos/UnitSelectionModal.vue';
+import { can } from '@/utils/permissions';
 import ReturnModal from '@/components/pos/ReturnModal.vue';
 import TradeInModal from '@/components/pos/TradeInModal.vue';
 import Toast from '@/components/ui/Toast.vue';
@@ -59,6 +60,8 @@ const SCAN_KEY_INTERVAL = 60;
 const { t } = useI18n();
 const cart = useCartStore();
 const auth = useAuthStore();
+// Exchanges follow the right to take returns at the till.
+const canExchange = computed(() => can(auth.currentUser, 'refunds', 'create'));
 const queryClient = useQueryClient();
 
 const DASHBOARD_KEYS = ['dashboard-kpis', 'dashboard-sales-trend', 'dashboard-top-products', 'dashboard-recent-transactions'];
@@ -1028,16 +1031,26 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           </button>
         </div>
         <div v-else />
-        <button
-          :class="[
-            'flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all',
-            cart.isReturnMode ? 'bg-red-100 text-red-700 border border-red-300' : 'bg-gray-100 text-gray-600 border border-gray-200 hover:bg-gray-200',
-          ]"
-          :title="cart.isReturnMode ? t('returnMode.active') : t('returnMode.toggle')"
-          @click="toggleReturnMode"
-        >
-          <ArrowUturnLeftIcon class="w-4 h-4" /><span class="hidden sm:inline">{{ t('returnMode.toggle') }}</span>
-        </button>
+        <div class="flex items-center">
+          <button
+            :class="[
+              'flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all',
+              cart.isReturnMode ? 'bg-red-100 text-red-700 border border-red-300' : 'bg-gray-100 text-gray-600 border border-gray-200 hover:bg-gray-200',
+            ]"
+            :title="cart.isReturnMode ? t('returnMode.active') : t('returnMode.toggle')"
+            @click="toggleReturnMode"
+          >
+            <ArrowUturnLeftIcon class="w-4 h-4" /><span class="hidden sm:inline">{{ t('returnMode.toggle') }}</span>
+          </button>
+          <RouterLink
+            v-if="!cart.isReturnMode && canExchange"
+            to="/app/exchanges/new"
+            class="ms-2 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium bg-gray-100 text-gray-600 border border-gray-200 hover:bg-gray-200"
+            :title="t('exchanges.title')"
+          >
+            <ArrowsRightLeftIcon class="w-4 h-4" /><span class="hidden sm:inline">{{ t('exchanges.short') }}</span>
+          </RouterLink>
+        </div>
       </div>
 
       <div v-if="scanError" class="mb-4 p-3 bg-danger-50 border border-danger-200 rounded-lg flex items-center justify-between">

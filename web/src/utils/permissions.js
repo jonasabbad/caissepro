@@ -41,6 +41,7 @@ const PAGE_MODULES = [
 
 /** The module and action a page needs: its list = view, a "new" page = create, an edit page = edit. */
 export function pagePermission(path) {
+  if (path === '/app/exchanges' || path.startsWith('/app/exchanges/')) return { module: 'refunds', action: 'create' };
   const hit = PAGE_MODULES.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
   if (!hit) return null;
   const action = /\/new$|\/form$|\/receive$/.test(path) ? 'create' : /\/edit$/.test(path) || path === '/app/categories' ? 'edit' : 'view';

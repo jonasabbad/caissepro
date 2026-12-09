@@ -119,7 +119,7 @@ describe('security hardening', () => {
   });
 
   it('every business route maps to a permission (no route silently open)', () => {
-    for (const path of ['/reports', '/expenses', '/sellers', '/users', '/supplier-orders', '/refunds', '/dashboard/kpis', '/inventory-movements']) {
+    for (const path of ['/reports', '/expenses', '/sellers', '/users', '/supplier-orders', '/refunds', '/dashboard/kpis', '/inventory-movements', '/exchanges', '/exchanges/sales']) {
       expect(routePermission('GET', `/api/v1${path}`)).not.toBeNull();
     }
   });

@@ -22,6 +22,7 @@ Standard Arabic. Brand names, model names, IMEI, ICE, RIB, SKU codes and amounts
 | Refund (money back) | استرداد · ردّ المبلغ | استرجاع، إرجاع |
 | Product return | إرجاع · مرتجع | |
 | Trade-in | استبدال | استرجاع |
+| Product exchange (swap at the till) | تبديل منتج · تبديل | استبدال (that is trade-in) |
 | Credit sale / pay by credit | بيع بالدين / بالدين | كريدي، آجل |
 | Debt payment | تسديد دين | |
 | Deposit (reservation) | العربون | |

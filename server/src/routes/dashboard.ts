@@ -76,7 +76,8 @@ export default async function dashboardRoutes(app: FastifyInstance) {
       prisma.supplier.findMany({ where: { tenantId: t }, select: { id: true } }),
       prisma.customerPayment.aggregate({ where: { tenantId: t, createdAt: { gte: p.from, lte: p.to } }, _sum: { amount: true }, _count: true }),
       prisma.customer.count({ where: { tenantId: t, createdAt: { gte: p.from, lte: p.to } } }),
-      prisma.payment.aggregate({ where: { transaction: { tenantId: t, ...(storeId && { storeId }) }, receivedAt: { gte: p.from, lte: p.to } }, _sum: { amount: true } }),
+      // The value of an exchanged item applied to its replacement is not money received.
+      prisma.payment.aggregate({ where: { method: { not: 'exchange' }, transaction: { tenantId: t, ...(storeId && { storeId }) }, receivedAt: { gte: p.from, lte: p.to } }, _sum: { amount: true } }),
     ]);
     const cStats = [...(await customerStats(t, customers)).values()].filter((s: any) => s.balance < 0);
     const sStats = [...(await supplierStats(t, suppliers.map((s) => s.id))).values()].filter((s) => s.balance < 0);

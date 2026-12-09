@@ -159,6 +159,8 @@ export function routePermission(method: string, url: string): { module: Module; 
   const parts = path.split('/').filter(Boolean);
   const head = parts[0] ?? '';
   if (OPEN.has(head)) return null;
+  // Exchanges are returns at the till followed by a sale: whoever may take returns at the till may exchange.
+  if (head === 'exchanges') return { module: 'refunds', action: 'create' };
   let module = MODULE_OF[head];
   if (!module) return null;
   if (head === 'reports' && parts[1] === 'profit-loss') module = 'finance';

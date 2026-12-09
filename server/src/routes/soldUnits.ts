@@ -2,11 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { prisma, Prisma } from '../lib/prisma.js';
-import { badRequest, conflict, notFound } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, r2, serialize, toJson } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { dateRange, pageMeta, pageParams, qBool, qStr } from '../lib/pagination.js';
 import { resolveStoreId } from '../lib/tenant.js';
+import { isManager } from '../lib/auth.js';
 import { isAllowedImageUrl, removeUpload } from '../lib/uploads.js';
 import { learnTac, lookupTac } from '../lib/tac.js';
 import { learnModelBarcode } from './scan.js';
@@ -206,7 +207,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
   });
 
   app.get(`${base}/inventory`, async (req) => {
-    const units = await prisma.soldUnit.findMany({ where: { tenantId: req.auth.tenantId, soldAt: null, returnedToSupplierAt: null }, orderBy: { createdAt: 'desc' } });
+    const units = await prisma.soldUnit.findMany({ where: { tenantId: req.auth.tenantId, soldAt: null, returnedToSupplierAt: null, defectiveAt: null }, orderBy: { createdAt: 'desc' } });
     return ok({ units: serialize(await withUnitRelations(units)) });
   });
 
@@ -282,6 +283,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
         tenantId: req.auth.tenantId,
         soldAt: null,
         returnedToSupplierAt: null,
+        defectiveAt: null, // quarantined after a defective return: not for sale
         ...(qStr(q.brand) ? { brand: q.brand } : {}),
         ...(qStr(q.model) ? { model: q.model } : {}),
         ...(qStr(q.storage) ? { storage: q.storage } : {}),
@@ -443,12 +445,16 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     if (!existing) throw notFound('Sold unit', req.params.id);
     if (existing.soldAt) throw badRequest('Cet appareil est déjà vendu');
     if (existing.returnedToSupplierAt) throw badRequest('Cet appareil a été retourné au fournisseur');
+    if (existing.defectiveAt) throw badRequest('Cet appareil est en quarantaine (retour défectueux)');
+    const { transactionId, customerId } = req.body ?? {};
+    if (transactionId && !(await prisma.transaction.count({ where: { id: transactionId, tenantId: req.auth.tenantId } }))) throw notFound('Transaction', transactionId);
+    if (customerId && !(await prisma.customer.count({ where: { id: customerId, tenantId: req.auth.tenantId } }))) throw notFound('Customer', customerId);
     const unit = await prisma.soldUnit.update({
       where: { id: existing.id },
       data: {
         soldAt: new Date(),
-        transactionId: req.body?.transactionId ?? null,
-        customerId: req.body?.customerId ?? null,
+        transactionId: transactionId ?? null,
+        customerId: customerId ?? null,
         warrantyExpiresAt: existing.hasWarranty && existing.warrantyDays ? new Date(Date.now() + existing.warrantyDays * 86400_000) : null,
       },
     });
@@ -461,6 +467,24 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const unit = await prisma.soldUnit.update({
       where: { id: existing.id },
       data: { soldAt: null, returnedAt: new Date(), transactionId: null, customerId: null, warrantyExpiresAt: null },
+    });
+    return ok({ unit: serialize(unit) });
+  });
+
+  /**
+   * A device quarantined after a defective customer return, checked (or repaired) and found working: back on sale.
+   * Managers only: it decides that a device sold as faulty can be sold again.
+   */
+  app.post(`${base}/:id/release-defective`, async (req: Req<unknown, unknown, { id: string }>) => {
+    if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut remettre en vente un appareil défectueux');
+    const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
+    if (!existing) throw notFound('Sold unit', req.params.id);
+    if (!existing.defectiveAt) throw badRequest('Cet appareil n’est pas en quarantaine');
+    const note = `Contrôlé et remis en vente le ${new Date().toLocaleDateString('fr-FR')}`;
+    const unit = await prisma.soldUnit.update({
+      where: { id: existing.id },
+      data: { defectiveAt: null, defectiveReason: null, notes: existing.notes ? `${existing.notes}
+${note}` : note },
     });
     return ok({ unit: serialize(unit) });
   });

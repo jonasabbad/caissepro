@@ -37,4 +37,6 @@ export const SELLER_MODE_ROUTES = new Set([
   'repairs',
   'repair-new',
   'repair-detail',
+  'exchange-new',
+  'exchange-detail',
 ]);

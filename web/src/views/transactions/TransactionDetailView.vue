@@ -22,6 +22,7 @@ import {
 import { transactionsApi } from '@/api/transactions';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
+import { can } from '@/utils/permissions';
 import ReceiptModal from '@/components/pos/ReceiptModal.vue';
 
 const { t, te } = useI18n();
@@ -79,7 +80,11 @@ const METHODS = computed(() => [
   { value: 'bank_transfer', label: t('payment.transfer'), icon: '🏦' },
   { value: 'check', label: t('payment.check'), icon: '📝' },
 ]);
-const METHOD_KEY = { cash: 'payment.cash', card: 'repairs.payment.methods.card', bank_transfer: 'payment.transfer', check: 'payment.check', credit: 'payment.credit' };
+const METHOD_KEY = { cash: 'payment.cash', card: 'repairs.payment.methods.card', bank_transfer: 'payment.transfer', check: 'payment.check', credit: 'payment.credit', mobile_money: 'refunds.methods.mobile_money', exchange: 'exchanges.credit' };
+// A paid sale can be exchanged (an item back, another one out) by whoever may take returns at the till.
+const canExchange = computed(
+  () => tx.value && ['sale', 'credit', 'exchange'].includes(tx.value.type) && tx.value.status !== 'cancelled' && Number(tx.value.amountRemaining) <= 0 && can(auth.currentUser, 'refunds', 'create'),
+);
 const methodLabel = (m) => (METHOD_KEY[m] ? t(METHOD_KEY[m]) : m);
 
 const formatLong = (d) =>
@@ -125,6 +130,9 @@ const receiptChange = computed(() => {
       </div>
       <div class="flex items-center gap-3">
         <span v-if="tx" :class="['badge text-sm', STATUS_BADGE[tx.status] || 'badge-secondary']">{{ t(`transactions.status.${tx.status}`) }}</span>
+        <RouterLink v-if="canExchange" :to="`/app/exchanges/new?sale=${tx.id}`" class="btn-secondary inline-flex items-center gap-2">
+          <ArrowsRightLeftIcon class="w-5 h-5" /> {{ t('exchanges.exchangeItem') }}
+        </RouterLink>
         <button class="btn-secondary inline-flex items-center gap-2" @click="tx && (showReceipt = true)"><PrinterIcon class="w-5 h-5" /> {{ t('common.print') }}</button>
       </div>
     </div>

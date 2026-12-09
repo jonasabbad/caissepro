@@ -62,6 +62,14 @@ export const ipFailures = new FailureLimiter(50, 15 * MIN);
 /** Refresh-token guesses, per address. */
 export const tokenFailures = new FailureLimiter(30, 15 * MIN);
 
+/** Money-moving actions at the till (exchanges): 20 per minute per account. */
+export const actionAttempts = new FailureLimiter(20, MIN);
+/** Counts one action for the key and refuses (429) beyond the limit. */
+export function actionLimit(key: string) {
+  actionAttempts.check(key);
+  actionAttempts.fail(key);
+}
+
 export const clientIp = (req: FastifyRequest) => req.ip || 'unknown';
 
 /**

@@ -226,6 +226,9 @@ model SoldUnit {
   // Sent back to its supplier (supplier return): out of stock for good, its IMEI history kept.
   returnedToSupplierAt     DateTime?
   supplierReturnId         String?
+  // Came back from a customer as not working: quarantined (never offered for sale) until it is checked and released.
+  defectiveAt              DateTime?
+  defectiveReason          String?   @db.Text
   createdBy                String?
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt
@@ -449,6 +452,38 @@ model Payment {
   amount        Decimal
   reference     String?
   receivedAt    DateTime    @default(now())
+}
+
+// ─── Product exchanges (swap at the till) ────────────────────────────────────
+
+/**
+ * A customer brings back item(s) of a sale and leaves with other item(s) of the shop. Recorded as a customer return
+ * (type "return") and a new sale (type "sale"), written together; this row ties them and keeps the audit trail.
+ * balance = replacementTotal − returnedValue: > 0 collected from the customer, < 0 paid back (settlementMethod).
+ */
+model Exchange {
+  id                    String   @id @default(uuid())
+  tenantId              String
+  storeId               String?
+  exchangeNumber        String   @unique
+  originalTransactionId String
+  returnTransactionId   String
+  saleTransactionId     String
+  customerId            String?
+  userId                String // the account that recorded it
+  employeeId            String? // the seller credited with the replacement sale
+  reason                String // defective | incompatible | changed_mind | other
+  reasonNote            String?  @db.Text
+  returnedValue         Decimal
+  replacementTotal      Decimal
+  discountAmount        Decimal  @default(0)
+  balance               Decimal
+  settlementMethod      String?
+  settlementReference   String?
+  createdAt             DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([originalTransactionId])
 }
 
 // ─── Cash drawer (caisse) ────────────────────────────────────────────────────

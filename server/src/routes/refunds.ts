@@ -16,6 +16,7 @@ import {
   settleSupplierReturn,
   type Settlement,
 } from '../lib/supplierReturns.js';
+import { paidShare } from '../lib/sales.js';
 
 /**
  * Refund management: customer returns (sales returns, see lib/sales.ts processReturn) and supplier returns (purchase
@@ -79,7 +80,7 @@ async function refundRows(tenantId: string, from: Date, to: Date, opts: { suppli
   const orderIds = supplierReturns.map((r) => r.supplierOrderId).filter(Boolean) as string[];
   const invoiceIds = supplierReturns.map((r) => r.supplierInvoiceId).filter(Boolean) as string[];
   const [customers, sales, suppliers, orders, invoices] = await Promise.all([
-    prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, firstName: true, lastName: true } }),
+    prisma.customer.findMany({ where: { tenantId, id: { in: customerIds } }, select: { id: true, firstName: true, lastName: true } }),
     prisma.transaction.findMany({ where: { id: { in: saleIds } }, select: { id: true, transactionNumber: true } }),
     prisma.supplier.findMany({ where: { id: { in: supplierIds } }, select: { id: true, name: true } }),
     prisma.supplierOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, orderNumber: true } }),
@@ -136,6 +137,70 @@ async function refundRows(tenantId: string, from: Date, to: Date, opts: { suppli
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
+/** Recent sales of the business that still have something to take back (search: receipt, product, barcode, IMEI). */
+export async function returnableSales(tenantId: string, query: string | undefined) {
+  const or: Prisma.TransactionWhereInput[] = [];
+  if (query) {
+    const [products, units] = await Promise.all([
+      prisma.product.findMany({ where: { tenantId, OR: [{ barcode: query }, { sku: query }] }, select: { id: true } }),
+      prisma.soldUnit.findMany({ where: { tenantId, OR: [{ imei: { contains: query } }, { serialNumber: { contains: query } }] }, select: { id: true }, take: 50 }),
+    ]);
+    or.push(
+      { id: query },
+      { transactionNumber: { contains: query } },
+      { items: { some: { OR: [{ productName: { contains: query } }, { sku: { contains: query } }] } } },
+    );
+    if (products.length) or.push({ items: { some: { productId: { in: products.map((p) => p.id) } } } });
+    if (units.length) or.push({ items: { some: { soldUnitId: { in: units.map((u) => u.id) } } } });
+  }
+  const sales = await prisma.transaction.findMany({
+    where: { tenantId, type: { in: ['sale', 'credit', 'exchange'] }, status: { not: 'cancelled' }, ...(or.length && { OR: or }) },
+    include: { items: true, payments: true },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+  });
+  const unitIds = sales.flatMap((t) => t.items.map((i) => i.soldUnitId).filter(Boolean)) as string[];
+  const customerIds = sales.map((t) => t.customerId).filter(Boolean) as string[];
+  const [units, customers] = await Promise.all([
+    prisma.soldUnit.findMany({ where: { tenantId, id: { in: unitIds } }, select: { id: true, imei: true, serialNumber: true, soldAt: true, transactionId: true } }),
+    prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, firstName: true, lastName: true } }),
+  ]);
+  const uMap = new Map(units.map((u) => [u.id, u]));
+  const cMap = new Map(customers.map((c) => [c.id, c]));
+  return {
+    sales: sales.map((t) => ({
+      id: t.id,
+      transactionNumber: t.transactionNumber,
+      createdAt: t.createdAt.toISOString(),
+      customerId: t.customerId,
+      customerName: fullName(t.customerId ? cMap.get(t.customerId) : null),
+      totalAmount: r2(num(t.totalAmount)),
+      amountRemaining: r2(num(t.amountRemaining)),
+      taxRate: num(t.taxRate),
+      employeeId: t.employeeId,
+      paymentMethods: [...new Set(t.payments.map((p) => p.method))],
+      lines: t.items.map((i) => {
+        const unit = i.soldUnitId ? uMap.get(i.soldUnitId) : undefined;
+        // A device can be returned while it is still sold on this very sale.
+        const returnable = i.soldUnitId ? (unit?.soldAt && unit.transactionId === t.id ? 1 : 0) : Math.max(0, i.quantity - i.returnedQuantity);
+        return {
+          transactionItemId: i.id,
+          productId: i.productId,
+          soldUnitId: i.soldUnitId,
+          productName: i.productName,
+          sku: i.sku,
+          imei: unit?.imei ?? unit?.serialNumber ?? null,
+          quantity: i.quantity,
+          returnedQuantity: i.soldUnitId ? 1 - returnable : i.returnedQuantity,
+          returnable,
+          // What the customer paid per piece: the line's share of the sale total (sale discount and tax included).
+          unitPaid: paidShare(num(i.totalPrice) / i.quantity, t),
+        };
+      }),
+    })),
+  };
+}
+
 export default async function refundRoutes(app: FastifyInstance) {
   authed(app);
 
@@ -143,65 +208,7 @@ export default async function refundRoutes(app: FastifyInstance) {
    * Sales a customer can return goods from: found by receipt number, product name / SKU / barcode, or a device's
    * IMEI / serial number. Each line says how much can still be returned and what was paid for it.
    */
-  app.get('/refunds/sales', async (req: Req<unknown, Record<string, string>>) => {
-    const tenantId = req.auth.tenantId;
-    const query = qStr(req.query.query);
-    const or: Prisma.TransactionWhereInput[] = [];
-    if (query) {
-      const [products, units] = await Promise.all([
-        prisma.product.findMany({ where: { tenantId, OR: [{ barcode: query }, { sku: query }] }, select: { id: true } }),
-        prisma.soldUnit.findMany({ where: { tenantId, OR: [{ imei: { contains: query } }, { serialNumber: { contains: query } }] }, select: { id: true }, take: 50 }),
-      ]);
-      or.push(
-        { transactionNumber: { contains: query } },
-        { items: { some: { OR: [{ productName: { contains: query } }, { sku: { contains: query } }] } } },
-      );
-      if (products.length) or.push({ items: { some: { productId: { in: products.map((p) => p.id) } } } });
-      if (units.length) or.push({ items: { some: { soldUnitId: { in: units.map((u) => u.id) } } } });
-    }
-    const sales = await prisma.transaction.findMany({
-      where: { tenantId, type: { in: ['sale', 'credit', 'exchange'] }, status: { not: 'cancelled' }, ...(or.length && { OR: or }) },
-      include: { items: true, payments: true },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-    });
-    const unitIds = sales.flatMap((t) => t.items.map((i) => i.soldUnitId).filter(Boolean)) as string[];
-    const customerIds = sales.map((t) => t.customerId).filter(Boolean) as string[];
-    const [units, customers] = await Promise.all([
-      prisma.soldUnit.findMany({ where: { id: { in: unitIds } }, select: { id: true, imei: true, serialNumber: true, soldAt: true, transactionId: true } }),
-      prisma.customer.findMany({ where: { id: { in: customerIds } }, select: { id: true, firstName: true, lastName: true } }),
-    ]);
-    const uMap = new Map(units.map((u) => [u.id, u]));
-    const cMap = new Map(customers.map((c) => [c.id, c]));
-    return ok({
-      sales: sales.map((t) => ({
-        id: t.id,
-        transactionNumber: t.transactionNumber,
-        createdAt: t.createdAt.toISOString(),
-        customerId: t.customerId,
-        customerName: fullName(t.customerId ? cMap.get(t.customerId) : null),
-        totalAmount: r2(num(t.totalAmount)),
-        paymentMethods: [...new Set(t.payments.map((p) => p.method))],
-        lines: t.items.map((i) => {
-          const unit = i.soldUnitId ? uMap.get(i.soldUnitId) : undefined;
-          // A device can be returned while it is still sold on this very sale.
-          const returnable = i.soldUnitId ? (unit?.soldAt && unit.transactionId === t.id ? 1 : 0) : Math.max(0, i.quantity - i.returnedQuantity);
-          return {
-            transactionItemId: i.id,
-            productId: i.productId,
-            soldUnitId: i.soldUnitId,
-            productName: i.productName,
-            sku: i.sku,
-            imei: unit?.imei ?? unit?.serialNumber ?? null,
-            quantity: i.quantity,
-            returnedQuantity: i.soldUnitId ? 1 - returnable : i.returnedQuantity,
-            returnable,
-            unitPaid: r2(num(i.totalPrice) / i.quantity),
-          };
-        }),
-      })),
-    });
-  });
+  app.get('/refunds/sales', async (req: Req<unknown, Record<string, string>>) => ok(await returnableSales(req.auth.tenantId, qStr(req.query.query))));
 
   /** Totals of a period. Pending supplier refunds are everything still owed to us, whatever the period. */
   app.get('/refunds/summary', async (req: Req<unknown, Record<string, string>>) => {

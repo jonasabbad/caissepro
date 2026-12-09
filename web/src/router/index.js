@@ -76,6 +76,9 @@ const routes = [
       { path: 'reports', name: 'reports', component: page('reports/ReportsView') },
       { path: 'expenses', name: 'expenses', component: page('expenses/ExpensesView'), meta: { managersOnly: true } },
       { path: 'profit-loss', name: 'profit-loss', component: page('finance/ProfitLossView'), meta: { managersOnly: true } },
+      // Exchanges at the till: same right as returns at the till (refunds: create), locked till included.
+      { path: 'exchanges/new', name: 'exchange-new', component: page('exchanges/ExchangeView') },
+      { path: 'exchanges/:id', name: 'exchange-detail', component: page('exchanges/ExchangeDetailView') },
       { path: 'refunds', name: 'refunds', component: page('finance/RefundsView'), meta: { managersOnly: true } },
       { path: 'refunds/customer/new', name: 'refund-customer-new', component: page('finance/CustomerReturnView'), meta: { managersOnly: true } },
       { path: 'refunds/supplier/new', name: 'refund-supplier-new', component: page('finance/SupplierReturnFormView'), meta: { managersOnly: true } },
