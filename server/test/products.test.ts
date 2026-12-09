@@ -1,6 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import { categoryId, newTenant } from './helpers.js';
 
+describe('accessory quick add', () => {
+  const options = async (api: Awaited<ReturnType<typeof newTenant>>['api'], tpl: string, attr: string): Promise<string[]> => {
+    const res = await api.get('/accessory-catalog');
+    expect(res.status).toBe(200);
+    return res.body.data.templates.find((t: { key: string }) => t.key === tpl).attributes.find((a: { key: string }) => a.key === attr).options;
+  };
+
+  it('offers the options a business typed, once, on that type only, and to that business only', async () => {
+    const a = await newTenant();
+    const b = await newTenant();
+    const base = await options(a.api, 'cable', 'longueur');
+    const categoryIdCables = await categoryId('chargeurs-cables');
+    const add = (variants: object) => a.api.post('/products', { name: 'Câble', categoryId: categoryIdCables, costPrice: 1, retailPrice: 2, variants });
+    for (const longueur of ['0.5m', '0.5M', '1m', '  ', 'x'.repeat(41)]) expect((await add({ quickAdd: 'cable', connecteur: 'USB-C', longueur })).status).toBe(200);
+    // Not made with quick add: free specs are not turned into options.
+    await add({ longueur: '7m' });
+
+    const mine = await options(a.api, 'cable', 'longueur');
+    expect(mine.slice(0, base.length)).toEqual(base);
+    expect(mine.slice(base.length).map((o) => o.toLowerCase())).toEqual(['0.5m']);
+    expect(await options(a.api, 'chargeur', 'puissance')).toEqual(await options(b.api, 'chargeur', 'puissance'));
+    expect(await options(b.api, 'cable', 'longueur')).toEqual(base);
+  });
+
+  it('removes every spec when the form sends none', async () => {
+    const { api } = await newTenant();
+    const p = (await api.post('/products', { name: 'Câble', costPrice: 1, retailPrice: 2, variants: { quickAdd: 'cable', longueur: '1m' } })).body.data.product;
+    expect((await api.put(`/products/${p.id}`, { name: 'Câble' })).body.data.product.variants).toEqual({ quickAdd: 'cable', longueur: '1m' });
+    expect((await api.put(`/products/${p.id}`, { variants: null })).body.data.product.variants).toBeNull();
+  });
+});
+
 describe('products & stock', () => {
   it('creates a product with initial stock and records an INITIAL movement', async () => {
     const { api } = await newTenant();

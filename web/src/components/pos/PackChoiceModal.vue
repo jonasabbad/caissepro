@@ -49,7 +49,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
           <button class="p-2 hover:bg-gray-100 rounded-lg" @click="emit('close')"><XMarkIcon class="w-5 h-5 text-gray-400" /></button>
         </div>
         <div class="p-5">
-          <p class="text-sm font-medium text-gray-700 mb-3">Vendre :</p>
+          <p class="text-sm font-medium text-gray-700 mb-3">{{ $t('pos.sellBy') }}</p>
           <div class="grid grid-cols-2 gap-3">
             <button
               type="button"

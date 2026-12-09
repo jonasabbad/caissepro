@@ -22,6 +22,7 @@ import {
 } from '@heroicons/vue/24/outline';
 import { formatCurrency, formatShortDate } from '@/utils/format';
 import { repairsApi } from '@/api/repairs';
+import { productSpecs } from '@/utils/productSpecs';
 import BarcodeIcon from '@/components/ui/BarcodeIcon.vue';
 
 const props = defineProps({ isOpen: Boolean, product: Object });
@@ -35,6 +36,7 @@ const cost = computed(() => itemCost(props.product, isUnit.value));
 const profit = computed(() => price.value - cost.value);
 const margin = computed(() => (price.value === 0 ? 0 : (profit.value / price.value) * 100));
 const lowStock = computed(() => !isUnit.value && !!props.product && props.product.stockQuantity <= (props.product.minStockLevel || 5));
+const specs = computed(() => productSpecs(props.product?.variants, t));
 const outOfStock = computed(() => !isUnit.value && props.product?.stockQuantity === 0);
 const stockClass = computed(() =>
   outOfStock.value ? 'bg-danger-50 text-danger-700' : lowStock.value ? 'bg-warning-50 text-warning-700' : 'bg-success-50 text-success-700',
@@ -167,7 +169,7 @@ function add() {
                 <span class="text-xl font-bold text-primary-700">{{ formatCurrency(product.retailPrice) }}</span>
               </div>
               <div :class="['p-4 rounded-xl', stockClass]">
-                <div class="flex items-center gap-2 mb-1"><CubeIcon class="w-4 h-4" /><span class="text-xs uppercase font-medium">Stock</span></div>
+                <div class="flex items-center gap-2 mb-1"><CubeIcon class="w-4 h-4" /><span class="text-xs uppercase font-medium">{{ t('products.stock') }}</span></div>
                 <div class="flex items-center gap-2">
                   <span class="text-xl font-bold">{{ product.stockQuantity }}</span>
                   <ExclamationTriangleIcon v-if="lowStock" class="w-5 h-5" />
@@ -184,11 +186,11 @@ function add() {
                 <span class="font-semibold text-purple-900">{{ product.category.name }}</span>
               </div>
             </div>
-            <div v-if="product.variants && Object.keys(product.variants).length" class="mb-6">
+            <div v-if="specs.length" class="mb-6">
               <h5 class="text-sm font-semibold text-gray-700 mb-3">{{ t('pos.variants') }}</h5>
               <div class="flex flex-wrap gap-2">
-                <div v-for="(v, k) in product.variants" :key="k" class="inline-flex items-center gap-2 bg-gray-100 px-3 py-1.5 rounded-lg text-sm">
-                  <span class="text-gray-500 capitalize">{{ k }}:</span><span class="font-medium text-gray-900">{{ v }}</span>
+                <div v-for="s in specs" :key="s.key" class="inline-flex items-center gap-2 bg-gray-100 px-3 py-1.5 rounded-lg text-sm">
+                  <span class="text-gray-500">{{ s.label }}:</span><span class="font-medium text-gray-900"><bdi>{{ s.value }}</bdi></span>
                 </div>
               </div>
             </div>

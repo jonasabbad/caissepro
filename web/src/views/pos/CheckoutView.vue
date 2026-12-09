@@ -18,7 +18,6 @@ import {
   TrashIcon,
   UserIcon,
   ViewfinderCircleIcon,
-  WrenchScrewdriverIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline';
 import { useCartStore } from '@/stores/cart';
@@ -47,6 +46,8 @@ import TradeInModal from '@/components/pos/TradeInModal.vue';
 import Toast from '@/components/ui/Toast.vue';
 import Pagination from '@/components/ui/Pagination.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
+import PosProductCard from '@/components/pos/PosProductCard.vue';
+import PosUnitCard from '@/components/pos/PosUnitCard.vue';
 import CartLinePrice from '@/components/pos/CartLinePrice.vue';
 import PosScanSheet from '@/components/pos/PosScanSheet.vue';
 import { resolveScan, scannedLineId } from '@/utils/posScan';
@@ -134,7 +135,17 @@ const notify = (message, type = 'error') => (toast.value = { show: true, message
 const { data: tenantSettings } = useQuery({ queryKey: ['tenant-settings'], queryFn: () => settingsApi.getTenantSettings(), staleTime: 300_000 });
 const autoPrint = computed(() => tenantSettings.value?.settings?.printingSettings?.autoPrintReceipt === true);
 
-const detailedMode = ref(true);
+// Quick (compact cards, "−" on the card) or Detailed (photo, specs, details window): remembered on this device.
+const VIEW_MODE_KEY = 'pos_view_mode';
+const detailedMode = ref(
+  (() => {
+    try {
+      return localStorage.getItem(VIEW_MODE_KEY) !== 'quick';
+    } catch {
+      return true;
+    }
+  })(),
+);
 const showDetails = ref(false);
 const showPack = ref(false);
 const packProduct = ref(null);
@@ -272,6 +283,9 @@ const inCart = computed(() => {
   for (const i of cart.items) if (!i.soldUnit) m.set(i.realProductId ?? i.productId, (m.get(i.realProductId ?? i.productId) || 0) + i.quantity);
   return m;
 });
+/** Pieces on the line sold by the piece: what "−" on a quick card lowers (boxes are changed in the cart). */
+const singlesInCart = (p) => cart.items.find((i) => i.productId === p.id && !i.soldUnit)?.quantity ?? 0;
+const unitInCart = (u) => cart.items.some((i) => i.soldUnitId === u.id);
 const filteredUnits = computed(() => {
   if (!inventoryUnits.value) return [];
   if (!search.value || search.value.length < 2) return inventoryUnits.value;
@@ -519,7 +533,8 @@ function closeUnitPicker() {
 
 /**
  * Enter / scanner: exact device REF/IMEI/serial first, then the product search (exact SKU/barcode wins).
- * An exact code goes straight into the cart; the detailed view is only used for typed, partial searches.
+ * An exact code goes straight into the cart. A typed, partial search takes the first card shown: added at once in Quick
+ * mode, its details opened first in Detailed mode.
  */
 async function lookup() {
   if (searching.value || showPack.value) return;
@@ -545,22 +560,33 @@ async function lookup() {
         return;
       }
     }
-    const found = (await productsApi.getAll({ query: q, limit: 10 })).products;
+    const found = (await productsApi.getAll({ query: q, limit: 10, sort: 'pos' })).products;
     if (!found?.length) {
+      // No product, but devices on screen match what was typed (model, end of the IMEI): never sold without a look.
+      const units = isPhoneSeller.value && !cart.isReturnMode && search.value.trim() === q && q.length >= 2 ? filteredUnits.value : [];
+      if (units.length === 1) {
+        search.value = '';
+        fastKeys = 0;
+        openDetails({ ...units[0], _isUnit: true });
+        return;
+      }
+      if (units.length) {
+        notify(t('pos.pickFromList'), 'info');
+        return;
+      }
       scanError.value = t('pos.noProductFor', { q });
       unknownCode.value = q;
       return;
     }
     const exact = found.find((x) => x.barcode === q || x.sku === q);
-    const p = exact || found[0];
+    const p = exact || found.find((x) => !categoryFilter.value || x.categoryId === categoryFilter.value) || found[0];
     search.value = '';
     fastKeys = 0;
     if (Number(p.packSize) > 1 && !cart.isReturnMode) {
       packProduct.value = p;
       showPack.value = true;
     } else if (detailedMode.value && !exact) {
-      detailsItem.value = p;
-      showDetails.value = true;
+      openDetails(p);
     } else selectProduct(p);
   } catch {
     scanError.value = t('pos.lookupError');
@@ -666,20 +692,35 @@ useBarcodeScanner((code) => {
   lookup();
 });
 
+function openDetails(item) {
+  detailsItem.value = item;
+  showDetails.value = true;
+}
 function onDetailsAdd(item) {
+  closeDetails();
   if (item._isUnit) selectUnit(item);
   else selectProduct(item);
-  closeDetails();
-  search.value = '';
 }
 function closeDetails() {
   showDetails.value = false;
   detailsItem.value = null;
 }
+// Written out in full: Tailwind reads the class names from the source.
+const cardGrid = computed(() =>
+  detailedMode.value
+    ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-4'
+    : 'grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6',
+);
 const searchInput = ref(null);
 function setDetailedMode(v) {
   detailedMode.value = v;
-  nextTick(() => searchInput.value?.focus());
+  try {
+    localStorage.setItem(VIEW_MODE_KEY, v ? 'detailed' : 'quick');
+  } catch {
+    /* private mode: Detailed next time */
+  }
+  // Ready to type or scan, except on a touch screen, where it would open the keyboard over the cards.
+  if (window.matchMedia('(pointer: fine)').matches) nextTick(() => searchInput.value?.focus());
 }
 
 // ── Returns ──
@@ -1016,18 +1057,20 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
     <!-- Catalogue -->
     <div class="flex-1 flex flex-col min-h-0 min-w-0">
       <div class="flex items-center justify-between mb-4">
-        <div v-if="!cart.isReturnMode" class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+        <div v-if="!cart.isReturnMode" class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5" role="group" data-testid="pos-view-mode">
           <button
-            :class="['flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all', detailedMode ? 'text-gray-500 hover:text-gray-700' : 'bg-white text-gray-900 shadow-sm']"
-            @click="setDetailedMode(false)"
+            v-for="m in [
+              { detailed: false, icon: BoltIcon, label: t('pos.quick'), hint: t('pos.quickHint') },
+              { detailed: true, icon: EyeIcon, label: t('pos.detailed'), hint: t('pos.detailedHint') },
+            ]"
+            :key="m.label"
+            type="button"
+            :class="['flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all', detailedMode === m.detailed ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700']"
+            :aria-pressed="detailedMode === m.detailed"
+            :title="m.hint"
+            @click="setDetailedMode(m.detailed)"
           >
-            <BoltIcon class="w-3.5 h-3.5" /> {{ t('pos.quick') }}
-          </button>
-          <button
-            :class="['flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all', detailedMode ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700']"
-            @click="setDetailedMode(true)"
-          >
-            <EyeIcon class="w-3.5 h-3.5" /> {{ t('pos.detailed') }}
+            <component :is="m.icon" class="w-3.5 h-3.5" /> {{ m.label }}
           </button>
         </div>
         <div v-else />
@@ -1167,51 +1210,19 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           <!-- Sale mode: products (one page) + devices in stock -->
           <template v-else>
           <p v-if="showUnits && filteredProducts.length" class="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{{ t('pos.productsTitle') }}</p>
-          <div v-if="filteredProducts.length" class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-4">
-            <button
+          <div v-if="filteredProducts.length" :class="cardGrid">
+            <PosProductCard
               v-for="p in filteredProducts"
               :key="p.id"
-              type="button"
-              :disabled="p.stockQuantity <= 0 && !(isPhoneSeller && isCatalogDevice(p))"
-              :aria-label="`${p.name} — ${formatCurrency(p.retailPrice)}`"
-              :class="[
-                'group relative flex flex-col overflow-hidden rounded-xl border bg-white text-start shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2',
-                p.stockQuantity > 0 ? 'border-gray-200 hover:border-gray-900 hover:shadow-md active:scale-[0.98]' : 'cursor-not-allowed border-gray-200',
-                inCart.get(p.id) && 'border-gray-900 ring-1 ring-gray-900',
-              ]"
-              :title="p.name"
-              @click="selectProduct(p)"
-            >
-              <div class="relative aspect-square w-full overflow-hidden border-b border-gray-100 bg-white">
-                <div :class="['h-full w-full', p.stockQuantity <= 0 && 'opacity-50 grayscale']"><ProductImage :src="p.imageUrl" :name="p.name" /></div>
-                <span v-if="p.stockQuantity <= 0" class="absolute inset-0 m-auto h-fit w-fit rounded-md bg-gray-900/85 px-2.5 py-1 text-xs font-semibold text-white">
-                  {{ t('pos.outOfStockLong') }}
-                </span>
-                <span v-if="inCart.get(p.id)" class="absolute top-2 start-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-black px-2 text-xs font-bold text-white shadow-md">
-                  ×{{ inCart.get(p.id) }}
-                </span>
-                <span
-                  v-if="p.stockQuantity > 0"
-                  class="absolute bottom-2 end-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/95 text-gray-800 shadow-md ring-1 ring-black/5 transition-colors group-hover:bg-black group-hover:text-white"
-                >
-                  <PlusIcon class="h-4 w-4" />
-                </span>
-              </div>
-              <div class="flex flex-1 flex-col p-3">
-                <p class="line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-5 text-gray-900">{{ p.name }}</p>
-                <p class="mt-0.5 truncate text-[11px] leading-4 text-gray-400">{{ p.category?.name || p.sku }}</p>
-                <p class="mt-auto truncate whitespace-nowrap pt-2 text-base font-bold leading-tight text-gray-900">{{ formatCurrency(p.retailPrice) }}</p>
-                <p
-                  :class="[
-                    'mt-1 flex items-center gap-1 truncate text-[11px] font-medium leading-4',
-                    p.stockQuantity <= 0 ? 'text-red-600' : p.stockQuantity <= (p.minStockLevel ?? 5) ? 'text-amber-600' : 'text-emerald-600',
-                  ]"
-                >
-                  <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
-                  {{ p.stockQuantity <= 0 ? t('pos.outOfStock') : p.stockQuantity <= (p.minStockLevel ?? 5) ? t('pos.lowStockShort', { n: p.stockQuantity }) : t('pos.inStockShort', { n: p.stockQuantity }) }}
-                </p>
-              </div>
-            </button>
+              :product="p"
+              :detailed="detailedMode"
+              :in-cart="inCart.get(p.id) || 0"
+              :singles="singlesInCart(p)"
+              :disabled="p.stockQuantity <= 0 && !(isPhoneSeller && !!isCatalogDevice(p))"
+              @select="selectProduct(p)"
+              @decrease="cart.updateItemQuantity(p.id, singlesInCart(p) - 1)"
+              @details="openDetails(p)"
+            />
           </div>
           <div v-if="showUnits && productMeta.total" class="mt-4 border-t border-gray-100 pt-3">
             <Pagination v-model:page="page" v-model:page-size="pageSize" :total-pages="productMeta.totalPages" :total="productMeta.total" :page-sizes="PAGE_SIZES" />
@@ -1222,35 +1233,17 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           </div>
           <template v-if="showUnits">
             <p ref="unitsSection" :class="['mb-2 scroll-mt-3 text-xs font-semibold uppercase tracking-wide text-gray-500', filteredProducts.length && 'mt-6 border-t border-gray-200 pt-6']">{{ t('pos.devicesInStock') }} <span class="text-gray-400">{{ filteredUnits.length }}</span></p>
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-4">
-              <button
+            <div :class="cardGrid">
+              <PosUnitCard
                 v-for="u in pagedUnits"
                 :key="`unit-${u.id}`"
-                :class="[
-                  'rounded-lg p-3 text-start border transition-all relative',
-                  u.reservedAt ? 'bg-purple-50 hover:bg-purple-100 border-purple-200 hover:border-purple-400' : 'bg-blue-50 hover:bg-blue-100 border-blue-200 hover:border-blue-500',
-                ]"
-                @click="selectUnit(u)"
-              >
-                <div v-if="u.reservedAt" class="absolute top-2 end-2 px-2 py-0.5 bg-purple-500 text-white text-xs rounded-full font-medium">{{ t('reservation.title') }}</div>
-                <div
-                  v-if="repairsByUnit.get(u.id)"
-                  :class="['absolute top-2 flex items-center gap-1 px-2 py-0.5 bg-amber-500 text-white text-xs rounded-full font-medium', u.reservedAt ? 'end-24' : 'end-2']"
-                >
-                  <WrenchScrewdriverIcon class="w-3 h-3" /> {{ repairsByUnit.get(u.id) }}
-                </div>
-                <p class="font-medium text-gray-900 text-sm line-clamp-1">{{ u.brand }} {{ u.model }}</p>
-                <p class="text-xs text-gray-500 font-mono mt-1">{{ u.imei ? formatImei(u.imei) : u.serialNumber }}</p>
-                <div class="flex items-center gap-2 mt-2">
-                  <span v-if="u.storage" class="text-xs px-1.5 py-0.5 rounded bg-gray-200 text-gray-600">{{ u.storage }}</span>
-                  <span :class="['text-xs px-1.5 py-0.5 rounded', u.reservedAt ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700']">{{ t(`soldUnits.conditions.${u.condition}`) }}</span>
-                </div>
-                <p class="font-bold text-black mt-2">{{ formatCurrency(u.salePrice) }}</p>
-                <div v-if="u.reservedAt" class="mt-2 pt-2 border-t border-purple-200 text-xs text-purple-700">
-                  <p>{{ t('reservation.reservedBy') }}: {{ u.reservedByCustomer?.firstName }} {{ u.reservedByCustomer?.lastName }}</p>
-                  <p v-if="u.reservationDeposit">{{ t('reservation.deposit') }}: {{ formatCurrency(Number(u.reservationDeposit)) }}</p>
-                </div>
-              </button>
+                :unit="u"
+                :detailed="detailedMode"
+                :repairs="Number(repairsByUnit.get(u.id)) || 0"
+                :in-cart="unitInCart(u)"
+                @select="selectUnit(u)"
+                @details="openDetails({ ...u, _isUnit: true })"
+              />
             </div>
             <div v-if="unitPages > 1" class="mt-4 border-t border-gray-100 pt-3">
               <Pagination :page="unitPage" :total-pages="unitPages" :total="filteredUnits.length" :page-size="pageSize" @update:page="goUnitPage" />

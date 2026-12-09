@@ -1,0 +1,89 @@
+/**
+ * Quick add on the product form: an accessory type (cable, charger…) and its options fill in the product's name and
+ * specs. Rules kept here, apart from the screen:
+ *  - the generated part of the name follows the options; what the user typed is never removed;
+ *  - changing the type drops the previous type's specs, so none is saved unseen.
+ */
+
+/** Spec holding the accessory type a product was made with (internal: never shown as a spec). */
+export const TEMPLATE_SPEC = 'quickAdd';
+export const MAX_OPTION_LENGTH = 40;
+
+const clean = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+/** "Câble USB-C 1.5m": the type, then the chosen options in the type's order. */
+export function suggestedName(tpl, specs) {
+  if (!tpl) return '';
+  const parts = [tpl.label];
+  for (const attr of tpl.attributes) {
+    const v = clean(specs?.[attr.key]);
+    // "Incassable" + protection type "Incassable": said once.
+    if (attr.inName && v && !parts.some((p) => same(p, v))) parts.push(v);
+  }
+  return parts.join(' ');
+}
+
+/** Where `part` stands in `name` as whole words, or -1. */
+function wordsAt(name, part) {
+  if (!part) return -1;
+  for (let i = name.indexOf(part); i >= 0; i = name.indexOf(part, i + 1)) {
+    const before = name[i - 1];
+    const after = name[i + part.length];
+    if ((before === undefined || /\s/.test(before)) && (after === undefined || /\s/.test(after))) return i;
+  }
+  return -1;
+}
+export const nameContains = (name, part) => wordsAt(clean(name), clean(part)) >= 0;
+
+/**
+ * The name after the options changed: `last` is what Quick add wrote before, `next` what it would write now.
+ *  - empty, or still exactly what Quick add wrote → `next`;
+ *  - the user added words around it ("Câble USB-C Anker") → only the generated part changes;
+ *  - the user rewrote it → left alone.
+ */
+export function mergeName(current, last, next) {
+  const name = clean(current);
+  if (!name || name === last) return next;
+  if (!next) return current;
+  const i = wordsAt(name, last);
+  return i < 0 ? current : name.slice(0, i) + next + name.slice(i + last.length);
+}
+
+/** Specs when the type changes: the old type's are dropped, except a value the new type offers too (e.g. 45W). */
+export function switchSpecs(specs, from, to) {
+  const out = { ...specs };
+  for (const attr of from?.attributes ?? []) {
+    const kept = to?.attributes.find((a) => a.key === attr.key)?.options.includes(out[attr.key]);
+    if (!kept) delete out[attr.key];
+  }
+  return out;
+}
+
+/** A typed option: tidied up, and the listed option when it is the same one ("usb-c" → "USB-C"). */
+export function normalizeOption(attr, value) {
+  const v = clean(value).slice(0, MAX_OPTION_LENGTH).trim();
+  return attr.options.find((o) => same(o, v)) ?? v;
+}
+/** Options shown for an attribute: the listed ones, plus the current value when it is the user's own. */
+export function optionsOf(attr, specs) {
+  const v = clean(specs?.[attr.key]);
+  return v && !attr.options.includes(v) ? [...attr.options, v] : attr.options;
+}
+
+/** The type of a saved product: the one recorded, else the one its name and specs point to. */
+export function inferTemplate(templates, categorySlug, product) {
+  const specs = product?.variants || {};
+  const recorded = templates.find((tpl) => tpl.key === specs[TEMPLATE_SPEC]);
+  if (recorded) return recorded;
+  const ofCategory = templates.filter((tpl) => tpl.categorySlugs.includes(categorySlug));
+  if (ofCategory.length === 1) return ofCategory[0];
+  const name = clean(product?.name).toLowerCase();
+  const scored = (ofCategory.length ? ofCategory : templates)
+    .map((tpl) => ({
+      tpl,
+      score: (nameContains(name, tpl.label.toLowerCase()) ? 2 : 0) + tpl.attributes.filter((a) => a.options.includes(specs[a.key])).length,
+    }))
+    .sort((a, b) => b.score - a.score);
+  return scored[0]?.score >= 2 && scored[0].score > (scored[1]?.score ?? 0) ? scored[0].tpl : null;
+}

@@ -1,6 +1,6 @@
 <script setup>
 import { DEVICE_CATEGORY_SLUGS } from '@/config/categories';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -10,6 +10,8 @@ import { useActivity } from '@/composables/useActivity';
 import Toast from '@/components/ui/Toast.vue';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency, hasManagerRole } from '@/utils/format';
+import { inferTemplate, MAX_OPTION_LENGTH, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs, TEMPLATE_SPEC } from '@/utils/quickAdd';
+import { specLabel } from '@/utils/productSpecs';
 import ProductImageInput from '@/components/products/ProductImageInput.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
 import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
@@ -122,7 +124,7 @@ async function createCategory() {
   try {
     const c = await categoriesApi.create({ name });
     await queryClient.invalidateQueries({ queryKey: ['categories'] });
-    form.value.categoryId = c.id;
+    form.value.categoryId = c.id; // the accessory type already chosen stays: the category is the user's own
     newCategory.value = null;
   } catch (e) {
     categoryError.value = e.response?.data?.message || t('common.genericError');
@@ -136,45 +138,67 @@ const visibleCategories = computed(() => {
   return activityType.value === 'phone_seller' ? categories.value.filter((c) => !PHONE_CATEGORY_SLUGS.includes(c.slug || '')) : categories.value;
 });
 
-// ── Quick-add templates (accessories) ──
+// ── Quick add (accessories): rules in utils/quickAdd.js ──
 const { data: templates } = useQuery({ queryKey: ['accessory-catalog'], queryFn: () => accessoryCatalogApi.getTemplates(), staleTime: Infinity });
-const categorySlug = computed(() => visibleCategories.value.find((c) => c.id === form.value.categoryId)?.slug || '');
-const categoryTemplates = computed(() =>
-  !templates.value || !categorySlug.value ? [] : templates.value.filter((tpl) => tpl.categorySlugs.includes(categorySlug.value)),
-);
-const showTemplateSelect = computed(
-  () =>
-    !!form.value.categoryId &&
-    categoryTemplates.value.length === 0 &&
-    ['phone_seller', 'retail'].includes(activityType.value || '') &&
-    (templates.value?.length || 0) > 0,
-);
+const selectedCategory = computed(() => visibleCategories.value.find((c) => c.id === form.value.categoryId) || null);
+const categoryTemplates = computed(() => (templates.value || []).filter((tpl) => tpl.categorySlugs.includes(selectedCategory.value?.slug || '')));
+// The types of the category; all of them while no category is chosen (the type then chooses it) or when it has none.
+const templateChoices = computed(() => {
+  if (categoryTemplates.value.length) return categoryTemplates.value;
+  return ['phone_seller', 'retail'].includes(activityType.value || '') ? templates.value || [] : [];
+});
+const showQuickAdd = computed(() => templateChoices.value.length > 0);
 const templateKey = ref('');
 const selectedTemplate = computed(() => templates.value?.find((tpl) => tpl.key === templateKey.value) || null);
-watch(categoryTemplates, (list) => (templateKey.value = list.length === 1 ? list[0].key : ''));
-const showQuickAdd = computed(() => categoryTemplates.value.length > 0 || showTemplateSelect.value);
 
-// The generated name is replaced while the user hasn't typed their own.
-const lastGeneratedName = ref('');
-function regenerateName() {
-  const tpl = selectedTemplate.value;
-  if (!tpl) return;
-  const parts = [tpl.label];
-  for (const attr of tpl.attributes) {
-    const v = form.value.variants[attr.key];
-    if (attr.inName && v) parts.push(v);
-  }
-  const name = parts.join(' ');
-  if (!form.value.name.trim() || form.value.name === lastGeneratedName.value) {
-    form.value.name = name;
-    lastGeneratedName.value = name;
-  }
+const generatedName = computed(() => suggestedName(selectedTemplate.value, form.value.variants));
+const lastGeneratedName = ref(''); // what Quick add last wrote (or would have) in the name
+const nameFollows = computed(() => nameContains(form.value.name, generatedName.value));
+function applyName() {
+  const next = generatedName.value;
+  // An existing product keeps its name when its type is unselected.
+  if (next || !isEdit.value) form.value.name = mergeName(form.value.name, lastGeneratedName.value, next);
+  lastGeneratedName.value = next;
+}
+function useGeneratedName() {
+  form.value.name = generatedName.value;
+  lastGeneratedName.value = generatedName.value;
+}
+function chooseTemplate(key) {
+  const to = templates.value?.find((tpl) => tpl.key === key) || null;
+  form.value.variants = switchSpecs(form.value.variants, selectedTemplate.value, to);
+  templateKey.value = to?.key || '';
+  otherFor.value = '';
+  if (to && !form.value.categoryId) form.value.categoryId = visibleCategories.value.find((c) => to.categorySlugs.includes(c.slug))?.id || '';
+  applyName();
 }
 function toggleAttribute(key, value) {
   form.value.variants[key] = form.value.variants[key] === value ? '' : value;
-  regenerateName();
+  applyName();
 }
-watch(templateKey, regenerateName);
+// An option that is not in the list: typed once, then offered on the next products.
+const otherFor = ref('');
+const otherValue = ref('');
+const otherInput = ref(null);
+function openOther(key) {
+  otherFor.value = otherFor.value === key ? '' : key;
+  otherValue.value = '';
+  if (otherFor.value) nextTick(() => otherInput.value?.[0]?.focus());
+}
+function addOther(attr) {
+  const v = normalizeOption(attr, otherValue.value);
+  if (!v) return;
+  form.value.variants[attr.key] = v;
+  otherFor.value = '';
+  applyName();
+}
+/** Another category: its own type when there is only one. A built-in category without types has no use for the chosen one. */
+function onCategoryChange() {
+  const list = categoryTemplates.value;
+  if (list.some((tpl) => tpl.key === templateKey.value)) return;
+  if (list.length) chooseTemplate(list.length === 1 ? list[0].key : '');
+  else if (templateKey.value && (!selectedCategory.value || selectedCategory.value.builtIn)) chooseTemplate('');
+}
 
 watch(
   product,
@@ -190,7 +214,7 @@ watch(
       categoryId: p.categoryId || '',
       sku: p.sku || '',
       imageUrl: p.imageUrl || '',
-      variants: p.variants || emptyVariants(),
+      variants: { ...emptyVariants(), ...p.variants },
     };
     packEnabled.value = Number(p.packSize) >= 2;
     pack.value = {
@@ -198,6 +222,25 @@ watch(
       packCostPrice: Number(p.packCostPrice) || 0,
       packRetailPrice: Number(p.packRetailPrice) || 0,
     };
+  },
+  { immediate: true },
+);
+
+// Once everything is loaded: an existing product shows the type and options it was saved with (its name is not touched).
+let quickAddReady = false;
+watch(productId, () => {
+  quickAddReady = false;
+  templateKey.value = '';
+  lastGeneratedName.value = '';
+});
+watch(
+  [templates, categories, product],
+  () => {
+    if (quickAddReady || !templates.value || !categories.value || (isEdit.value && product.value?.id !== productId.value)) return;
+    quickAddReady = true;
+    if (!isEdit.value) return onCategoryChange();
+    templateKey.value = inferTemplate(templates.value, selectedCategory.value?.slug || '', product.value)?.key || '';
+    lastGeneratedName.value = generatedName.value;
   },
   { immediate: true },
 );
@@ -265,10 +308,15 @@ const saveMutation = useMutation({
   mutationFn: async (values) => {
     const variants = {};
     for (const [k, v] of Object.entries(values.variants)) if (v != null && v !== '') variants[k] = v;
+    // The type is recorded with the specs: editing shows it again, and its new options are offered next time.
+    if (showQuickAdd.value) {
+      if (selectedTemplate.value) variants[TEMPLATE_SPEC] = selectedTemplate.value.key;
+      else delete variants[TEMPLATE_SPEC];
+    }
     const payload = {
       ...values,
       imageUrl: values.imageUrl || null,
-      variants: Object.keys(variants).length > 0 ? variants : undefined,
+      variants: Object.keys(variants).length > 0 ? variants : isEdit.value ? null : undefined, // null: all specs removed
       packSize: packEnabled.value ? pack.value.packSize : null,
       packCostPrice: packEnabled.value ? pack.value.packCostPrice : null,
       packRetailPrice: packEnabled.value && pack.value.packRetailPrice > 0 ? pack.value.packRetailPrice : null,
@@ -296,6 +344,7 @@ const saveMutation = useMutation({
   },
   onSuccess: () => {
     queryClient.invalidateQueries({ queryKey: ['products'] });
+    queryClient.invalidateQueries({ queryKey: ['accessory-catalog'] });
     router.push(fromReceive ? '/app/products/receive' : '/app/products');
   },
   onError: (e) => {
@@ -337,7 +386,7 @@ const chip = (active) =>
 </script>
 
 <template>
-  <div class="max-w-7xl px-4 sm:px-6 lg:px-8">
+  <div class="max-w-7xl sm:px-6 lg:px-8">
     <div class="mb-6 flex items-center gap-4">
       <RouterLink to="/app/products" class="rounded-lg p-2 hover:bg-gray-100"><ArrowLeftIcon class="h-5 w-5" /></RouterLink>
       <h1 class="text-2xl font-bold text-gray-900">{{ isEdit ? t('products.edit') : t('products.add') }}</h1>
@@ -358,7 +407,7 @@ const chip = (active) =>
             </div>
             <div>
               <label class="label">{{ t('products.category') }} *</label>
-              <select v-model="form.categoryId" :class="['input', { 'input-error': errors.categoryId }]">
+              <select v-model="form.categoryId" :class="['input', { 'input-error': errors.categoryId }]" @change="onCategoryChange">
                 <option value="">{{ t('products.noCategory') }}</option>
                 <option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
               </select>
@@ -505,46 +554,64 @@ const chip = (active) =>
         </div>
       </div>
 
-      <div v-if="showVariants || showQuickAdd" class="space-y-6">
+      <div v-if="showVariants || showQuickAdd" :class="['space-y-6', showQuickAdd && 'max-lg:order-first']">
         <!-- Quick add -->
-        <div v-if="showQuickAdd" class="card space-y-4 p-6">
-          <h2 class="border-b pb-2 text-lg font-semibold text-gray-900">{{ t('products.quickAdd') }}</h2>
-          <div v-if="categoryTemplates.length > 1">
-            <label class="label">{{ t('products.quickAddTemplate') }}</label>
+        <section v-if="showQuickAdd" class="card space-y-4 p-4 sm:p-6" :aria-label="t('products.quickAdd')">
+          <div class="border-b pb-2">
+            <h2 class="text-lg font-semibold text-gray-900">{{ t('products.quickAdd') }}</h2>
+            <p class="mt-0.5 text-xs text-gray-500">{{ t('products.quickAddHint') }}</p>
+          </div>
+          <div v-if="templateChoices.length > 1" role="group" :aria-label="t('products.quickAddTemplate')">
+            <p class="label">{{ t('products.quickAddTemplate') }}</p>
             <div class="flex flex-wrap gap-2">
-              <button
-                v-for="tpl in categoryTemplates"
-                :key="tpl.key"
-                type="button"
-                :class="[
-                  'rounded-lg border px-3 py-1.5 text-sm font-medium',
-                  templateKey === tpl.key ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 text-gray-700 hover:border-gray-300',
-                ]"
-                @click="templateKey = templateKey === tpl.key ? '' : tpl.key"
-              >
+              <button v-for="tpl in templateChoices" :key="tpl.key" type="button" :class="[chip(templateKey === tpl.key), 'min-h-[2.5rem] font-medium']" :aria-pressed="templateKey === tpl.key" @click="chooseTemplate(templateKey === tpl.key ? '' : tpl.key)">
                 {{ tpl.label }}
               </button>
             </div>
           </div>
-          <div v-else-if="showTemplateSelect">
-            <label class="label">{{ t('products.quickAddTemplate') }}</label>
-            <select v-model="templateKey" class="input">
-              <option value="">-</option>
-              <option v-for="tpl in templates" :key="tpl.key" :value="tpl.key">{{ tpl.label }}</option>
-            </select>
-          </div>
           <template v-if="selectedTemplate">
-            <div v-for="attr in selectedTemplate.attributes" :key="attr.key">
-              <label class="label">{{ attr.label }}</label>
+            <div v-for="attr in selectedTemplate.attributes" :key="attr.key" role="group" :aria-label="specLabel(attr.key, t, attr.label)">
+              <p class="label">{{ specLabel(attr.key, t, attr.label) }}</p>
               <div class="flex flex-wrap gap-2">
-                <button v-for="opt in attr.options" :key="opt" type="button" :class="chip(form.variants[attr.key] === opt)" @click="toggleAttribute(attr.key, opt)">
-                  {{ opt }}
+                <button
+                  v-for="opt in optionsOf(attr, form.variants)"
+                  :key="opt"
+                  type="button"
+                  :class="[chip(form.variants[attr.key] === opt), 'min-h-[2.5rem]']"
+                  :aria-pressed="form.variants[attr.key] === opt"
+                  @click="toggleAttribute(attr.key, opt)"
+                >
+                  <bdi>{{ opt }}</bdi>
+                </button>
+                <button type="button" class="min-h-[2.5rem] rounded-lg border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:border-gray-400" :aria-expanded="otherFor === attr.key" @click="openOther(attr.key)">
+                  + {{ t('products.quickAddOther') }}
                 </button>
               </div>
+              <div v-if="otherFor === attr.key" class="mt-2 flex max-w-sm gap-2">
+                <input
+                  ref="otherInput"
+                  v-model="otherValue"
+                  type="text"
+                  class="input"
+                  :maxlength="MAX_OPTION_LENGTH"
+                  :placeholder="t('products.quickAddOtherValue')"
+                  :aria-label="`${specLabel(attr.key, t, attr.label)} — ${t('products.quickAddOther')}`"
+                  @keydown.enter.prevent="addOther(attr)"
+                  @keydown.esc.prevent="otherFor = ''"
+                />
+                <button type="button" class="btn-primary shrink-0" :disabled="!otherValue.trim()" @click="addOther(attr)">{{ t('common.add') }}</button>
+              </div>
             </div>
-            <p class="text-xs text-gray-400">{{ t('products.quickAddHint') }}</p>
+            <!-- What goes in the name: applied already, or offered when the user wrote their own. -->
+            <div :class="['flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm', nameFollows ? 'border-success-200 bg-success-50' : 'border-gray-200 bg-gray-50']" aria-live="polite">
+              <div class="min-w-0">
+                <p class="text-xs text-gray-500">{{ nameFollows ? t('products.quickAddName') : t('products.quickAddSuggested') }}</p>
+                <p class="break-words font-medium text-gray-900"><bdi>{{ nameFollows ? form.name : generatedName }}</bdi></p>
+              </div>
+              <button v-if="!nameFollows" type="button" class="btn-secondary btn-sm shrink-0" @click="useGeneratedName">{{ t('products.quickAddUseName') }}</button>
+            </div>
           </template>
-        </div>
+        </section>
 
         <!-- Variants (non-phone activities) -->
         <div v-if="showVariants" class="card space-y-4 p-6">
