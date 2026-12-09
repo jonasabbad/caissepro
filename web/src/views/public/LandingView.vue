@@ -36,7 +36,8 @@ watchEffect(() => (document.title = `${tr('app.name')} — ${tr('app.tagline')}`
     <div class="home-glow" aria-hidden="true" />
     <div class="home-grid" aria-hidden="true" />
 
-    <header class="relative z-10 mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:h-20 sm:px-6">
+    <!-- Above <main> (z-10): the language menu opens over it, and must receive the clicks. -->
+    <header class="relative z-20 mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:h-20 sm:px-6">
       <RouterLink to="/" class="flex items-center gap-2.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
         <span class="home-mark" aria-hidden="true">C</span>
         <span class="text-base font-semibold tracking-tight text-gray-900">{{ tr('app.name') }}</span>
