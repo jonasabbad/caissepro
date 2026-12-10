@@ -2,13 +2,16 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useQuery } from '@tanstack/vue-query';
-import { ClipboardDocumentIcon, Cog6ToothIcon, PrinterIcon, XMarkIcon } from '@heroicons/vue/24/outline';
+import { ClipboardDocumentIcon, Cog6ToothIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { settingsApi } from '@/api/misc';
 import { formatImei, soldUnitsApi } from '@/api/soldUnits';
 import { labelTemplatesApi } from '@/api/labelTemplates';
-import { deviceLabel, labelContext, normalizeLayout, printLabels } from '@/utils/labelRenderer';
+import { deviceLabel, labelContext, normalizeLayout } from '@/utils/labelRenderer';
 import { formatCurrency } from '@/utils/format';
 import LabelPreview from '@/components/ui/LabelPreview.vue';
+import LabelBitmapPreview from '@/components/printing/LabelBitmapPreview.vue';
+import LabelPrintButtons from '@/components/printing/LabelPrintButtons.vue';
+import { usePrinters } from '@/composables/usePrinters';
 import { conditionBadge } from '@/utils/soldUnitDisplay';
 
 /**
@@ -21,6 +24,9 @@ const { t } = useI18n();
 
 const { data: settings } = useQuery({ queryKey: ['tenant-settings'], queryFn: () => settingsApi.getTenantSettings(), staleTime: 300_000 });
 const ctx = computed(() => labelContext(settings.value));
+
+const { targetProfile } = usePrinters();
+const directProblem = ref('');
 
 const tpl = ref(null);
 const loadError = ref(false);
@@ -45,10 +51,10 @@ watch(
   () => props.isOpen,
   (o) => o && (copies.value = 1),
 );
-function print() {
-  if (!label.value) return;
+function labelGroups() {
+  if (!label.value) return [];
   const n = Math.max(1, Math.min(200, Math.floor(copies.value) || 1));
-  printLabels([{ layout: layout.value, labels: Array(n).fill(label.value) }], { title: t('soldUnits.printLabel') });
+  return [{ layout: layout.value, labels: Array(n).fill(label.value) }];
 }
 
 const code = computed(() => (props.unit ? soldUnitsApi.labelCode(props.unit) : ''));
@@ -94,9 +100,10 @@ async function copy() {
                 <Cog6ToothIcon class="h-4 w-4" /> {{ t('labelTemplates.editTemplate') }}
               </RouterLink>
             </div>
-            <LabelPreview v-if="label" :layout="layout" :labels="[label]" :fill="false" :title="t('labelTemplates.livePreview')" />
+            <LabelBitmapPreview v-if="label && targetProfile" :layout="layout" :label="label" :profile="targetProfile" @problem="directProblem = $event" />
+            <LabelPreview v-if="label && (!targetProfile || directProblem)" :class="targetProfile && 'mt-2'" :layout="layout" :labels="[label]" :fill="false" :title="t('labelTemplates.livePreview')" />
             <p v-else-if="loadError" class="text-sm text-danger-600">{{ t('common.genericError') }}</p>
-            <p v-else class="text-sm text-gray-500">{{ t('common.loading') }}</p>
+            <p v-else-if="!label" class="text-sm text-gray-500">{{ t('common.loading') }}</p>
             <p v-if="layout" class="mt-1 text-xs text-gray-500">
               {{ t('labelTemplates.usingTemplate', { size: $ltr(`${layout.width} × ${layout.height} mm`), paper: t(`labelTemplates.layout.paper_${layout.paper}`) }) }}
             </p>
@@ -111,7 +118,7 @@ async function copy() {
           <button class="btn-secondary inline-flex items-center gap-2" @click="copy">
             <ClipboardDocumentIcon class="h-5 w-5" /> {{ copied ? t('common.copied') : t('soldUnits.copyImei') }}
           </button>
-          <button class="btn-primary inline-flex items-center gap-2" :disabled="!label" @click="print"><PrinterIcon class="h-5 w-5" /> {{ t('soldUnits.printLabel') }}</button>
+          <LabelPrintButtons kind="device-labels" :groups="labelGroups" :label="t('soldUnits.printLabel')" :disabled="!label" :direct-blocked="!!directProblem" />
         </div>
       </div>
     </div>

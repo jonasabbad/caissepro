@@ -1,11 +1,16 @@
 import { docIntlLocale, i18n } from '@/i18n';
 import { barcodeSvg, formatBarcodeText } from '@/utils/barcode';
+import { browserCanvas, FONT, MONO, windowCell } from '@/printing/labelImage';
 import { escapeHtml, printHtmlDocument, truncate } from '@/utils/printFrame';
 
 /**
  * One renderer for every sticker: the Label Templates settings page previews with it and printing uses it, so the
  * saved template (size, margins, fonts, barcode, layout, roll or sheet) is exactly what comes out of the printer.
  * Products and phones use barcodes; QR codes are reserved for repair tracking.
+ *
+ * Product labels are laid out by the label printers' own engine (printing/labelImage): same size, margins, line breaks
+ * and bars on screen, in the print window and over Bluetooth, for every category. Phone labels keep their HTML page in
+ * the print window.
  */
 
 /** Layout of a template, with the server's defaults for anything missing (sizes in mm, fonts in pt). */
@@ -54,6 +59,8 @@ export function normalizeLayout(tpl = {}) {
   out.rows = Math.max(1, Math.round(out.rows));
   return out;
 }
+/** The part of a layout that describes the paper: shared by every category that does not have a label size of its own. */
+export const PAPER_KEYS = ['width', 'height', 'paddingX', 'paddingY', 'paper', 'columns', 'rows', 'gapX', 'gapY', 'sheetMarginX', 'sheetMarginY'];
 export const layoutKey = (l) => LAYOUT_KEYS.map((k) => l[k]).join('|');
 
 /** Page size and labels per page for a layout. */
@@ -64,7 +71,38 @@ export function pageOf(l) {
 
 const fmt = (n) => `${Math.round(n * 100) / 100}`;
 
+let ruler = null; // measures texts only
+const cellOf = (label, l) => windowCell((ruler ||= browserCanvas(1, 1).getContext('2d')), l, label);
+
+/** A label as a picture of its exact size: lines and bars are where the layout engine put them. */
+function labelSvg(label, l) {
+  const { width, height, texts, lines, code } = cellOf(label, l);
+  const text = (x) => {
+    // `textLength`: the printed line is as wide as it was measured, even when the printer's computer has other fonts.
+    const anchor = x.align === 'center' ? 'middle' : x.rtl ? 'end' : 'start';
+    return `<text x="${fmt(x.x)}" y="${fmt(x.y)}" font-size="${fmt(x.size)}" font-weight="${x.weight}" font-family="${escapeHtml(x.mono ? MONO : FONT)}" direction="${x.rtl ? 'rtl' : 'ltr'}" text-anchor="${anchor}" textLength="${fmt(x.width)}" lengthAdjust="spacingAndGlyphs">${escapeHtml(x.text)}</text>`;
+  };
+  let bars = '';
+  if (code) {
+    let x = code.left + (code.thin ? (code.width - code.bars.modules.length * code.dots) / 2 : Math.round((code.width - code.bars.modules.length * code.dots) / 2));
+    for (const run of code.bars.modules.match(/1+|0+/g)) {
+      const w = run.length * code.dots;
+      if (run[0] === '1') bars += `M${fmt(x)} ${code.y}h${fmt(w)}v${code.h}h${fmt(-w)}z`;
+      x += w;
+    }
+    bars = `<path d="${bars}" shape-rendering="crispEdges"/>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="display:block;width:100%;height:100%" fill="#000">${bars}${[...texts, ...lines].map(text).join('')}</svg>`;
+}
+
+/** The barcode is too long for this label: the print window prints it with bars scanners may not read. */
+export function barcodeTooLong(label, layout) {
+  const l = normalizeLayout(layout);
+  return !!cellOf(label, l).code?.thin;
+}
+
 function labelHtml(label, l) {
+  if (label.fit) return `<div class="lbl fit">${labelSvg(label, l)}</div>`;
   const sizeOf = (role) => (role === 'price' ? l.priceSize : role === 'details' || role === 'footer' ? Math.max(5, l.fontSize - 1.5) : l.fontSize);
   const lines = (label.lines || [])
     .filter((x) => x && x.text)
@@ -101,8 +139,10 @@ export function renderLabelsDocument(groups, { lang = i18n.global.locale.value, 
 .${name} .bars { height: ${fmt(l.barcodeHeight)}mm; }
 .${name} .digits { font-size: ${fmt(Math.max(5, l.fontSize - 1.5))}pt; }`);
     const labels = g.labels.length ? g.labels : [];
+    const drawn = new Map(); // copies of one label are drawn once
+    if (labels.some((x) => x.fit)) css.push(`.${name} .fit { padding: 0; }`);
     for (let i = 0; i < labels.length; i += page.perPage) {
-      const cells = labels.slice(i, i + page.perPage).map((x) => labelHtml(x, l));
+      const cells = labels.slice(i, i + page.perPage).map((x) => drawn.get(x) ?? drawn.set(x, labelHtml(x, l)).get(x));
       pages.push(`<section class="pg ${name}"><div class="grid">${cells.join('')}</div></section>`);
     }
   });
@@ -220,6 +260,7 @@ export function deviceLabel(unit, tpl, { storeName = '', printing = {} } = {}) {
       tpl.includePrice !== false && { role: 'price', text: price(unit.salePrice) },
     ],
     barcodeSvg: barcodeSvg(code),
+    barcodeValue: code, // label printers draw the bars themselves (src/printing)
     barcodeText: tpl.includeImei !== false ? code : '',
     footer: tpl.includeCompany ? storeName : '',
   };
@@ -232,7 +273,8 @@ export function productLabel(product, tpl, { storeName = '' } = {}) {
       tpl.includeName !== false && { role: 'name', text: product.name || '' },
       tpl.includePrice !== false && { role: 'price', text: price(product.retailPrice) },
     ],
-    barcodeSvg: barcodeSvg(product.barcode),
+    fit: true, // laid out by the shared engine in the print window too
+    barcodeValue: product.barcode || '',
     barcodeText: formatBarcodeText(product.barcode).replace(/[⁦-⁩]/g, ''),
     footer: tpl.includeCompany ? storeName : '',
   };

@@ -93,6 +93,8 @@ export default {
       macbook: "MacBook",
     },
     editTemplate: "تعديل القالب",
+    sharedLabel: "نفس ملصق الهواتف ({size})",
+    sharedLabelHint: "المقاس والهوامش والورق تتبع قالب الهواتف، مع نفس معايرة الطابعة. أزل العلامة لتعطي هذه الفئة مقاس ملصق خاصاً بها.",
     usingTemplate: "القالب: {size} · {paper}",
     layout: {
       title: "الحجم والتنسيق",

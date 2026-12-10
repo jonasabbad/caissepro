@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [vue()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: {
-    include: ['src/**/*.test.js'],
+    include: ['src/**/*.test.{js,ts}'],
     setupFiles: ['./test/setup.js'],
   },
 });

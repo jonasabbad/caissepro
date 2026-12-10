@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useQuery } from '@tanstack/vue-query';
@@ -57,6 +57,9 @@ import { useSidebar } from '@/composables/useSidebar';
 import { APP_CONFIG, Modules, Roles, SELLER_MODE_ROUTES } from '@/config/constants';
 import { can, NAV_MODULES } from '@/utils/permissions';
 import { hasManagerRole } from '@/utils/format';
+
+// Label printing progress, on every page (loaded apart: it is not needed to start).
+const PrintJobsDock = defineAsyncComponent(() => import('@/components/printing/PrintJobsDock.vue'));
 
 const { t } = useI18n();
 const route = useRoute();
@@ -332,6 +335,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
     </div>
 
     <div class="print:hidden"><KeyboardShortcuts /></div>
+    <PrintJobsDock />
 
     <BankTransferModal
       :show="showBankTransfer"

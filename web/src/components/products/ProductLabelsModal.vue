@@ -2,13 +2,16 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useQuery } from '@tanstack/vue-query';
-import { ClipboardDocumentIcon, Cog6ToothIcon, MinusIcon, PlusIcon, PrinterIcon, XMarkIcon } from '@heroicons/vue/24/outline';
+import { ClipboardDocumentIcon, Cog6ToothIcon, MinusIcon, PlusIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { settingsApi } from '@/api/misc';
-import { DEFAULT_PRODUCT_LABEL, labelTemplatesApi } from '@/api/labelTemplates';
+import { DEFAULT_PRODUCT_LABEL, labelTemplatesApi, NO_CATEGORY_KEY } from '@/api/labelTemplates';
 import { formatBarcodeText } from '@/utils/barcode';
-import { layoutKey, normalizeLayout, printLabels, productLabel, labelContext } from '@/utils/labelRenderer';
+import { barcodeTooLong, layoutKey, normalizeLayout, productLabel, labelContext } from '@/utils/labelRenderer';
 import BarcodeView from '@/components/ui/BarcodeView.vue';
 import LabelPreview from '@/components/ui/LabelPreview.vue';
+import LabelBitmapPreview from '@/components/printing/LabelBitmapPreview.vue';
+import LabelPrintButtons from '@/components/printing/LabelPrintButtons.vue';
+import { usePrinters } from '@/composables/usePrinters';
 
 /**
  * Product barcode stickers (name, selling price, barcode), for one product or a selection. Size, margins and
@@ -18,10 +21,13 @@ const props = defineProps({ isOpen: Boolean, products: { type: Array, default: (
 const emit = defineEmits(['close']);
 const { t } = useI18n();
 
+const { targetProfile } = usePrinters();
+const directProblem = ref('');
+
 const copies = ref({});
 const templates = ref({}); // categoryId -> template
 const loading = ref(false);
-const keyOf = (p) => p.categoryId || p.category?.id || '';
+const keyOf = (p) => p.categoryId || p.category?.id || NO_CATEGORY_KEY;
 
 watch(
   () => [props.isOpen, props.products],
@@ -31,7 +37,7 @@ watch(
     loading.value = true;
     try {
       const ids = [...new Set(props.products.map(keyOf))];
-      const entries = await Promise.all(ids.map(async (id) => [id, id ? await labelTemplatesApi.getByCategory(id).catch(() => ({ ...DEFAULT_PRODUCT_LABEL })) : { ...DEFAULT_PRODUCT_LABEL }]));
+      const entries = await Promise.all(ids.map(async (id) => [id, await labelTemplatesApi.getByCategory(id)]));
       templates.value = Object.fromEntries(entries);
     } finally {
       loading.value = false;
@@ -54,8 +60,10 @@ const sizeText = (p) => {
   return `${l.width} × ${l.height} mm`;
 };
 
+// A barcode needs a minimum width to be read: said here for every product chosen, not only the one shown.
+const tooLong = computed(() => (loading.value ? [] : props.products.filter((p) => p.barcode && copies.value[p.id] && barcodeTooLong(productLabel(p, tplOf(p), ctx.value), tplOf(p)))));
 const missing = computed(() => props.products.filter((p) => !p.barcode));
-function print() {
+function labelGroups() {
   // One print job; products whose category templates differ are grouped by layout.
   const groups = new Map();
   for (const p of props.products) {
@@ -67,7 +75,7 @@ function print() {
     const label = productLabel(p, tplOf(p), ctx.value);
     for (let i = 0; i < n; i++) groups.get(key).labels.push(label);
   }
-  if (groups.size) printLabels([...groups.values()], { title: t('products.labels.title') });
+  return [...groups.values()];
 }
 
 const copied = ref(false);
@@ -107,8 +115,9 @@ async function copyBarcode() {
                 <Cog6ToothIcon class="h-4 w-4" /> {{ t('labelTemplates.editTemplate') }}
               </RouterLink>
             </div>
-            <LabelPreview v-if="previewLabel && !loading" :layout="previewLayout" :labels="[previewLabel]" :fill="false" :title="t('products.labels.preview')" />
-            <p v-else class="text-sm text-gray-500">{{ t('common.loading') }}</p>
+            <LabelBitmapPreview v-if="previewLabel && !loading && targetProfile" :layout="previewLayout" :label="previewLabel" :profile="targetProfile" @problem="directProblem = $event" />
+            <LabelPreview v-if="previewLabel && !loading && (!targetProfile || directProblem)" :class="targetProfile && 'mt-2'" :layout="previewLayout" :labels="[previewLabel]" :fill="false" :title="t('products.labels.preview')" />
+            <p v-else-if="loading" class="text-sm text-gray-500">{{ t('common.loading') }}</p>
             <p v-if="previewLayout" class="mt-1 text-xs text-gray-500">
               {{ t('labelTemplates.usingTemplate', { size: $ltr(`${previewLayout.width} × ${previewLayout.height} mm`), paper: t(`labelTemplates.layout.paper_${previewLayout.paper}`) }) }}
             </p>
@@ -139,6 +148,7 @@ async function copyBarcode() {
               </div>
             </div>
           </div>
+          <p v-if="tooLong.length" class="rounded-lg border border-warning-200 bg-warning-50 p-3 text-sm text-warning-900" role="alert">{{ t('products.labels.tooLong', { names: tooLong.slice(0, 3).map((p) => p.name).join(', ') + (tooLong.length > 3 ? '…' : '') }) }}</p>
           <p v-if="missing.length" class="text-xs text-amber-700">{{ t('products.labels.missing', { n: missing.length }) }}</p>
         </div>
 
@@ -147,9 +157,7 @@ async function copyBarcode() {
             <ClipboardDocumentIcon class="h-5 w-5" /> {{ copied ? t('common.copied') : t('products.copyBarcode') }}
           </button>
           <span v-else class="text-sm text-gray-600">{{ t('products.labels.count', { n: totalLabels }) }}</span>
-          <button class="btn-primary inline-flex items-center gap-2" :disabled="!totalLabels || loading" @click="print">
-            <PrinterIcon class="h-5 w-5" /> {{ t('products.labels.print', { n: totalLabels }) }}
-          </button>
+          <LabelPrintButtons kind="product-labels" :groups="labelGroups" :label="t('products.labels.print', { n: totalLabels })" :title="t('products.labels.title')" :disabled="!totalLabels || loading" :direct-blocked="!!directProblem || !!tooLong.length" />
         </div>
       </div>
     </div>

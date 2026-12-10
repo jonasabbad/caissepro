@@ -12,8 +12,11 @@ import { labelTemplatesApi, SOLD_UNITS_KEY } from '@/api/labelTemplates';
 import { useActivity } from '@/composables/useActivity';
 import { useAuthStore } from '@/stores/auth';
 import Toast from '@/components/ui/Toast.vue';
-import { LABEL_PRESETS, labelContext, normalizeLayout, pageOf, printLabels, sampleLabel } from '@/utils/labelRenderer';
+import { LABEL_PRESETS, labelContext, normalizeLayout, pageOf, PAPER_KEYS, sampleLabel } from '@/utils/labelRenderer';
 import LabelPreview from '@/components/ui/LabelPreview.vue';
+import LabelBitmapPreview from '@/components/printing/LabelBitmapPreview.vue';
+import LabelPrintButtons from '@/components/printing/LabelPrintButtons.vue';
+import { usePrinters } from '@/composables/usePrinters';
 
 const { t } = useI18n();
 const auth = useAuthStore();
@@ -40,10 +43,20 @@ const loadingTpl = ref(false);
 const layout = ref(normalizeLayout({}));
 // What is saved on the server for the selected template; anything else is shown as unsaved.
 const savedConfig = ref('');
-const snapshot = () => JSON.stringify({ ...fields.value, ...layout.value });
+const snapshot = () => JSON.stringify(config());
+// Product categories use the label set up for phones, unless they get a size of their own.
+const sharedLabel = ref(null);
+const sizeMode = ref('shared');
+const sizeShared = computed(() => !isUnits.value && !!sharedLabel.value && sizeMode.value === 'shared');
+function setShared(on) {
+  sizeMode.value = on ? 'shared' : 'own';
+  if (on) layout.value = normalizeLayout({ ...layout.value, ...sharedLabel.value });
+}
 const dirty = computed(() => !!savedConfig.value && savedConfig.value !== snapshot());
 function applyTemplate(tpl, isDevice) {
   layout.value = normalizeLayout(tpl);
+  sharedLabel.value = tpl.sharedLabel || null;
+  sizeMode.value = tpl.sizeMode || 'shared';
   fields.value = {
     includeQr: tpl.includeQr ?? true,
     includeName: tpl.includeName ?? true,
@@ -226,7 +239,7 @@ async function applySelected() {
   if (!chosen.value.size) return fail(t('labelTemplates.selectAtLeastOne'));
   saving.value = true;
   try {
-    await Promise.all([...chosen.value].map((id) => labelTemplatesApi.save({ categoryId: id, ...config() })));
+    await Promise.all([...chosen.value].map((id) => labelTemplatesApi.save({ categoryId: id, ...configForOthers() })));
     ok(t('labelTemplates.savedToCategories', { count: chosen.value.size }));
     showApply.value = false;
     chosen.value = new Set();
@@ -239,10 +252,10 @@ async function applySelected() {
 async function applyAll() {
   saving.value = true;
   try {
-    const jobs = categories.value.map((c) => labelTemplatesApi.save({ categoryId: c.id, ...config() }));
-    if (isPhoneSeller.value) jobs.push(labelTemplatesApi.saveForSoldUnits(config()));
-    await Promise.all(jobs);
+    // Phones first: the other categories then follow the label just saved. Product settings are never written on them.
+    if (isUnits.value) await labelTemplatesApi.saveForSoldUnits(config());
     savedConfig.value = snapshot();
+    await Promise.all(categories.value.map((c) => labelTemplatesApi.save({ categoryId: c.id, ...configForOthers() })));
     ok(t('labelTemplates.savedToAll'));
     showApply.value = false;
   } catch {
@@ -268,7 +281,9 @@ const FIELDS = computed(() => [
   { key: 'includeCompany', label: t('labelTemplates.companyName') },
 ]);
 // What is saved: the include/hide switches plus the layout. The preview and printing read the same values.
-const config = () => ({ ...fields.value, ...layout.value });
+const config = () => ({ ...fields.value, ...layout.value, ...(isUnits.value ? {} : { sizeMode: sizeMode.value }) });
+/** For other categories: the phones' saved label is the shared one, anything else is a size of their own. */
+const configForOthers = () => ({ ...config(), sizeMode: isUnits.value ? (dirty.value || editingVariant.value ? 'own' : 'shared') : sizeMode.value });
 // The preview uses the shop name and brand display options exactly as stickers do.
 const { data: tenantSettings } = useQuery({ queryKey: ['tenant-settings'], queryFn: () => settingsApi.getTenantSettings(), staleTime: 300_000 });
 const stickerCtx = computed(() => labelContext(tenantSettings.value));
@@ -284,14 +299,19 @@ function applyPreset(key) {
   const p = LABEL_PRESETS.find((x) => x.key === key);
   if (!p) return;
   const { key: _k, ...values } = p;
+  sizeMode.value = 'own';
   layout.value = normalizeLayout({ ...layout.value, rows: 1, gapX: 2, gapY: 2, ...values });
 }
 // An emptied number field keeps the previous value instead of falling back to the default.
 const setLayout = (k, v) => {
   if (typeof v === 'number' && !Number.isFinite(v)) return;
+  if (PAPER_KEYS.includes(k)) sizeMode.value = 'own';
   layout.value = normalizeLayout({ ...layout.value, [k]: v });
 };
-const testPrint = () => printLabels([{ layout: layout.value, labels: Array(page.value.perPage).fill(sample.value) }], { title: t('labelTemplates.layout.testPrint') });
+const { targetProfile } = usePrinters();
+const directProblem = ref('');
+watch(targetProfile, () => (directProblem.value = ''));
+const testGroups = () => [{ layout: layout.value, labels: Array(page.value.perPage).fill(sample.value) }];
 const NUMBER_FIELDS = [
   ['width', 0.5], ['height', 0.5], ['paddingX', 0.5], ['paddingY', 0.5], ['fontSize', 0.5], ['priceSize', 0.5], ['lineSpacing', 0.05], ['barcodeHeight', 0.5],
 ];
@@ -508,9 +528,16 @@ watch(
               <h3 class="font-semibold text-gray-900">{{ t('labelTemplates.layout.title') }}</h3>
               <p class="text-xs text-gray-500">{{ t('labelTemplates.layout.hint') }}</p>
             </div>
+            <label v-if="!isUnits && sharedLabel" class="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-3">
+              <input type="checkbox" class="mt-0.5 rounded" :checked="sizeShared" data-testid="shared-label" @change="setShared($event.target.checked)" />
+              <span>
+                <span class="text-sm font-medium text-gray-900">{{ t('labelTemplates.sharedLabel', { size: $ltr(`${sharedLabel.width} × ${sharedLabel.height} mm`) }) }}</span>
+                <span class="block text-xs text-gray-500">{{ t('labelTemplates.sharedLabelHint') }}</span>
+              </span>
+            </label>
             <div>
               <label class="label" for="lt-preset">{{ t('labelTemplates.layout.preset') }}</label>
-              <select id="lt-preset" class="input" :value="presetKey" @change="applyPreset($event.target.value)">
+              <select id="lt-preset" class="input disabled:bg-gray-100 disabled:text-gray-500" :disabled="sizeShared" :value="presetKey" @change="applyPreset($event.target.value)">
                 <option v-for="p in LABEL_PRESETS" :key="p.key" :value="p.key">{{ t(`labelTemplates.layout.formats.${p.key}`) }}</option>
                 <option value="custom" disabled>{{ t('labelTemplates.layout.custom') }}</option>
               </select>
@@ -518,7 +545,7 @@ watch(
             <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div v-for="[k, step] in NUMBER_FIELDS" :key="k">
                 <label class="label text-xs" :for="`lt-${k}`">{{ t(`labelTemplates.layout.${k}`) }}</label>
-                <input :id="`lt-${k}`" type="number" :step="step" min="0" class="input py-1.5 text-sm" :value="layout[k]" @input="setLayout(k, $event.target.valueAsNumber)" />
+                <input :id="`lt-${k}`" type="number" :step="step" min="0" class="input disabled:bg-gray-100 disabled:text-gray-500 py-1.5 text-sm" :disabled="sizeShared && PAPER_KEYS.includes(k)" :value="layout[k]" @input="setLayout(k, $event.target.valueAsNumber)" />
               </div>
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -538,7 +565,7 @@ watch(
               </div>
               <div>
                 <label class="label text-xs" for="lt-paper">{{ t('labelTemplates.layout.paper') }}</label>
-                <select id="lt-paper" class="input py-1.5 text-sm" :value="layout.paper" @change="setLayout('paper', $event.target.value)">
+                <select id="lt-paper" class="input disabled:bg-gray-100 disabled:text-gray-500 py-1.5 text-sm" :disabled="sizeShared" :value="layout.paper" @change="setLayout('paper', $event.target.value)">
                   <option value="roll">{{ t('labelTemplates.layout.paper_roll') }}</option>
                   <option value="sheet">{{ t('labelTemplates.layout.paper_sheet') }}</option>
                 </select>
@@ -547,7 +574,7 @@ watch(
             <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div v-for="[k, step] in layout.paper === 'sheet' ? SHEET_FIELDS : ROLL_FIELDS" :key="k">
                 <label class="label text-xs" :for="`lt-${k}`">{{ t(`labelTemplates.layout.${k}`) }}</label>
-                <input :id="`lt-${k}`" type="number" :step="step" min="0" class="input py-1.5 text-sm" :value="layout[k]" @input="setLayout(k, $event.target.valueAsNumber)" />
+                <input :id="`lt-${k}`" type="number" :step="step" min="0" class="input disabled:bg-gray-100 disabled:text-gray-500 py-1.5 text-sm" :disabled="sizeShared" :value="layout[k]" @input="setLayout(k, $event.target.valueAsNumber)" />
               </div>
             </div>
           </div>
@@ -559,12 +586,13 @@ watch(
               <span>{{ t('labelTemplates.unsavedHint') }}</span>
               <button class="btn-primary btn-sm" :disabled="saving" @click="save">{{ creatingVariant ? t('labelTemplates.createVariant') : t('common.save') }}</button>
             </div>
-            <LabelPreview :layout="layout" :labels="[sample]" :max-height="layout.paper === 'sheet' ? 420 : 220" :title="t('labelTemplates.livePreview')" />
+            <LabelBitmapPreview v-if="targetProfile" :layout="layout" :label="sample" :profile="targetProfile" @problem="directProblem = $event" />
+            <LabelPreview v-if="!targetProfile || directProblem" :class="targetProfile && 'mt-2'" :layout="layout" :labels="[sample]" :max-height="layout.paper === 'sheet' ? 420 : 220" :title="t('labelTemplates.livePreview')" />
             <p v-if="isUnits" class="mt-2 text-xs text-gray-500">
               {{ t('labelTemplates.brandDisplayNote') }}
               <RouterLink :to="{ name: 'settings', query: { tab: 'printing' } }" class="font-medium text-primary-600 hover:underline">{{ t('labelTemplates.brandDisplayLink') }}</RouterLink>
             </p>
-            <button type="button" class="btn-secondary btn-sm mt-3" @click="testPrint">{{ t('labelTemplates.layout.testPrint') }}</button>
+            <LabelPrintButtons class="mt-3" kind="test" :groups="testGroups" :label="t('labelTemplates.layout.testPrint')" :title="t('labelTemplates.layout.testPrint')" :direct-blocked="!!directProblem" />
           </div>
         </template>
       </div>

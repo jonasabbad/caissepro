@@ -137,6 +137,7 @@ describe('label template layout', () => {
     expect(saved).toMatchObject({ width: 40, height: 30, columns: 2, gapX: 3, barcodeHeight: 40, paper: 'sheet', align: 'center', paddingX: 2 });
     expect((await api.get('/label-templates/sold-units/resolve?brand=Apple&deviceType=phone')).body.data.template).toMatchObject({ width: 40, columns: 2 });
     const product = (await api.get(`/label-templates/${await categoryId('coques-protections')}`)).body.data;
-    expect(product.template ?? product).toMatchObject({ width: 40, height: 25 });
+    // Products print on the same roll: they follow the label saved for phones.
+    expect(product.template ?? product).toMatchObject({ width: 40, height: 30, columns: 2, paper: 'sheet' });
   });
 });

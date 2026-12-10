@@ -1,9 +1,12 @@
+import { LAYOUT_DEFAULTS } from '@/utils/labelRenderer';
 import { http } from './http';
 
 // Label layouts per product category, plus one for phones (sold units).
 // Templates are cached in localStorage so printing still works offline.
 
 export const SOLD_UNITS_KEY = '__sold_units__';
+/** Products without a category: they follow the shop's label like any category. */
+export const NO_CATEGORY_KEY = '__products__';
 const CACHE_KEY = 'label_templates_cache';
 
 // Products and devices are identified by barcode only; QR codes are reserved for repair tracking.
@@ -57,7 +60,10 @@ async function fetchTemplate(key, defaults) {
     persist();
     return tpl;
   } catch {
-    return cache.get(key) || { categoryId: key, ...defaults };
+    // Offline: a category never opened here still uses the shop's label.
+    const phones = key === SOLD_UNITS_KEY ? null : cache.get(SOLD_UNITS_KEY);
+    const label = phones && !phones.isDefault ? Object.fromEntries(Object.keys(LAYOUT_DEFAULTS).map((k) => [k, phones[k]])) : {};
+    return cache.get(key) || { categoryId: key, ...defaults, ...label };
   }
 }
 
