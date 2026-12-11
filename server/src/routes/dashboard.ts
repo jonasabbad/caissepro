@@ -131,12 +131,22 @@ export default async function dashboardRoutes(app: FastifyInstance) {
       if (e) e.profit = r2(e.profit + num(r.totalProfit));
     }
     // Realized repairs, on the day they became income. `profit` is the business total (sales + repairs).
-    for (const r of (await repairsPnl(req.auth.tenantId, w.from, w.to, { storeId })).rows) {
+    const repairs = await repairsPnl(req.auth.tenantId, w.from, w.to, { storeId });
+    for (const r of repairs.rows) {
       const e = days.get(isoDay(r.repair.realizedAt!));
       if (!e) continue;
       e.repairRevenue = r2(e.repairRevenue + r.revenue);
       e.repairProfit = r2(e.repairProfit + r.profit);
       e.profit = r2(e.profit + r.profit);
+    }
+    // Repair refunds, on the day the money was given back.
+    for (const x of repairs.refundRows) {
+      const e = days.get(isoDay(x.refundedAt));
+      if (!e) continue;
+      const a = num(x.amount);
+      e.repairRevenue = r2(e.repairRevenue - a);
+      e.repairProfit = r2(e.repairProfit - a);
+      e.profit = r2(e.profit - a);
     }
     return ok({ trend: [...days.values()] });
   });

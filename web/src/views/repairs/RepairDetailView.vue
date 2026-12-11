@@ -9,6 +9,8 @@ import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   ArrowLeftIcon,
+  ArrowPathIcon,
+  ArrowUturnLeftIcon,
   ArrowTrendingUpIcon,
   BanknotesIcon,
   CheckCircleIcon,
@@ -30,6 +32,9 @@ import { productsApi } from '@/api/products';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
 import { printRepairLabel, repairReceiptProps, repairTrackingUrl } from '@/utils/repairPrint';
+import { can } from '@/utils/permissions';
+import { apiErrorMessage } from '@/api/http';
+import { canDeleteRepair, canReopenRepair, localDay, refundableAmount, refundReceiptProps } from '@/utils/repairRefund';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import Toast from '@/components/ui/Toast.vue';
 import ReceiptModal from '@/components/pos/ReceiptModal.vue';
@@ -186,7 +191,75 @@ const deleteMut = useMutation({
     queryClient.invalidateQueries({ queryKey: ['repairs'] });
     router.push('/app/repairs');
   },
-  onError: () => notify(t('repairs.deleteError'), 'error'),
+  // The server says why (paid → refund it; costs paid from the drawer → cancel it; no permission).
+  onError: (e) => notify(apiErrorMessage(e, t('repairs.deleteError')), 'error'),
+});
+const mayDelete = computed(() => can(auth.currentUser, 'repairs', 'delete'));
+const deletable = computed(() => canDeleteRepair(repair.value));
+
+// Refunds: money given back on a completed, paid repair. The repair and its payments stay as they were.
+const refundable = computed(() => refundableAmount(repair.value));
+const mayRefund = computed(() => can(auth.currentUser, 'refunds', 'create') && refundable.value > 0);
+const REFUND_BADGE = { partially_refunded: 'bg-amber-100 text-amber-700', refunded: 'bg-purple-100 text-purple-700' };
+const showRefund = ref(false);
+const refundForm = ref({});
+const refundError = ref('');
+const paidDay = computed(() => (repair.value?.realizedAt ? localDay(new Date(repair.value.realizedAt)) : undefined));
+function openRefund() {
+  // One requestId per opened form: sending it twice (double click, slow network) records one refund.
+  refundForm.value = { amount: refundable.value, reason: '', date: localDay(), method: 'cash', reference: '', requestId: crypto.randomUUID() };
+  refundError.value = '';
+  showRefund.value = true;
+}
+const refundMut = useMutation({
+  mutationFn: () => {
+    const f = refundForm.value;
+    return repairsApi.refund(id.value, { amount: f.amount, reason: f.reason.trim(), date: f.date, method: f.method, reference: f.reference.trim() || undefined, requestId: f.requestId });
+  },
+  onSuccess: (data) => {
+    refresh();
+    queryClient.invalidateQueries({ queryKey: ['refunds-summary'] });
+    queryClient.invalidateQueries({ queryKey: ['refunds-history'] });
+    showRefund.value = false;
+    notify(t('repairs.refund.recorded'));
+    if (data?.refund && data?.repair) printRefund(data.refund, data.repair);
+  },
+  onError: (e) => (refundError.value = apiErrorMessage(e, t('repairs.expenseError'))),
+});
+function submitRefund() {
+  const f = refundForm.value;
+  refundError.value = '';
+  if (!f.amount || f.amount <= 0) return (refundError.value = t('repairs.refund.errors.amount'));
+  if (f.amount > refundable.value + 0.001) return (refundError.value = t('repairs.refund.errors.tooHigh', { amount: formatCurrency(refundable.value) }));
+  if (!f.reason.trim()) return (refundError.value = t('repairs.refund.errors.reason'));
+  if (!f.date || f.date > localDay() || (paidDay.value && f.date < paidDay.value)) return (refundError.value = t('repairs.refund.errors.date'));
+  refundMut.mutate();
+}
+const refundTicket = ref(null);
+function printRefund(refund, r = repair.value) {
+  refundTicket.value = refundReceiptProps(r, refund, auth.storeName);
+}
+const personName = (u) => (u ? `${u.firstName} ${u.lastName || ''}`.trim() : '');
+
+// Reopening: the customer is back with the same problem → a new repair linked to this one.
+const mayReopen = computed(() => can(auth.currentUser, 'repairs', 'create') && canReopenRepair(repair.value));
+const showReopen = ref(false);
+const reopenForm = ref({ fixedPrice: 0, notes: '' });
+const reopenError = ref('');
+function openReopen() {
+  reopenForm.value = { fixedPrice: 0, notes: '' };
+  reopenError.value = '';
+  showReopen.value = true;
+}
+const reopenMut = useMutation({
+  mutationFn: () => repairsApi.reopen(id.value, { fixedPrice: Number(reopenForm.value.fixedPrice) || 0, notes: reopenForm.value.notes.trim() || undefined }),
+  onSuccess: (r) => {
+    refresh();
+    showReopen.value = false;
+    notify(t('repairs.reopen.done'));
+    router.push(`/app/repairs/${r.id}`);
+  },
+  onError: (e) => (reopenError.value = apiErrorMessage(e, t('repairs.expenseError'))),
 });
 
 // Inline edits
@@ -295,13 +368,24 @@ async function printLabel() {
               <span :class="['badge text-sm inline-flex items-center gap-1', STATUS[repair.status]?.cls]">
                 <component :is="STATUS[repair.status]?.icon" class="w-3.5 h-3.5" /> {{ t(`repairs.status.${repair.status}`) }}
               </span>
+              <span v-if="repair.refundStatus" :class="['badge text-sm', REFUND_BADGE[repair.refundStatus]]">{{ t(`repairs.refundStatus.${repair.refundStatus}`) }}</span>
             </div>
             <p class="text-sm text-gray-500">{{ repair.customer?.firstName }} {{ repair.customer?.lastName || '' }} · {{ formatWhen(repair.receivedAt) }}</p>
+            <p v-if="repair.reopenedFrom || repair.reopenedAs?.length" class="text-sm">
+              <RouterLink v-if="repair.reopenedFrom" :to="`/app/repairs/${repair.reopenedFrom.id}`" class="text-primary-600 hover:underline">{{ t('repairs.reopen.from', { number: repair.reopenedFrom.repairNumber }) }}</RouterLink>
+              <RouterLink v-for="x in repair.reopenedAs || []" :key="x.id" :to="`/app/repairs/${x.id}`" class="ms-2 text-primary-600 hover:underline">{{ t('repairs.reopen.as', { number: x.repairNumber }) }}</RouterLink>
+            </p>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button class="btn-secondary inline-flex items-center gap-2" @click="showTicket = true"><PrinterIcon class="w-4 h-4" /> {{ t('common.print') }}</button>
           <button class="btn-secondary inline-flex items-center gap-2" @click="printLabel"><QrCodeIcon class="w-4 h-4" /> {{ t('repairs.printLabel') }}</button>
+          <button v-if="mayRefund" type="button" class="btn-secondary inline-flex items-center gap-2 text-danger-700" @click="openRefund">
+            <ArrowUturnLeftIcon class="w-4 h-4" /> {{ t('repairs.refund.button') }}
+          </button>
+          <button v-if="mayReopen" type="button" class="btn-secondary inline-flex items-center gap-2" @click="openReopen">
+            <ArrowPathIcon class="w-4 h-4" /> {{ t('repairs.reopen.button') }}
+          </button>
           <RouterLink v-if="!closed" :to="`/app/repairs/${repair.id}/edit`" class="btn-secondary inline-flex items-center gap-2">
             <PencilSquareIcon class="w-4 h-4" /> {{ t('common.edit') }}
           </RouterLink>
@@ -407,6 +491,22 @@ async function printLabel() {
             </div>
           </div>
           <p v-else class="text-sm text-gray-400">{{ t('repairs.payment.none') }}</p>
+          <div v-if="repair.refunds?.length" class="mt-4 space-y-2">
+            <h3 class="text-sm font-semibold text-gray-900">{{ t('repairs.refund.history') }}</h3>
+            <div v-for="f in repair.refunds" :key="f.id" class="flex items-center justify-between gap-3 p-2.5 bg-danger-50 rounded-lg text-sm">
+              <div class="min-w-0">
+                <span class="font-mono text-xs text-gray-500">{{ f.refundNumber }}</span>
+                <span class="font-medium text-gray-900"> · {{ t(`repairs.payment.methods.${f.method}`) }}</span>
+                <span v-if="f.reference" class="text-xs text-gray-500"> · {{ f.reference }}</span>
+                <p class="truncate text-xs text-gray-600" :title="f.reason">{{ f.reason }}</p>
+                <p class="text-xs text-gray-500">{{ formatWhen(f.refundedAt) }}<template v-if="f.processedBy"> · {{ t('repairs.refund.by', { name: personName(f.processedBy) }) }}</template></p>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <span class="font-medium text-danger-700">{{ formatCurrency(f.amount, 'DH', '−') }}</span>
+                <button type="button" class="p-1.5 text-gray-500 hover:text-gray-900" :title="t('repairs.refund.print')" :aria-label="t('repairs.refund.print')" @click="printRefund(f)"><PrinterIcon class="w-4 h-4" /></button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div v-if="money" class="card p-5">
@@ -558,10 +658,11 @@ async function printLabel() {
         </div>
       </div>
 
-      <div class="flex justify-end">
-        <button class="btn-ghost text-danger-600 hover:bg-danger-50 inline-flex items-center gap-2" @click="confirmDelete = true">
+      <div v-if="mayDelete" class="flex justify-end">
+        <button v-if="deletable" class="btn-ghost text-danger-600 hover:bg-danger-50 inline-flex items-center gap-2" @click="confirmDelete = true">
           <TrashIcon class="w-4 h-4" /> {{ t('repairs.deleteRepair') }}
         </button>
+        <p v-else class="text-xs text-gray-500">{{ Number(repair.amountPaid) > 0 ? t('repairs.deletePaidHint') : t('repairs.deleteCashHint') }}</p>
       </div>
     </template>
 
@@ -692,6 +793,92 @@ async function printLabel() {
       </div>
     </Teleport>
 
+    <Teleport to="body">
+      <div v-if="showRefund" class="modal-overlay" @click.self="showRefund = false">
+        <div class="modal-content max-w-md">
+          <div class="modal-header"><h3 class="text-lg font-bold text-gray-900">{{ t('repairs.refund.title') }} · {{ repair?.repairNumber }}</h3></div>
+          <form @submit.prevent="submitRefund">
+            <div class="modal-body space-y-4">
+              <div v-if="refundError" class="bg-danger-50 border border-danger-200 rounded-lg p-3 text-sm text-danger-700" role="alert">{{ refundError }}</div>
+              <div class="bg-gray-50 rounded-lg p-3 text-sm space-y-1">
+                <div class="flex justify-between"><span class="text-gray-500">{{ t('repairs.refund.paid') }}</span><span>{{ formatCurrency(repair?.amountPaid) }}</span></div>
+                <div class="flex justify-between"><span class="text-gray-500">{{ t('repairs.refund.refunded') }}</span><span>{{ formatCurrency(repair?.amountRefunded || 0) }}</span></div>
+                <div class="flex justify-between font-semibold"><span>{{ t('repairs.refund.left') }}</span><span>{{ formatCurrency(refundable) }}</span></div>
+              </div>
+              <div>
+                <label class="label" for="rr-amount">{{ t('repairs.refund.amount') }}</label>
+                <div class="flex gap-2">
+                  <input id="rr-amount" v-model.number="refundForm.amount" type="number" step="0.01" min="0.01" :max="refundable" class="input text-lg font-bold" />
+                  <button type="button" class="btn-secondary" @click="refundForm.amount = refundable">{{ t('repairs.refund.full') }}</button>
+                </div>
+              </div>
+              <div>
+                <label class="label" for="rr-reason">{{ t('repairs.refund.reason') }} *</label>
+                <input id="rr-reason" v-model="refundForm.reason" type="text" maxlength="500" class="input" :placeholder="t('repairs.refund.reasonPlaceholder')" />
+              </div>
+              <div>
+                <label class="label" for="rr-date">{{ t('repairs.refund.date') }}</label>
+                <input id="rr-date" v-model="refundForm.date" type="date" class="input" :min="paidDay" :max="localDay()" />
+                <p class="mt-1 text-xs text-gray-500">{{ t('repairs.refund.dateHint') }}</p>
+              </div>
+              <div>
+                <label class="label">{{ t('repairs.refund.method') }}</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    v-for="m in PAY_METHODS"
+                    :key="m"
+                    type="button"
+                    :class="['p-2.5 rounded-lg border text-sm', refundForm.method === m ? 'border-black bg-gray-100 font-medium' : 'border-gray-200 hover:border-gray-300']"
+                    :aria-pressed="refundForm.method === m"
+                    @click="refundForm.method = m"
+                  >
+                    {{ t(`repairs.payment.methods.${m}`) }}
+                  </button>
+                </div>
+                <p class="mt-1 text-xs text-gray-500">{{ refundForm.method === 'cash' ? t('repairs.refund.cashHint') : t('repairs.refund.otherHint') }}</p>
+              </div>
+              <div v-if="refundForm.method !== 'cash'">
+                <label class="label" for="rr-ref">{{ t('repairs.refund.reference') }}</label>
+                <input id="rr-ref" v-model="refundForm.reference" type="text" maxlength="100" class="input" />
+              </div>
+              <p class="text-xs text-gray-500">{{ t('repairs.refund.keepsHistory') }}</p>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn-secondary" @click="showRefund = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn-danger" :disabled="refundMut.isPending.value">{{ refundMut.isPending.value ? t('common.saving') : t('repairs.refund.confirm') }}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div v-if="showReopen" class="modal-overlay" @click.self="showReopen = false">
+        <div class="modal-content max-w-md">
+          <div class="modal-header"><h3 class="text-lg font-bold text-gray-900">{{ t('repairs.reopen.title') }} · {{ repair?.repairNumber }}</h3></div>
+          <form @submit.prevent="reopenMut.mutate()">
+            <div class="modal-body space-y-4">
+              <div v-if="reopenError" class="bg-danger-50 border border-danger-200 rounded-lg p-3 text-sm text-danger-700" role="alert">{{ reopenError }}</div>
+              <p class="text-sm text-gray-600">{{ t('repairs.reopen.text') }}</p>
+              <div>
+                <label class="label" for="ro-price">{{ t('repairs.reopen.price') }}</label>
+                <input id="ro-price" v-model.number="reopenForm.fixedPrice" type="number" step="0.01" min="0" class="input" />
+                <p class="mt-1 text-xs text-gray-500">{{ t('repairs.reopen.priceHint') }}</p>
+              </div>
+              <div>
+                <label class="label" for="ro-notes">{{ t('repairs.reopen.notes') }}</label>
+                <textarea id="ro-notes" v-model="reopenForm.notes" rows="3" maxlength="2000" class="input" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn-secondary" @click="showReopen = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn-primary" :disabled="reopenMut.isPending.value">{{ reopenMut.isPending.value ? t('common.saving') : t('repairs.reopen.confirm') }}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
+
     <ConfirmModal
       :show="!!confirmExpense"
       :title="t('common.confirm')"
@@ -714,5 +901,6 @@ async function printLabel() {
     />
     <Toast :show="toast.show" :message="toast.message" :type="toast.type" @close="toast.show = false" />
     <ReceiptModal v-if="ticketProps" v-bind="ticketProps" :is-open="showTicket" @close="showTicket = false" />
+    <ReceiptModal v-if="refundTicket" v-bind="refundTicket" :is-open="!!refundTicket" @close="refundTicket = null" />
   </div>
 </template>

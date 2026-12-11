@@ -145,7 +145,7 @@ const donutOptions = computed(() => ({
 const donutSeries = computed(() => expenseRows.value.map((e) => e.amount));
 
 // ── Detailed records ──
-const TYPES = ['sale', 'return', 'exchange', 'write_off', 'repair', 'expense', 'purchase', 'supplier_return'];
+const TYPES = ['sale', 'return', 'exchange', 'write_off', 'repair', 'repair_refund', 'expense', 'purchase', 'supplier_return'];
 const search = ref('');
 const debounced = ref('');
 let timer;
@@ -173,6 +173,7 @@ const typeBadge = {
   exchange: 'bg-indigo-50 text-indigo-700',
   write_off: 'bg-orange-50 text-orange-700',
   repair: 'bg-purple-50 text-purple-700',
+  repair_refund: 'bg-rose-50 text-rose-700',
   expense: 'bg-danger-50 text-danger-700',
   purchase: 'bg-blue-50 text-blue-700',
   supplier_return: 'bg-blue-50 text-blue-700',

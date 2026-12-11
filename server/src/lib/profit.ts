@@ -67,9 +67,11 @@ export async function refreshRepairFinancials(tx: Tx, repairId: string) {
   const r = await tx.repair.findUniqueOrThrow({ where: { id: repairId } });
   const price = num(r.fixedPrice);
   const paid = num(r.amountPaid);
-  const paymentStatus = paid <= 0 ? 'unpaid' : price > 0 && paid >= price ? 'paid' : 'partial';
+  // A reopened repair redone free of charge (price 0) owes nothing: it is income (0) and its costs count once done.
+  const free = price <= 0 && !!r.reopenedFromId;
+  const paymentStatus = free ? 'paid' : paid <= 0 ? 'unpaid' : price > 0 && paid >= price ? 'paid' : 'partial';
   const done = r.status === 'completed' || r.status === 'delivered';
-  const realized = done && price > 0 && paymentStatus === 'paid';
+  const realized = done && (price > 0 || free) && paymentStatus === 'paid';
   await tx.repair.update({
     where: { id: r.id },
     data: { paymentStatus, realizedAt: realized ? (r.realizedAt ?? new Date()) : null },
@@ -83,7 +85,24 @@ export interface RepairFilters {
   paymentStatus?: string | null;
 }
 
-/** Realized repair income for a period (by realization date). */
+/**
+ * Money given back on repairs in a period (by refund date). A refund lowers repair revenue and profit of the day it is
+ * made; the repair keeps its revenue and costs on the day it became income, so nothing is counted twice.
+ */
+export async function repairRefundsIn(tenantId: string, from: Date, to: Date, f: RepairFilters = {}) {
+  return prisma.repairRefund.findMany({
+    where: {
+      tenantId,
+      refundedAt: { gte: from, lte: to },
+      ...(f.storeId && { storeId: f.storeId }),
+      ...((f.repairerId || f.status) && { repair: { ...(f.repairerId && { repairerId: f.repairerId }), ...(f.status && { status: f.status }) } }),
+    },
+    include: { repair: { select: { id: true, repairNumber: true, deviceDescription: true, repairerId: true, customerId: true } } },
+    orderBy: { refundedAt: 'asc' },
+  });
+}
+
+/** Realized repair income for a period (by realization date), less the repair refunds of the period. */
 export async function repairsPnl(tenantId: string, from: Date, to: Date, f: RepairFilters = {}) {
   const repairs = await prisma.repair.findMany({
     where: {
@@ -95,18 +114,25 @@ export async function repairsPnl(tenantId: string, from: Date, to: Date, f: Repa
     },
     include: { expenses: true },
   });
+  const refundRows = await repairRefundsIn(tenantId, from, to, f);
   const rows = repairs.map((r) => ({ repair: r, ...repairFinancials(r, r.expenses) }));
   const sum = (k: 'revenue' | 'partsCost' | 'laborCost' | 'otherCost' | 'profit' | 'capitalizedCost') => r2(rows.reduce((s, x) => s + x[k], 0));
+  const refunds = r2(refundRows.reduce((s, x) => s + num(x.amount), 0));
+  const revenue = r2(sum('revenue') - refunds);
   return {
     count: rows.length,
-    revenue: sum('revenue'),
+    grossRevenue: sum('revenue'),
+    refunds,
+    refundCount: refundRows.length,
+    revenue,
     partsCost: sum('partsCost'),
     laborCost: sum('laborCost'),
     otherCost: sum('otherCost'),
-    grossProfit: r2(sum('revenue') - sum('partsCost')),
-    profit: sum('profit'),
+    grossProfit: r2(revenue - sum('partsCost')),
+    profit: r2(sum('profit') - refunds),
     capitalizedCost: sum('capitalizedCost'),
     rows,
+    refundRows,
   };
 }
 
@@ -178,7 +204,7 @@ export async function businessPnl(tenantId: string, from: Date, to: Date, storeI
   const grossProfit = r2(revenue - cogs - repairCosts);
   const directExpenses = expenses.total;
   const netProfit = r2(grossProfit - directExpenses);
-  const { rows: _rows, ...repairTotals } = repairs;
+  const { rows: _rows, refundRows: _refundRows, ...repairTotals } = repairs;
   return {
     sales,
     repairs: repairTotals,

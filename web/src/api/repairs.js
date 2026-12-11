@@ -3,14 +3,14 @@ import { http } from './http';
 export const repairsApi = {
   async getAll(p = {}) {
     const { data } = await http.get('/repairs', {
-      params: { query: p.query || undefined, status: p.status || undefined, repairerId: p.repairerId || undefined, paymentStatus: p.paymentStatus || undefined, dateFrom: p.dateFrom || undefined, dateTo: p.dateTo || undefined },
+      params: { query: p.query || undefined, status: p.status || undefined, repairerId: p.repairerId || undefined, paymentStatus: p.paymentStatus || undefined, refundStatus: p.refundStatus || undefined, dateFrom: p.dateFrom || undefined, dateTo: p.dateTo || undefined },
     });
     return data.data.repairs;
   },
   /** One page of the list: { repairs, meta: { total, totalPages, activeCount, … } }. */
   async getPage(p = {}) {
     const { data } = await http.get('/repairs', {
-      params: { query: p.query || undefined, status: p.status || undefined, repairerId: p.repairerId || undefined, paymentStatus: p.paymentStatus || undefined, page: p.page || 1, limit: p.limit || 20 },
+      params: { query: p.query || undefined, status: p.status || undefined, repairerId: p.repairerId || undefined, paymentStatus: p.paymentStatus || undefined, refundStatus: p.refundStatus || undefined, page: p.page || 1, limit: p.limit || 20 },
     });
     return data.data;
   },
@@ -53,6 +53,16 @@ export const repairsApi = {
   /** Customer payment: { amount, method: cash|card|bank_transfer|check, reference? }. */
   async addPayment(id, payload) {
     const { data } = await http.post(`/repairs/${id}/payments`, payload);
+    return data.data.repair;
+  },
+  /** Money given back on a completed, paid repair: { amount, method, reference?, reason, date?, requestId }. */
+  async refund(id, payload) {
+    const { data } = await http.post(`/repairs/${id}/refunds`, payload);
+    return data.data;
+  },
+  /** New repair linked to this one, when the customer comes back with the same problem: { fixedPrice?, notes? }. */
+  async reopen(id, payload) {
+    const { data } = await http.post(`/repairs/${id}/reopen`, payload);
     return data.data.repair;
   },
 };

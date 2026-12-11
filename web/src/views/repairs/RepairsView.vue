@@ -31,6 +31,7 @@ const query = ref('');
 const status = ref('');
 const repairerId = ref('');
 const paymentStatus = ref('');
+const refundStatus = ref('');
 const { data: repairers } = useQuery({ queryKey: ['repairers-all'], queryFn: () => repairersApi.getAll() });
 // One page at a time; the search waits for a short pause in typing instead of asking the server at every key.
 const page = ref(1);
@@ -40,15 +41,16 @@ watch(query, (v) => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => (search.value = v.trim()), 300);
 });
-watch([search, status, repairerId, paymentStatus], () => (page.value = 1));
+watch([search, status, repairerId, paymentStatus, refundStatus], () => (page.value = 1));
 const { data: repairsPage, isLoading } = useQuery({
-  queryKey: ['repairs', search, status, repairerId, paymentStatus, page],
+  queryKey: ['repairs', search, status, repairerId, paymentStatus, refundStatus, page],
   queryFn: () =>
-    repairsApi.getPage({ query: search.value || undefined, status: status.value || undefined, repairerId: repairerId.value || undefined, paymentStatus: paymentStatus.value || undefined, page: page.value }),
+    repairsApi.getPage({ query: search.value || undefined, status: status.value || undefined, repairerId: repairerId.value || undefined, paymentStatus: paymentStatus.value || undefined, refundStatus: refundStatus.value || undefined, page: page.value }),
   placeholderData: (prev) => prev,
 });
 const repairs = computed(() => repairsPage.value?.repairs || []);
 const meta = computed(() => repairsPage.value?.meta || { total: 0, totalPages: 1, activeCount: 0 });
+const REFUND_BADGE = { partially_refunded: 'bg-amber-100 text-amber-700', refunded: 'bg-purple-100 text-purple-700' };
 const PAY_BADGE = { unpaid: 'bg-red-100 text-red-700', partial: 'bg-amber-100 text-amber-700', paid: 'bg-emerald-100 text-emerald-700' };
 
 const formatDay = (d) => new Date(d).toLocaleDateString(intlLocale(), { day: '2-digit', month: 'short', year: 'numeric' });
@@ -107,6 +109,10 @@ async function printLabel(r) {
           <option value="">{{ t('repairs.payment.allStatus') }}</option>
           <option v-for="p in ['unpaid', 'partial', 'paid']" :key="p" :value="p">{{ t(`repairs.payment.status.${p}`) }}</option>
         </select>
+        <select v-model="refundStatus" class="input sm:w-auto" :aria-label="t('repairs.allRefundStatus')">
+          <option value="">{{ t('repairs.allRefundStatus') }}</option>
+          <option v-for="p in ['partially_refunded', 'refunded']" :key="p" :value="p">{{ t(`repairs.refundStatus.${p}`) }}</option>
+        </select>
       </div>
     </div>
 
@@ -151,7 +157,7 @@ async function printLabel(r) {
                   <component :is="STATUS[r.status]?.icon" class="w-3.5 h-3.5" /> {{ t(`repairs.status.${r.status}`) }}
                 </span>
               </td>
-              <td class="px-4 py-3"><span :class="['px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap', PAY_BADGE[r.paymentStatus]]">{{ t(`repairs.payment.status.${r.paymentStatus}`) }}</span></td>
+              <td class="px-4 py-3"><span :class="['px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap', PAY_BADGE[r.paymentStatus]]">{{ t(`repairs.payment.status.${r.paymentStatus}`) }}</span><span v-if="r.refundStatus" :class="['ms-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap', REFUND_BADGE[r.refundStatus]]">{{ t(`repairs.refundStatus.${r.refundStatus}`) }}</span></td>
               <td class="px-4 py-3 text-end font-medium text-gray-900 whitespace-nowrap">{{ formatCurrency(r.fixedPrice) }}</td>
               <td v-if="money" :class="['px-4 py-3 text-end whitespace-nowrap', r.financials?.realized ? (r.financials.profit >= 0 ? 'text-success-700 font-medium' : 'text-danger-700 font-medium') : 'text-gray-400']">
                 {{ formatCurrency(r.financials?.profit ?? 0) }}

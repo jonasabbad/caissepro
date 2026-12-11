@@ -202,6 +202,9 @@ export function routePermission(method: string, url: string): { module: Module; 
   if (!module) return 'unknown';
   if (head === 'reports' && parts[1] === 'profit-loss') module = 'finance';
   if (head === 'checkout' && parts[1] === 'return') return { module: 'refunds', action: 'create' };
+  // Money given back on a repair is a refund, like a return at the till; reopening a repair opens a new one.
+  if (head === 'repairs' && parts[2] === 'refunds' && method.toUpperCase() === 'POST') return { module: 'refunds', action: 'create' };
+  if (head === 'repairs' && parts[2] === 'reopen' && method.toUpperCase() === 'POST') return { module: 'repairs', action: 'create' };
   if (head === 'checkout') return { module: 'pos', action: method === 'GET' ? 'view' : 'create' };
   // Correcting stock by hand is an inventory action, not a product edit.
   if (head === 'products' && parts[2] === 'adjust-stock') return { module: 'inventory', action: 'edit' };

@@ -56,6 +56,29 @@ so selling the device does not count those costs again. Legacy: repairs recorded
 had their costs added to the device's cost instead (`costsCapitalized`). A one-time data migration flags those repairs
 so their history is unchanged: they stay out of repair costs and repair profit, and the device's cost keeps them.
 
+**Repair refunds** (`RepairRefund`, number `RRF-…`). A completed or delivered repair that was paid can be refunded,
+in full or in part, from its page (permission: Refunds → create, the same as returns at the till). The refund needs
+an amount, a reason, a method and a date between the day the repair was realized and today.
+
+- The repair, its payments and its `realizedAt` are never changed. Its income stays on the day it was realized; the
+  refund is a separate line on its own date, which subtracts its amount from repair revenue and repair profit on that
+  day. The two days together show revenue 0, and the repair's costs stay a loss. Nothing is counted twice.
+- The repair keeps `amountRefunded` and `refundStatus` (`partially_refunded`, `refunded`). The total refunded can
+  never exceed what was paid: the repair row is locked (`SELECT … FOR UPDATE`) while the refund is checked and saved,
+  and each form sends a `requestId`, so a second click records nothing.
+- A cash refund leaves **today's** drawer (`return_refund` movement), even when the refund is dated earlier; a seller
+  follows the usual drawer limit (200 DH). Card, transfer and cheque refunds do not touch the drawer.
+- Where it shows: P&L summary (`refunds`) and its detail (`repair_refund` lines), dashboard KPIs and trend, the repairs
+  report (`grossRevenue`, `refunds`, net `revenue` and `profit`, per technician), the Refunds page (type `repair`), and
+  a printable refund receipt. Each refund records who processed it (`createdBy`).
+
+**Reopening.** When the customer comes back with the same problem, a finished repair can be reopened: this creates a
+new repair linked to it (`reopenedFromId`), for the same customer and device, free by default. A free reopened repair
+can be completed at price 0; its costs count on the day it is completed. The original repair is unchanged.
+
+**Deleting.** Only a repair with no money movement can be deleted: not paid (a paid one is refunded instead) and no
+cost paid from the drawer (that one is cancelled instead). The server refuses the others with a clear message.
+
 ## Whole business (dashboard "Gains réels", profit reports)
 
 | Figure | Definition |

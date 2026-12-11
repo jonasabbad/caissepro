@@ -38,11 +38,13 @@ const cards = computed(() => {
     {
       key: 'customer',
       icon: UserIcon,
-      value: s.customer.refunded,
+      // Repair refunds are money given back to customers too (no goods come back).
+      value: s.customer.refunded + (s.repairs?.refunded || 0),
       // Product exchanges are counted apart: their items' value went to the replacement, not back to the customer.
       hint: [
         t('refunds.cards.customerHint', { n: s.customer.count, items: s.customer.items, damaged: s.customer.damagedItems }),
         s.customer.exchanges ? t('refunds.cards.exchangesHint', { n: s.customer.exchanges, credit: money(s.customer.exchangeCredit) }) : '',
+        s.repairs?.count ? t('refunds.cards.repairsHint', { n: s.repairs.count, amount: money(s.repairs.refunded) }) : '',
       ]
         .filter(Boolean)
         .join(' · '),
@@ -59,7 +61,11 @@ const cards = computed(() => {
     { key: 'pending', icon: ClockIcon, value: s.pending.amount, hint: t('refunds.cards.pendingHint', { n: s.pending.count }), tone: s.pending.amount > 0 ? 'bg-danger-50 text-danger-600' : 'bg-gray-100 text-gray-500' },
   ];
 });
-const methodRows = computed(() => Object.entries(summary.value?.customer.byMethod || {}).filter(([, v]) => v));
+const methodRows = computed(() => {
+  const by = { ...(summary.value?.customer.byMethod || {}) };
+  for (const [m, v] of Object.entries(summary.value?.repairs?.byMethod || {})) by[m] = Math.round(((by[m] || 0) + v) * 100) / 100;
+  return Object.entries(by).filter(([, v]) => v);
+});
 
 // ── History ──
 const search = ref('');
@@ -88,9 +94,11 @@ const statusBadge = {
   pending: 'bg-danger-50 text-danger-700',
   cancelled: 'bg-gray-100 text-gray-500',
 };
-const typeBadge = { return: 'bg-amber-50 text-amber-700', exchange: 'bg-purple-50 text-purple-700', supplier_return: 'bg-blue-50 text-blue-700' };
-const open = (r) => router.push(r.exchange ? `/app/exchanges/${r.exchange.id}` : r.kind === 'customer' ? `/app/transactions/${r.id}` : `/app/refunds/supplier/${r.id}`);
-const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.type === 'order' ? `/app/supplier-orders/${s.id}` : `/app/supplier-invoices/${s.id}`);
+const typeBadge = { return: 'bg-amber-50 text-amber-700', exchange: 'bg-purple-50 text-purple-700', supplier_return: 'bg-blue-50 text-blue-700', repair: 'bg-rose-50 text-rose-700' };
+const open = (r) =>
+  router.push(r.type === 'repair' ? `/app/repairs/${r.source.id}` : r.exchange ? `/app/exchanges/${r.exchange.id}` : r.kind === 'customer' ? `/app/transactions/${r.id}` : `/app/refunds/supplier/${r.id}`);
+const sourceLink = (s) =>
+  s.type === 'sale' ? `/app/transactions/${s.id}` : s.type === 'repair' ? `/app/repairs/${s.id}` : s.type === 'order' ? `/app/supplier-orders/${s.id}` : `/app/supplier-invoices/${s.id}`;
 </script>
 
 <template>
@@ -173,6 +181,7 @@ const sourceLink = (s) => (s.type === 'sale' ? `/app/transactions/${s.id}` : s.t
             <option value="return">{{ t('refunds.types.return') }}</option>
             <option value="exchange">{{ t('refunds.types.exchange') }}</option>
             <option value="supplier">{{ t('refunds.types.supplier_return') }}</option>
+            <option value="repair">{{ t('refunds.types.repair') }}</option>
           </select>
           <select v-model="status" class="input sm:w-44" :aria-label="t('refunds.history.status')">
             <option value="">{{ t('refunds.history.allStatuses') }}</option>

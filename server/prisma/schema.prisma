@@ -604,14 +604,43 @@ model Repair {
   costsCapitalized      Boolean   @default(false)
   estimatedCompletionAt DateTime?
   trackingToken         String?   @unique // public status link encoded in the repair QR code
+  // Money given back after payment (RepairRefund rows). The payments above and realizedAt never change with it.
+  amountRefunded        Decimal   @default(0)
+  refundStatus          String? // null | partially_refunded | refunded
+  /// The repair this one reopens (the customer came back with the same problem).
+  reopenedFromId        String?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
   expenses RepairExpense[]
+  refunds  RepairRefund[]
 
   @@index([tenantId, realizedAt])
   @@index([soldUnitId])
+  @@index([reopenedFromId])
   @@index([tenantId])
+}
+
+/// Money given back to a customer on a completed and paid repair. Its cash leaves the drawer of the day it is made;
+/// it counts against repair revenue on `refundedAt`. `id` is the form's request id: a repeated submit is a no-op.
+model RepairRefund {
+  id           String   @id
+  tenantId     String
+  storeId      String?
+  repairId     String
+  repair       Repair   @relation(fields: [repairId], references: [id], onDelete: Restrict)
+  refundNumber String
+  amount       Decimal
+  method       String // cash | card | bank_transfer | check
+  reference    String?
+  reason       String   @db.Text
+  refundedAt   DateTime
+  createdBy    String?
+  createdAt    DateTime @default(now())
+
+  @@unique([tenantId, refundNumber])
+  @@index([tenantId, refundedAt])
+  @@index([repairId])
 }
 
 model RepairExpense {

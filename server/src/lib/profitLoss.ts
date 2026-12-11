@@ -161,8 +161,8 @@ export async function profitAndLoss(tenantId: string, from: Date, to: Date) {
   return {
     period: { from: day(from), to: day(to) },
     summary: {
-      grossSales: r2(pnl.sales.revenue + pnl.repairs.revenue),
-      refunds: pnl.sales.refunds,
+      grossSales: r2(pnl.sales.revenue + pnl.repairs.grossRevenue),
+      refunds: r2(pnl.sales.refunds + pnl.repairs.refunds), // returns of sales and repair refunds
       revenue: t.revenue, // net revenue
       costOfSales,
       cogs: t.cogs,
@@ -189,7 +189,7 @@ export async function profitAndLoss(tenantId: string, from: Date, to: Date) {
   };
 }
 
-export type PnlEntryType = 'sale' | 'return' | 'exchange' | 'write_off' | 'repair' | 'expense' | 'purchase' | 'supplier_return';
+export type PnlEntryType = 'sale' | 'return' | 'exchange' | 'write_off' | 'repair' | 'repair_refund' | 'expense' | 'purchase' | 'supplier_return';
 export interface PnlEntry {
   id: string;
   date: string;
@@ -358,6 +358,19 @@ export async function profitAndLossEntries(tenantId: string, from: Date, to: Dat
       expense: r.totalCost,
       stock: 0,
       profitImpact: r.profit,
+    })),
+    // Money given back on a repair, on the day it is given back (the repair keeps its own day).
+    ...repairs.refundRows.map((x) => ({
+      id: x.id,
+      date: x.refundedAt.toISOString(),
+      type: 'repair_refund' as const,
+      reference: x.refundNumber,
+      description: `${x.repair.repairNumber} · ${x.repair.deviceDescription} — ${x.reason}`,
+      category: 'repairs',
+      income: -num(x.amount),
+      expense: 0,
+      stock: 0,
+      profitImpact: -num(x.amount),
     })),
     ...expenses.map((e) => ({
       id: e.id,

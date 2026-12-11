@@ -9,7 +9,7 @@ import { customerStats } from './customers.js';
 import { supplierStats } from './suppliers.js';
 import { invoicedOrderIds } from '../lib/suppliers.js';
 import { revenueWhere } from './dashboard.js';
-import { businessPnl, repairFinancials, revenueWhereSql, salesPnl } from '../lib/profit.js';
+import { businessPnl, repairFinancials, repairRefundsIn, revenueWhereSql, salesPnl } from '../lib/profit.js';
 import { parseJson } from '../lib/serialize.js';
 import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory } from '../lib/lineCategory.js';
 import { describeSaleEntries, periodPurchases, profitAndLoss, profitAndLossEntries } from '../lib/profitLoss.js';
@@ -405,11 +405,15 @@ async function repairsReport(tenantId: string, p: Period, q: Record<string, stri
     }),
     prisma.repairer.findMany({ where: { tenantId }, select: { id: true, name: true } }),
   ]);
+  // Money given back on repairs in the period lowers that period's repair revenue and profit (counted once).
+  const refundRows = await repairRefundsIn(tenantId, p.from, p.to, { repairerId: filters.repairerId, status: filters.status });
+  const refunds = r2(refundRows.reduce((s, x) => s + num(x.amount), 0));
   const customerIds = [...new Set(received.map((r) => r.customerId).filter(Boolean))] as string[];
   const customers = new Map((await prisma.customer.findMany({ where: { id: { in: customerIds } } })).map((c) => [c.id, fullName(c)]));
   const tech = new Map(repairers.map((r) => [r.id, r.name]));
   const realized = realizedRows.map((r) => ({ r, f: repairFinancials(r, r.expenses) }));
-  const sum = (k: 'revenue' | 'partsCost' | 'laborCost' | 'otherCost' | 'profit') => r2(realized.reduce((s, x) => s + x.f[k], 0));
+  const gross = (k: 'revenue' | 'partsCost' | 'laborCost' | 'otherCost' | 'profit') => r2(realized.reduce((s, x) => s + x.f[k], 0));
+  const sum = (k: 'revenue' | 'partsCost' | 'laborCost' | 'otherCost' | 'profit') => (k === 'revenue' || k === 'profit' ? r2(gross(k) - refunds) : gross(k));
   const byTech = new Map<string, { repairerId: string | null; name: string; count: number; revenue: number; laborCost: number; profit: number }>();
   for (const { r, f } of realized) {
     const key = r.repairerId ?? 'none';
@@ -420,12 +424,22 @@ async function repairsReport(tenantId: string, p: Period, q: Record<string, stri
     e.profit = r2(e.profit + f.profit);
     byTech.set(key, e);
   }
+  for (const x of refundRows) {
+    const key = x.repair.repairerId ?? 'none';
+    const e = byTech.get(key) ?? { repairerId: x.repair.repairerId, name: x.repair.repairerId ? (tech.get(x.repair.repairerId) ?? '—') : 'Atelier', count: 0, revenue: 0, laborCost: 0, profit: 0 };
+    e.revenue = r2(e.revenue - num(x.amount));
+    e.profit = r2(e.profit - num(x.amount));
+    byTech.set(key, e);
+  }
   const pending = received.filter((r) => r.status !== 'cancelled' && !r.realizedAt);
   return {
     period: { from: p.fromStr, to: p.toStr },
     filters,
     summary: {
       realizedCount: realized.length,
+      grossRevenue: gross('revenue'),
+      refunds,
+      refundCount: refundRows.length,
       revenue: sum('revenue'),
       partsCost: sum('partsCost'),
       laborCost: sum('laborCost'),

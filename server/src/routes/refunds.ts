@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { repairRefundsIn } from '../lib/profit.js';
 import { prisma, Prisma } from '../lib/prisma.js';
 import { badRequest, forbidden } from '../lib/errors.js';
 import { num, parseJson, r2 } from '../lib/serialize.js';
@@ -44,14 +45,14 @@ export interface RefundRow {
   id: string;
   kind: 'customer' | 'supplier';
   /** A customer's goods coming back: a plain return (refunded) or the first half of a product exchange (swapped). */
-  type: 'return' | 'exchange' | 'supplier_return';
+  type: 'return' | 'exchange' | 'supplier_return' | 'repair';
   /** The exchange this return belongs to, and the replacement sale it paid for. */
   exchange: { id: string; number: string; saleId: string; saleNumber: string | null } | null;
   number: string;
   date: string;
   party: string | null;
   partyId: string | null;
-  source: { id: string; number: string; type: 'sale' | 'order' | 'invoice' } | null;
+  source: { id: string; number: string; type: 'sale' | 'order' | 'invoice' | 'repair' } | null;
   items: string;
   quantity: number;
   amount: number;
@@ -148,6 +149,35 @@ async function refundRows(tenantId: string, from: Date, to: Date, opts: { suppli
       damaged: 0,
     });
   }
+  // Money given back on repairs (the repair is the source; no goods come back).
+  if (!opts.supplierOrderId) {
+    const repairRefunds = await repairRefundsIn(tenantId, from, to);
+    const repairCustomers = new Map(
+      (await prisma.customer.findMany({ where: { tenantId, id: { in: repairRefunds.map((x) => x.repair.customerId).filter(Boolean) as string[] } }, select: { id: true, firstName: true, lastName: true } })).map((c) => [c.id, c]),
+    );
+    for (const x of repairRefunds) {
+      rows.push({
+        id: x.id,
+        kind: 'customer',
+        type: 'repair',
+        exchange: null,
+        number: x.refundNumber,
+        date: x.refundedAt.toISOString(),
+        party: fullName(x.repair.customerId ? repairCustomers.get(x.repair.customerId) : null),
+        partyId: x.repair.customerId,
+        source: { id: x.repair.id, number: x.repair.repairNumber, type: 'repair' },
+        items: x.repair.deviceDescription,
+        quantity: 0,
+        amount: r2(num(x.amount)),
+        refunded: r2(num(x.amount)),
+        outstanding: 0,
+        method: x.method,
+        status: 'refunded',
+        reason: x.reason,
+        damaged: 0,
+      });
+    }
+  }
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -229,10 +259,13 @@ export default async function refundRoutes(app: FastifyInstance) {
     managersOnly(req.auth);
     const tenantId = req.auth.tenantId;
     const { from, to } = period(req.query);
-    const [customer, open] = await Promise.all([
+    const [customer, open, repairRefunds] = await Promise.all([
       prisma.transaction.findMany({ where: { tenantId, type: 'return', status: { not: 'cancelled' }, createdAt: { gte: from, lte: to } }, include: { payments: true, items: true } }),
       prisma.supplierReturn.findMany({ where: { tenantId, status: { not: 'cancelled' } } }),
+      repairRefundsIn(tenantId, from, to),
     ]);
+    const repairByMethod: Record<string, number> = {};
+    for (const x of repairRefunds) repairByMethod[x.method] = r2((repairByMethod[x.method] ?? 0) + num(x.amount));
     const inPeriod = (d: Date | string) => {
       const x = new Date(d);
       return x >= from && x <= to;
@@ -267,6 +300,7 @@ export default async function refundRoutes(app: FastifyInstance) {
         items: customer.reduce((s, t) => s + t.items.reduce((a, i) => a + i.quantity, 0), 0),
         damagedItems: customer.reduce((s, t) => s + t.items.filter((i) => i.returnCondition === 'damaged').reduce((a, i) => a + i.quantity, 0), 0),
       },
+      repairs: { count: repairRefunds.length, refunded: r2(repairRefunds.reduce((s, x) => s + num(x.amount), 0)), byMethod: repairByMethod },
       supplier: {
         count: supplierInPeriod.length,
         value: r2(supplierInPeriod.reduce((s, r) => s + num(r.totalValue), 0)),
