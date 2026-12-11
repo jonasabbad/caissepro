@@ -20,7 +20,7 @@ import { supplierOrdersApi } from '@/api/supplierOrders';
 import { formatCurrency } from '@/utils/format';
 import { apiErrorMessage } from '@/api/http';
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner';
-import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, maxQuantity, searchProducts } from '@/utils/supplierOrderLines';
+import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, maxQuantity, orderLimitIssue, searchProducts } from '@/utils/supplierOrderLines';
 import SearchableSelect from '@/components/ui/SearchableSelect.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import DeviceUnitItemForm from '@/components/supplier-orders/DeviceUnitItemForm.vue';
@@ -49,6 +49,7 @@ const { data: products } = useQuery({ queryKey: ['products', 'order-picker'], qu
 const productList = computed(() => products.value?.products || []);
 const total = computed(() => Math.round(items.value.reduce((s, i) => s + lineTotal(i), 0) * 100) / 100);
 const allValid = computed(() => items.value.every(lineValid));
+const limitIssue = computed(() => orderLimitIssue(items.value));
 
 // ── Scan / search bar ──
 // A scan (reader or Enter) adds the product straight away; the same product again raises its quantity. An unknown
@@ -171,6 +172,7 @@ function submit() {
   if (!order.value.supplierId) return warn(t('suppliers.selectSupplierRequired'));
   if (items.value.length === 0) return warn(t('suppliers.addProductRequired'));
   if (!allValid.value) return warn(t('supplierOrders.scan.invalidLines'));
+  if (limitIssue.value) return warn(t(limitIssue.value.key, { max: limitIssue.value.max }));
   createOrder.mutate();
 }
 </script>
@@ -403,12 +405,13 @@ function submit() {
             <span class="text-xl font-bold text-gray-900">{{ formatCurrency(total) }}</span>
           </div>
           <p v-if="!allValid" class="text-xs text-danger-600">{{ t('supplierOrders.scan.invalidLines') }}</p>
+          <p v-if="limitIssue" class="text-xs text-danger-600">{{ t(limitIssue.key, { max: limitIssue.max }) }}</p>
         </div>
       </div>
 
       <div class="flex justify-end gap-3">
         <RouterLink to="/app/supplier-orders" class="btn-secondary">{{ t('common.cancel') }}</RouterLink>
-        <button type="button" class="btn-primary" :disabled="createOrder.isPending.value || items.length === 0 || !allValid" @click="submit">
+        <button type="button" class="btn-primary" :disabled="createOrder.isPending.value || items.length === 0 || !allValid || !!limitIssue" @click="submit">
           {{ createOrder.isPending.value ? t('common.creating') : t('supplierOrders.form.createOrder') }}
         </button>
       </div>

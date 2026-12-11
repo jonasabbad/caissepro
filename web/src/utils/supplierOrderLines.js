@@ -44,7 +44,29 @@ export function addProductLine(items, product, quantity = 1, prices = {}) {
 }
 
 /** Most a line can hold; the server refuses more (server/src/routes/supplierOrders.ts). More devices: several lines. */
-export const maxQuantity = (i) => (i.itemType === 'unit' ? 500 : 100000);
+export const maxQuantity = (i) => (i.itemType === 'unit' ? 100 : 10000);
+/** Most an order can hold, all lines together. */
+export const MAX_LINES = 100;
+export const MAX_DEVICES = 2000;
+
+/** What is too much in the order as a whole: { key, max } of the message to show, or null. */
+export function orderLimitIssue(items) {
+  if (items.length > MAX_LINES) return { key: 'supplierOrders.limits.lines', max: MAX_LINES };
+  const devices = items.reduce((n, i) => n + (i.itemType === 'unit' ? Number(i.quantityOrdered) || 0 : 0), 0);
+  return devices > MAX_DEVICES ? { key: 'supplierOrders.limits.devices', max: MAX_DEVICES } : null;
+}
+
+/** Device lines to show open when the order page opens: from the first one, up to `max` devices (a page with more fields than that is slow). */
+export function linesToOpen(items, max = 100) {
+  const open = [];
+  let shown = 0;
+  for (const i of items.filter((x) => x.itemType === 'unit')) {
+    shown += i.quantity;
+    if (open.length && shown > max) break;
+    open.push(i.id);
+  }
+  return open;
+}
 
 /** Whether a line can be ordered: a whole quantity from 1 up to the limit, and prices that are numbers of 0 or more. */
 export function lineValid(i) {

@@ -185,6 +185,16 @@ export default {
     receiving: 'Réception...',
     paymentHistory: 'Historique des paiements',
     converting: 'Ajout...',
+    progress: {
+      saving: 'Enregistrement des informations : ligne {n} sur {total}…',
+      adding: 'Ajout de {count} appareils au stock…',
+      hint: 'Gardez cette page ouverte. Les appareils sont ajoutés tous ensemble : en cas de problème, aucun ne l’est.',
+    },
+    limits: {
+      devicesPerLine: 'Maximum {max} appareils par ligne : répartissez-les sur plusieurs lignes.',
+      devices: 'Maximum {max} appareils par commande : répartissez-les sur plusieurs commandes.',
+      lines: 'Maximum {max} lignes par commande.',
+    },
     toast: {
       received: 'Réception enregistrée',
       receiveError: 'La réception a échoué',
@@ -220,7 +230,7 @@ export default {
       unitCost: 'Coût / unité',
       salePrice: 'Prix de vente',
       belowCost: 'Sous le coût',
-      invalidLines: 'Vérifiez les quantités (de 1 à 500 appareils ou 100 000 pièces par ligne) et les prix des lignes.',
+      invalidLines: 'Vérifiez les quantités (de 1 à 100 appareils ou 10 000 pièces par ligne) et les prix des lignes.',
       noBarcode: 'Sans code-barres',
     },
     units: {

@@ -185,6 +185,16 @@ export default {
     receiving: 'Receiving...',
     paymentHistory: 'Payment history',
     converting: 'Adding...',
+    progress: {
+      saving: 'Saving the details: line {n} of {total}…',
+      adding: 'Adding {count} devices to stock…',
+      hint: 'Keep this page open. The devices are added all together: if something goes wrong, none of them is.',
+    },
+    limits: {
+      devicesPerLine: 'At most {max} devices per line: split them over several lines.',
+      devices: 'At most {max} devices per order: split them over several orders.',
+      lines: 'At most {max} lines per order.',
+    },
     toast: {
       received: 'Receipt recorded',
       receiveError: 'Receiving failed',
@@ -220,7 +230,7 @@ export default {
       unitCost: 'Cost / unit',
       salePrice: 'Selling price',
       belowCost: 'Below cost',
-      invalidLines: 'Check the quantities (1 to 500 devices or 100,000 pieces per line) and the prices of the lines.',
+      invalidLines: 'Check the quantities (1 to 100 devices or 10,000 pieces per line) and the prices of the lines.',
       noBarcode: 'No barcode',
     },
     units: {

@@ -30,6 +30,7 @@ import { isValidImei } from '@/api/soldUnits';
 import { useAuthStore } from '@/stores/auth';
 import { apiErrorMessage } from '@/api/http';
 import { payBadge, statusInfo } from '@/utils/supplierOrderStatus';
+import { linesToOpen } from '@/utils/supplierOrderLines';
 import Toast from '@/components/ui/Toast.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 
@@ -105,26 +106,30 @@ watch(
   },
   { immediate: true },
 );
-// Opened from the new order screen: its devices are shown ready to fill in.
+// Opened from the new order screen: its devices are shown ready to fill in (the first lines of a large order).
 const autoOpened = ref(false);
 watch(
   order,
   (o) => {
     if (!o || autoOpened.value || !route.query.devices) return;
     autoOpened.value = true;
-    for (const item of o.items) if (item.itemType === 'unit') expanded.value[item.id] = true;
+    for (const id of linesToOpen(o.items)) expanded.value[id] = true;
   },
   { immediate: true },
 );
 const markDirty = (itemId) => (dirty.value[itemId] = true);
 
+/** How many devices of the order have each IMEI. */
+const imeiCounts = computed(() => {
+  const counts = new Map();
+  for (const rows of Object.values(unitRows.value)) for (const r of rows) if (r.imei.trim()) counts.set(r.imei.trim(), (counts.get(r.imei.trim()) || 0) + 1);
+  return counts;
+});
 /** What may be wrong with a device's IMEI: not 15 valid digits (phones only), or the same IMEI twice in the order. */
 function imeiIssue(item, idx) {
   const imei = (unitRows.value[item.id]?.[idx]?.imei || '').trim();
   if (!imei) return '';
-  let count = 0;
-  for (const rows of Object.values(unitRows.value)) count += rows.filter((r) => r.imei.trim() === imei).length;
-  if (count > 1) return t('supplierOrders.units.imeiTwice');
+  if (imeiCounts.value.get(imei) > 1) return t('supplierOrders.units.imeiTwice');
   if (isPhoneLike(item) && !isValidImei(imei)) return t('supplierOrders.units.imeiInvalid');
   return '';
 }
@@ -159,8 +164,12 @@ async function saveItem(itemId, { quiet = false } = {}) {
     savingItem.value = null;
   }
 }
-async function saveAll() {
-  for (const id of Object.keys(dirty.value)) if (dirty.value[id] && !(await saveItem(id, { quiet: true }))) return false;
+async function saveAll(onLine) {
+  const ids = Object.keys(dirty.value).filter((id) => dirty.value[id]);
+  for (const [i, id] of ids.entries()) {
+    onLine(i, ids.length);
+    if (!(await saveItem(id, { quiet: true }))) return false;
+  }
   return true;
 }
 /** A scan in an IMEI field (reader types the code + Enter) moves to the next device's IMEI. */
@@ -312,18 +321,29 @@ async function convertItemUnits(itemId) {
   if (!(await saveItem(itemId, { quiet: true }))) return (convertingItem.value = null);
   convertItem.mutate({ itemId, unitIndexes: indexes });
 }
+// What "Add all to stock" is doing: first the details typed are saved, line by line; then every device is added at once
+// (all of them or none, so there is no "half done" to show).
+const addingAll = ref(null); // { done, total } lines saved, then { devices }
 const convertAll = useMutation({
   mutationFn: async () => {
-    if (!(await saveAll())) throw new Error('save');
+    const devices = inventory.value.total - inventory.value.converted;
+    if (!(await saveAll((done, total) => (addingAll.value = { done, total })))) throw new Error('save');
+    addingAll.value = { devices };
     return supplierOrdersApi.convertAllUnits(orderId.value);
   },
+  onSettled: () => (addingAll.value = null),
   onSuccess: (res) => {
     refresh();
     queryClient.invalidateQueries({ queryKey: ['sold-units'] });
     notify(t('supplierOrders.toast.unitsAdded', { count: res.converted }));
   },
-  onError: (e) => e?.message !== 'save' && notify(apiErrorMessage(e, t('supplierOrders.toast.convertError')), 'error'),
+  onError: (e) => {
+    if (e?.message === 'save') return;
+    notify(apiErrorMessage(e, t('supplierOrders.toast.convertError')), 'error');
+    refresh(); // the connection may have dropped after the devices were added: show the order as it is now
+  },
 });
+const stockBusy = computed(() => convertAll.isPending.value || !!convertingItem.value || !!convertingUnit.value);
 
 // ── Delete (only an order nothing has happened to: no stock, payment or invoice; managers only) ──
 const canDelete = computed(() => !!order.value && hasManagerRole(auth.currentUser?.roles));
@@ -377,7 +397,7 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button v-if="canConvertAll" class="btn-success inline-flex items-center gap-2" :disabled="convertAll.isPending.value" @click="convertAll.mutate()">
+          <button v-if="canConvertAll" class="btn-success inline-flex items-center gap-2" :disabled="stockBusy" @click="convertAll.mutate()">
             <span v-if="convertAll.isPending.value" :class="spinner" />
             <ArchiveBoxArrowDownIcon v-else class="h-5 w-5" /> {{ t('supplierOrders.addAllToStock') }}
           </button>
@@ -408,6 +428,19 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
             <TrashIcon class="h-5 w-5" /> {{ t('supplierOrders.remove.action') }}
           </button>
         </div>
+      </div>
+
+      <div v-if="addingAll" class="card border-blue-200 bg-blue-50 p-4" role="status" aria-live="polite">
+        <p class="font-semibold text-blue-900">
+          {{ addingAll.devices ? t('supplierOrders.progress.adding', { count: addingAll.devices }) : t('supplierOrders.progress.saving', { n: addingAll.done + 1, total: addingAll.total }) }}
+        </p>
+        <div class="mt-2 h-2 overflow-hidden rounded-full bg-blue-100">
+          <div
+            :class="['h-full rounded-full bg-blue-600 transition-all motion-reduce:animate-none', addingAll.devices && 'animate-pulse']"
+            :style="{ width: addingAll.devices ? '100%' : `${Math.round((addingAll.done / addingAll.total) * 100)}%` }"
+          />
+        </div>
+        <p class="mt-2 text-sm text-blue-800">{{ t('supplierOrders.progress.hint') }}</p>
       </div>
 
       <!-- Left to pay: always paid from here, before or after the order's invoice -->
@@ -599,7 +632,7 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
                         <button
                           v-if="!u.addedToInventory && !isCancelled"
                           type="button"
-                          :disabled="convertingUnit === `${item.id}-${idx}`"
+                          :disabled="stockBusy"
                           class="btn-sm inline-flex items-center gap-1.5 rounded-lg border border-success-200 bg-success-50 text-success-700 transition-colors hover:bg-success-100 disabled:opacity-50"
                           @click.stop="convertUnit(item.id, idx)"
                         >
@@ -691,14 +724,14 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
                   <button
                     type="button"
                     class="btn-secondary btn-sm inline-flex items-center gap-1.5"
-                    :disabled="!dirty[item.id] || savingItem === item.id"
+                    :disabled="!dirty[item.id] || savingItem === item.id || stockBusy"
                     @click.stop="saveItem(item.id)"
                   >
                     <CheckIcon class="h-4 w-4" /> {{ savingItem === item.id ? t('supplierOrders.units.saving') : t('supplierOrders.units.save') }}
                   </button>
                   <button
                     type="button"
-                    :disabled="convertingItem === item.id"
+                    :disabled="stockBusy"
                     class="btn-success btn-sm inline-flex items-center gap-1.5"
                     @click.stop="convertItemUnits(item.id)"
                   >

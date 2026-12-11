@@ -1,4 +1,5 @@
-import { prisma, type Tx } from './prisma.js';
+import { randomUUID } from 'node:crypto';
+import { prisma, Prisma, type Tx } from './prisma.js';
 import { catalogFor } from './catalog.js';
 
 /**
@@ -162,6 +163,24 @@ export async function learnTac(tx: Tx, tenantId: string, unit: { imei?: string |
   const data = { brand: unit.brand.trim(), model: unit.model.trim(), deviceType: unit.deviceType ?? 'phone', source: 'own' };
   if (existing) await tx.tacModel.update({ where: { id: existing.id }, data: { ...data, seenCount: existing.seenCount + 1 } });
   else await tx.tacModel.create({ data: { ...data, tenantId, tac } });
+}
+
+/** learnTac for many devices: one entry per TAC (the last device's model), counted once per device, in one statement. */
+export async function learnTacs(tenantId: string, units: { imei?: string | null; brand: string; model: string; deviceType?: string | null }[]) {
+  const byTac = new Map<string, { brand: string; model: string; deviceType: string; n: number }>();
+  for (const u of units) {
+    if (!u.imei || !isValidImei(u.imei) || !u.brand.trim() || !u.model.trim()) continue;
+    const tac = tacOf(u.imei);
+    byTac.set(tac, { brand: u.brand.trim(), model: u.model.trim(), deviceType: u.deviceType ?? 'phone', n: (byTac.get(tac)?.n ?? 0) + 1 });
+  }
+  if (!byTac.size) return;
+  const now = new Date();
+  // Always in the same order, so two at once wait for each other instead of blocking each other.
+  const rows = [...byTac]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([tac, t]) => Prisma.sql`(${randomUUID()}, ${tenantId}, ${tac}, ${t.brand}, ${t.model}, ${t.deviceType}, 'own', ${t.n}, ${now}, ${now})`);
+  await prisma.$executeRaw`INSERT INTO \`TacModel\` (id, tenantId, tac, brand, model, deviceType, source, seenCount, updatedAt, createdAt) VALUES ${Prisma.join(rows)}
+    ON DUPLICATE KEY UPDATE brand = VALUES(brand), model = VALUES(model), deviceType = VALUES(deviceType), source = 'own', seenCount = seenCount + VALUES(seenCount), updatedAt = VALUES(updatedAt)`;
 }
 
 export interface TacRow {

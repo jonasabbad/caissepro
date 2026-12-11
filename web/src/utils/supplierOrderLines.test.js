@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, searchProducts } from './supplierOrderLines';
+import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, linesToOpen, orderLimitIssue, looksLikeCode, searchProducts } from './supplierOrderLines';
 
 const cable = { id: 'p1', name: 'Câble USB-C', sku: 'PRD-1', barcode: '6111234567890', costPrice: '12.50', retailPrice: '30.00' };
 const coque = { id: 'p2', name: 'Coque iPhone', sku: 'CQ-15', barcode: null, costPrice: '5', retailPrice: '0' };
@@ -54,7 +54,20 @@ describe('supplier order lines', () => {
 
 describe('size limits of a line (same as the server)', () => {
   const line = (itemType, quantityOrdered) => ({ itemType, quantityOrdered, unitCost: 1 });
-  it('500 devices, 100,000 pieces', () => {
-    expect([line('unit', 500), line('unit', 501), line('product', 100000), line('product', 100001)].map(lineValid)).toEqual([true, false, true, false]);
+  it('100 devices, 10,000 pieces', () => {
+    expect([line('unit', 100), line('unit', 101), line('product', 10000), line('product', 10001)].map(lineValid)).toEqual([true, false, true, false]);
+  });
+  it('100 lines and 2,000 devices per order', () => {
+    const lines = (n, ...l) => Array.from({ length: n }, () => line(...l));
+    expect(orderLimitIssue(lines(100, 'product', 10000))).toBeNull();
+    expect(orderLimitIssue(lines(101, 'product', 1))).toEqual({ key: 'supplierOrders.limits.lines', max: 100 });
+    expect(orderLimitIssue([...lines(20, 'unit', '100'), line('product', 5)])).toBeNull();
+    expect(orderLimitIssue([...lines(20, 'unit', 100), line('unit', 1)])).toEqual({ key: 'supplierOrders.limits.devices', max: 2000 });
+  });
+  it('a large order opens its first device lines only', () => {
+    const unit = (id, quantity) => ({ id, itemType: 'unit', quantity });
+    expect(linesToOpen([unit('a', 2), { id: 'p', itemType: 'product', quantity: 900 }, unit('b', 3)])).toEqual(['a', 'b']);
+    expect(linesToOpen([unit('a', 60), unit('b', 60), unit('c', 1)])).toEqual(['a']);
+    expect(linesToOpen([unit('a', 300), unit('b', 1)])).toEqual(['a']);
   });
 });

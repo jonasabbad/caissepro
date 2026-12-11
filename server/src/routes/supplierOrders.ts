@@ -2,17 +2,19 @@ import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { moveCaisse } from '../lib/caisse.js';
-import { prisma, Prisma, type Tx } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry, type Tx } from '../lib/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { isManager } from '../lib/auth.js';
 import { pageMeta, pageParams, qStr } from '../lib/pagination.js';
 import { makeRef } from '../lib/refs.js';
-import { moveStock } from '../lib/stock.js';
+import { lockProducts, moveStock, receiveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
-import { createUnit } from './soldUnits.js';
-import { canonicalName } from '../lib/deviceNames.js';
+import { bulkUpdate } from '../lib/bulkUpdate.js';
+import { assertImeisAddedOnce, createUnits } from './soldUnits.js';
+import { nameResolver } from '../lib/deviceNames.js';
+import { learnTacs } from '../lib/tac.js';
 import { removeUpload } from '../lib/uploads.js';
 import { lockInvoice, lockOrder, orderInvoices, orderMoney } from '../lib/orderMoney.js';
 
@@ -44,9 +46,10 @@ interface OrderPayment {
  * Size limits of an order. Every device of a line becomes an entry in memory and in the order, so a quantity without a
  * limit could stop the server for every shop. More devices of one model: several lines.
  */
-const MAX_DEVICES_PER_LINE = 500; // same as the list of IMEIs saved for a line
-const MAX_PIECES_PER_LINE = 100_000;
-const MAX_LINES = 200;
+const MAX_DEVICES_PER_LINE = 100;
+const MAX_DEVICES_PER_ORDER = 2_000;
+const MAX_PIECES_PER_LINE = 10_000;
+const MAX_LINES = 100;
 /** Lines saved before these limits can still be received, up to this many devices. */
 const MAX_DEVICES_RECEIVED_PER_LINE = 5_000;
 
@@ -104,19 +107,39 @@ function assertLineCount(body: unknown) {
   if (Array.isArray(items) && items.length > MAX_LINES) throw badRequest(`Maximum ${MAX_LINES} lignes par commande`);
 }
 
-/** Checked before a list is built with one entry per device ordered. */
-function assertDeviceCount(item: { quantityOrdered: number }) {
-  if (item.quantityOrdered > MAX_DEVICES_RECEIVED_PER_LINE)
-    throw badRequest(`Cette ligne compte ${item.quantityOrdered} appareils : c’est trop pour les ajouter au stock. Annulez la commande et recréez-la`);
+function assertDeviceTotal(items: ItemInput[]) {
+  if (items.reduce((n, i) => n + (i.itemType === 'unit' ? i.quantityOrdered : 0), 0) > MAX_DEVICES_PER_ORDER)
+    throw badRequest(`Maximum ${MAX_DEVICES_PER_ORDER} appareils par commande : répartissez-les sur plusieurs commandes`);
+}
+
+function assertReceivable(item: { quantityOrdered: number }, ok: boolean) {
+  if (!ok) throw badRequest(`Cette ligne compte ${item.quantityOrdered} appareils : c’est trop pour les ajouter au stock. Annulez la commande et recréez-la`);
+}
+
+/** What the column holding a line's devices can store (TEXT). */
+const MAX_DETAILS_BYTES = 65_535;
+const fits = (units: UnitDetail[], reserve = 0) => Buffer.byteLength(JSON.stringify(units)) + reserve <= MAX_DETAILS_BYTES;
+/** Room taken by the link to the device in stock, written when it is added. */
+const STOCK_LINK_BYTES = Buffer.byteLength(`,"soldUnitId":"${randomUUID()}"`);
+
+/**
+ * The devices of a line as stored. Lines made before the limits may be too long once every device has its link to the
+ * stock: those already in stock then keep only what identifies them here (all the rest is on the device itself).
+ */
+function detailsText(item: { quantityOrdered: number }, units: UnitDetail[]) {
+  if (fits(units)) return JSON.stringify(units);
+  const short = units.map((u) => (u.addedToInventory ? { imei: u.imei, serialNumber: u.serialNumber, addedToInventory: true, soldUnitId: u.soldUnitId } : u));
+  assertReceivable(item, fits(short));
+  return JSON.stringify(short);
 }
 
 const include = { items: true } as const;
 
 /** Device lines: a brand / model already known keeps its spelling (no duplicate model); a new one is added for next time. */
 async function withKnownNames<T extends { brand?: string | null; model?: string | null }>(tenantId: string, items: T[]) {
-  return Promise.all(
-    items.map(async (i) => (i.brand?.trim() && i.model?.trim() ? { ...i, ...(await canonicalName(prisma, tenantId, i.brand, i.model)) } : i)),
-  );
+  if (!items.some((i) => i.brand?.trim() && i.model?.trim())) return items;
+  const nameOf = await nameResolver(prisma, tenantId);
+  return items.map((i) => (i.brand?.trim() && i.model?.trim() ? { ...i, ...nameOf(i.brand, i.model) } : i));
 }
 
 async function loadOrder(tenantId: string, id: string, tx: Tx | typeof prisma = prisma) {
@@ -126,6 +149,38 @@ async function loadOrder(tenantId: string, id: string, tx: Tx | typeof prisma = 
 }
 
 type LoadedOrder = Awaited<ReturnType<typeof loadOrder>>;
+
+const changing = new Map<string, Promise<unknown>>(); // order id → the last change asked for
+/**
+ * Changes of one order wait here for each other, not inside the database: a click repeated ten times would otherwise
+ * hold ten connections, and every shop would wait for one. The order's lock still protects it from other processes.
+ */
+function inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const mine = (changing.get(id) ?? Promise.resolve()).then(work);
+  const done = mine.then(
+    () => undefined,
+    () => undefined,
+  );
+  changing.set(id, done);
+  void done.then(() => changing.get(id) === done && changing.delete(id));
+  return mine;
+}
+
+/**
+ * Changes an order in one transaction, all or nothing. The order (and the products given) are locked before anything
+ * is read: two changes at the same moment (a double click, two screens) are applied one after the other, the second
+ * one on what the first one left.
+ */
+async function changeOrder<T>(tenantId: string, id: string, change: (tx: Tx, order: LoadedOrder) => Promise<T>, productIds: string[] = []) {
+  if (!(await prisma.supplierOrder.count({ where: { id, tenantId } }))) throw notFound('Supplier order', id);
+  return inTurn(id, () =>
+    transactionWithRetry(async (tx) => {
+      await lockOrder(tx, id);
+      await lockProducts(tx, tenantId, productIds);
+      return change(tx, await loadOrder(tenantId, id, tx));
+    }),
+  );
+}
 
 /**
  * An order as the pages show it: its purchase invoice (one per order) and its money — total, paid, left to pay,
@@ -254,7 +309,7 @@ async function payOrder(tx: Tx, tenantId: string, orderId: string, amount: numbe
 
 /** received when every product line is fully received and every device has been added to stock. */
 async function refreshStatus(tx: Tx, orderId: string) {
-  const order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include });
+  const order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { items: { select: { quantityReceived: true, quantityOrdered: true } } } });
   if (order.status === 'draft' || order.status === 'cancelled') return;
   const done = order.items.every((i) => i.quantityReceived >= i.quantityOrdered);
   const any = order.items.some((i) => i.quantityReceived > 0);
@@ -317,6 +372,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   app.post('/supplier-orders', async (req: Req<z.infer<typeof orderSchema>>, reply) => {
     assertLineCount(req.body);
     const body = orderSchema.parse(req.body);
+    assertDeviceTotal(body.items);
     body.items = await withKnownNames(req.auth.tenantId, body.items);
     const supplier = await prisma.supplier.findFirst({ where: { id: body.supplierId, tenantId: req.auth.tenantId } });
     if (!supplier) throw notFound('Supplier', body.supplierId);
@@ -342,14 +398,14 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   });
 
   app.put('/supplier-orders/:id', async (req: Req<Partial<z.infer<typeof orderSchema>>, unknown, { id: string }>) => {
-    const order = await loadOrder(req.auth.tenantId, req.params.id);
     assertLineCount(req.body);
     const body = orderSchema.partial().parse(req.body);
-    if (body.items && order.status !== 'draft') throw badRequest('Seule une commande en brouillon peut être modifiée');
+    if (body.items) assertDeviceTotal(body.items);
     if (body.supplierId && !(await prisma.supplier.count({ where: { id: body.supplierId, tenantId: req.auth.tenantId } }))) throw notFound('Supplier', body.supplierId);
     if (body.items) body.items = await withKnownNames(req.auth.tenantId, body.items);
-    await prisma.$transaction(async (tx) => {
+    await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => {
       if (body.items) {
+        if (order.status !== 'draft') throw badRequest('Seule une commande en brouillon peut être modifiée');
         await tx.supplierOrderItem.deleteMany({ where: { supplierOrderId: order.id } });
         const total = r2(body.items.reduce((s, i) => s + i.quantityOrdered * i.unitCost, 0));
         await tx.supplierOrder.update({
@@ -368,22 +424,24 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
         });
       }
     });
-    return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
+    return ok({ order: await present(await loadOrder(req.auth.tenantId, req.params.id)) });
   });
 
   app.post('/supplier-orders/:id/submit', async (req: Req<unknown, unknown, { id: string }>) => {
-    const order = await loadOrder(req.auth.tenantId, req.params.id);
-    if (order.status !== 'draft') throw badRequest('Cette commande a déjà été soumise');
-    await prisma.supplierOrder.update({ where: { id: order.id }, data: { status: 'pending', orderedAt: new Date() } });
-    return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
+    await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => {
+      if (order.status !== 'draft') throw badRequest('Cette commande a déjà été soumise');
+      await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'pending', orderedAt: new Date() } });
+    });
+    return ok({ order: await present(await loadOrder(req.auth.tenantId, req.params.id)) });
   });
 
   app.post('/supplier-orders/:id/cancel', async (req: Req<unknown, unknown, { id: string }>) => {
-    const order = await loadOrder(req.auth.tenantId, req.params.id);
-    if (!['draft', 'pending'].includes(order.status)) throw badRequest('Seule une commande non réceptionnée peut être annulée');
-    if ((await orderInvoices(req.auth.tenantId, [order.id])).has(order.id)) throw badRequest('Annulez d’abord la facture de cette commande');
-    await prisma.supplierOrder.update({ where: { id: order.id }, data: { status: 'cancelled' } });
-    return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
+    await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => {
+      if (!['draft', 'pending'].includes(order.status)) throw badRequest('Seule une commande non réceptionnée peut être annulée');
+      if ((await orderInvoices(req.auth.tenantId, [order.id], tx)).has(order.id)) throw badRequest('Annulez d’abord la facture de cette commande');
+      await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'cancelled' } });
+    });
+    return ok({ order: await present(await loadOrder(req.auth.tenantId, req.params.id)) });
   });
 
   const receiveSchema = z.object({
@@ -392,36 +450,38 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Receiving product lines adds stock ("purchase" movement) and updates the product cost price. Each line is re-read
-   * inside the transaction and only updated if nobody received it meanwhile, so two receptions at once (a double
-   * click, two screens, Receive All) can never add the same pieces twice.
+   * Receiving product lines adds stock ("purchase" movement) and updates the product cost price. The order and its
+   * products are locked (see changeOrder), so two receptions at once (a double click, two screens, Receive All) can
+   * never add the same pieces twice. Every line is checked before anything is written.
    */
-  async function receiveLines(tx: Tx, req: Req, order: { id: string; orderNumber: string; storeId: string | null }, lines: { itemId: string; quantityReceived: number }[]) {
+  async function receiveLines(tx: Tx, req: Req, order: LoadedOrder, lines: { itemId: string; quantityReceived: number }[]) {
+    if (['draft', 'cancelled'].includes(order.status)) throw badRequest('Cette commande ne peut pas être réceptionnée');
+    const itemOf = new Map(order.items.map((i) => [i.id, i]));
+    const added = new Map<string, number>();
     for (const r of lines) {
-      const item = await tx.supplierOrderItem.findFirst({ where: { id: r.itemId, supplierOrderId: order.id } });
+      const item = itemOf.get(r.itemId);
       if (!item) throw notFound('Order item', r.itemId);
       if (item.itemType === 'unit') throw badRequest('Les appareils sont ajoutés au stock un par un');
-      const open = item.quantityOrdered - item.quantityReceived;
+      const open = item.quantityOrdered - item.quantityReceived - (added.get(item.id) ?? 0);
       if (r.quantityReceived > open) throw badRequest(`Quantité maximale pour « ${item.productName} » : ${open}`);
-      const done = await tx.supplierOrderItem.updateMany({ where: { id: item.id, quantityReceived: item.quantityReceived }, data: { quantityReceived: item.quantityReceived + r.quantityReceived } });
-      if (done.count !== 1) throw conflict('Réception déjà en cours, réessayez');
-      if (item.productId) {
-        // The line's purchase cost (and its selling price, when one was given) become the product's prices.
-        const sale = item.defaultSalePrice != null && num(item.defaultSalePrice) > 0 ? { retailPrice: item.defaultSalePrice } : {};
-        await tx.product.update({ where: { id: item.productId }, data: { costPrice: item.unitCost, ...sale } });
-        await moveStock(tx, {
-          tenantId: req.auth.tenantId,
-          productId: item.productId,
-          delta: r.quantityReceived,
-          type: 'purchase',
-          reference: order.orderNumber,
-          notes: 'Stock received from supplier',
-          storeId: order.storeId,
-          userId: req.auth.userId,
-        });
-      }
+      added.set(item.id, (added.get(item.id) ?? 0) + r.quantityReceived);
     }
+    await bulkUpdate(tx, 'SupplierOrderItem', [...added].map(([id, n]) => ({ id, set: { quantityReceived: itemOf.get(id)!.quantityReceived + n } })));
+    await receiveStock(
+      tx,
+      req.auth.tenantId,
+      lines.flatMap((r) => {
+        const item = itemOf.get(r.itemId)!;
+        // The line's purchase cost (and its selling price, when one was given) become the product's prices.
+        const retailPrice = num(item.defaultSalePrice) > 0 ? item.defaultSalePrice : null;
+        return item.productId ? [{ productId: item.productId, quantity: r.quantityReceived, costPrice: item.unitCost, retailPrice }] : [];
+      }),
+      { reference: order.orderNumber, notes: 'Stock received from supplier', storeId: order.storeId, userId: req.auth.userId },
+    );
+    await refreshStatus(tx, order.id);
   }
+  const productsOf = (order: LoadedOrder, itemIds = order.items.map((i) => i.id)) =>
+    order.items.flatMap((i) => (i.productId && itemIds.includes(i.id) ? [i.productId] : []));
 
   /**
    * Receive All: receives everything still open on the given orders (all orders when none are given). Only submitted
@@ -449,10 +509,8 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
         continue;
       }
       try {
-        await prisma.$transaction(async (tx) => {
-          await receiveLines(tx, req, order, open.map((i) => ({ itemId: i.id, quantityReceived: i.quantityOrdered - i.quantityReceived })));
-          await refreshStatus(tx, order.id);
-        });
+        const lines = open.map((i) => ({ itemId: i.id, quantityReceived: i.quantityOrdered - i.quantityReceived }));
+        await changeOrder(req.auth.tenantId, order.id, (tx, now) => receiveLines(tx, req, now, lines), productsOf(order));
         received.push(order.orderNumber);
       } catch (e) {
         // Usually received meanwhile (another click or screen). Nothing was applied for this order either way.
@@ -466,12 +524,15 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   app.post('/supplier-orders/:id/receive', async (req: Req<z.infer<typeof receiveSchema>, unknown, { id: string }>) => {
     const body = receiveSchema.parse(req.body);
     const order = await loadOrder(req.auth.tenantId, req.params.id);
-    if (['draft', 'cancelled'].includes(order.status)) throw badRequest("Cette commande ne peut pas être réceptionnée");
-    await prisma.$transaction(async (tx) => {
-      await receiveLines(tx, req, order, body.items);
-      if (body.paymentAmount) await payOrder(tx, req.auth.tenantId, order.id, body.paymentAmount, { id: req.auth.userId, name: userName(req) });
-      await refreshStatus(tx, order.id);
-    });
+    await changeOrder(
+      req.auth.tenantId,
+      order.id,
+      async (tx, now) => {
+        await receiveLines(tx, req, now, body.items);
+        if (body.paymentAmount) await payOrder(tx, req.auth.tenantId, order.id, body.paymentAmount, { id: req.auth.userId, name: userName(req) });
+      },
+      productsOf(order, body.items.map((i) => i.itemId)),
+    );
     return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
   });
 
@@ -507,16 +568,19 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
    */
   app.patch('/supplier-orders/:id/items/:itemId/units', async (req: Req<{ units: unknown[] }, unknown, { id: string; itemId: string }>) => {
     const input = z.object({ units: z.array(unitSchema).max(500) }).parse(req.body ?? {}).units;
-    const order = await loadOrder(req.auth.tenantId, req.params.id);
-    if (order.status === 'cancelled') throw badRequest('Commande annulée');
-    const item = order.items.find((i) => i.id === req.params.itemId);
-    if (!item || item.itemType !== 'unit') throw notFound('Order item', req.params.itemId);
-    const current = parseJson<UnitDetail[]>(item.unitDetails, []);
-    const units: UnitDetail[] = input.slice(0, item.quantityOrdered).map((u, i) =>
-      current[i]?.addedToInventory ? current[i] : { ...u, addedToInventory: false },
-    );
-    await assertImeisFree(req.auth.tenantId, order, item.id, units);
-    await prisma.supplierOrderItem.update({ where: { id: item.id }, data: { unitDetails: JSON.stringify(units) } });
+    await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => {
+      if (order.status === 'cancelled') throw badRequest('Commande annulée');
+      const item = order.items.find((i) => i.id === req.params.itemId);
+      if (!item || item.itemType !== 'unit') throw notFound('Order item', req.params.itemId);
+      const current = parseJson<UnitDetail[]>(item.unitDetails, []);
+      // Devices already in stock stay as they are, also when the list sent is shorter.
+      const length = Math.max(Math.min(input.length, item.quantityOrdered), ...current.map((d, i) => (d.addedToInventory ? i + 1 : 0)));
+      const units = Array.from({ length }, (_, i): UnitDetail => (current[i]?.addedToInventory ? current[i] : { ...input[i], addedToInventory: false }));
+      const reserve = item.quantityOrdered <= MAX_DEVICES_PER_LINE ? item.quantityOrdered * STOCK_LINK_BYTES : 0;
+      if (!fits(units, reserve)) throw badRequest('Trop de texte pour les appareils de cette ligne : raccourcissez les notes');
+      await assertImeisFree(req.auth.tenantId, order, item.id, units, tx);
+      await tx.supplierOrderItem.update({ where: { id: item.id }, data: { unitDetails: JSON.stringify(units) } });
+    });
     return ok({ updated: true });
   });
 
@@ -536,74 +600,94 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     if (clash) throw conflict(`L’IMEI ${clash.imei} existe déjà (${clash.brand} ${clash.model})`);
   }
 
-  /** Turns ordered devices into phones in stock (sold units), one per index. */
-  async function convertUnits(tx: Tx, req: Req, orderId: string, itemId: string, indexes: number[]) {
-    const order = await loadOrder(req.auth.tenantId, orderId, tx);
-    if (order.status === 'cancelled') throw badRequest('Commande annulée');
-    if (order.status === 'draft') await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'pending' } });
-    const item = order.items.find((i) => i.id === itemId);
-    if (!item || item.itemType !== 'unit') throw notFound('Order item', itemId);
-    assertDeviceCount(item);
-    const details = parseJson<UnitDetail[]>(item.unitDetails, []);
-    while (details.length < item.quantityOrdered) details.push({});
-    let converted = 0;
-    for (const idx of indexes) {
-      const d = details[idx];
-      if (!d || d.addedToInventory) continue;
-      if (d.imei && (await tx.soldUnit.findFirst({ where: { tenantId: req.auth.tenantId, imei: d.imei }, select: { id: true } })))
-        throw conflict(`L’IMEI ${d.imei} existe déjà en stock`);
-      const purchase = d.purchasePrice ?? num(item.unitCost);
-      const sale = d.salePrice ?? (item.defaultSalePrice != null ? num(item.defaultSalePrice) : purchase);
-      const unit = await createUnit(
+  /**
+   * Turns ordered devices into phones in stock (sold units): those of `pick`, for each line, that are not yet; all of
+   * them or none. Rows are written many at a time, never one by one, so the largest order is added in one short
+   * transaction. The order is locked (see changeOrder): a repeated click finds nothing left to add.
+   */
+  async function addToStock(req: Req, orderId: string, pick: (order: LoadedOrder) => { item: LoadedOrder['items'][number]; indexes?: number[] }[]) {
+    const tenantId = req.auth.tenantId;
+    const units = await changeOrder(tenantId, orderId, async (tx, order) => {
+      if (order.status === 'cancelled') throw badRequest('Commande annulée');
+      const lines = pick(order).map(({ item, indexes }) => {
+        assertReceivable(item, item.quantityOrdered <= MAX_DEVICES_RECEIVED_PER_LINE); // before a list this long is built
+        const details = parseJson<UnitDetail[]>(item.unitDetails, []);
+        while (details.length < item.quantityOrdered) details.push({});
+        const open = [...new Set(indexes ?? details.keys())].filter((i) => details[i] && !details[i].addedToInventory);
+        return { item, details, open };
+      });
+      const todo = lines.flatMap(({ item, details, open }) => open.map((i) => ({ item, d: details[i] })));
+      if (order.status === 'draft') await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'pending' } });
+
+      const imeis = todo.flatMap(({ d }) => (d.imei ? [d.imei] : []));
+      const seen = new Set<string>();
+      for (const imei of imeis) {
+        if (seen.has(imei)) throw conflict(`L’IMEI ${imei} est saisi deux fois dans cette commande`);
+        seen.add(imei);
+      }
+      const taken = imeis.length ? await tx.soldUnit.findFirst({ where: { tenantId, imei: { in: imeis } }, select: { imei: true } }) : null;
+      if (taken) throw conflict(`L’IMEI ${taken.imei} existe déjà en stock`);
+
+      const created = await createUnits(
         tx,
-        { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId: order.storeId },
-        {
-          deviceType: (item.deviceType as any) || 'phone',
-          brand: item.brand || item.productName,
-          model: item.deviceModel || item.productName,
-          storage: d.storage,
-          color: d.color,
-          condition: d.condition || 'grade_a',
-          imei: d.imei || null,
-          serialNumber: d.serialNumber || null,
-          batteryHealth: d.batteryHealth ?? null,
-          chargeCycles: d.chargeCycles ?? null,
-          purchasePrice: purchase,
-          salePrice: sale,
-          notes: d.notes,
-          supplierId: order.supplierId,
-          supplierOrderId: order.id,
-        },
+        { tenantId, userId: req.auth.userId, storeId: order.storeId },
+        todo.map(({ item, d }) => {
+          const purchase = d.purchasePrice ?? num(item.unitCost);
+          return {
+            deviceType: (item.deviceType as any) || 'phone',
+            brand: item.brand || item.productName,
+            model: item.deviceModel || item.productName,
+            storage: d.storage,
+            color: d.color,
+            condition: d.condition || 'grade_a',
+            imei: d.imei || null,
+            serialNumber: d.serialNumber || null,
+            batteryHealth: d.batteryHealth ?? null,
+            chargeCycles: d.chargeCycles ?? null,
+            purchasePrice: purchase,
+            salePrice: d.salePrice ?? (item.defaultSalePrice != null ? num(item.defaultSalePrice) : purchase),
+            notes: d.notes,
+            supplierId: order.supplierId,
+            supplierOrderId: order.id,
+          };
+        }),
       );
-      details[idx] = { ...d, addedToInventory: true, soldUnitId: unit.id };
-      converted++;
-    }
-    const received = details.filter((d) => d.addedToInventory).length;
-    await tx.supplierOrderItem.update({ where: { id: item.id }, data: { unitDetails: JSON.stringify(details), quantityReceived: received } });
-    await refreshStatus(tx, order.id);
-    return converted;
+      let n = 0;
+      const changed = lines.filter((l) => l.open.length).map(({ item, details, open }) => {
+        for (const i of open) details[i] = { ...details[i], addedToInventory: true, soldUnitId: created[n++].id };
+        return { id: item.id, set: { unitDetails: detailsText(item, details), quantityReceived: details.filter((d) => d.addedToInventory).length } };
+      });
+      await bulkUpdate(tx, 'SupplierOrderItem', changed);
+      await refreshStatus(tx, order.id);
+      await assertImeisAddedOnce(tx, tenantId, imeis);
+      return created;
+    });
+    // Only helps to fill in the next devices: never a reason to refuse these.
+    await learnTacs(tenantId, units).catch((err) => req.log.warn({ err, orderId }, 'device models not remembered'));
+    return units.length;
   }
 
   app.post(
     '/supplier-orders/:id/items/:itemId/convert-units',
     async (req: Req<{ unitIndexes: number[] }, unknown, { id: string; itemId: string }>) => {
-      const indexes = z.array(z.number().int().min(0)).parse(req.body?.unitIndexes ?? []);
-      const converted = await prisma.$transaction((tx) => convertUnits(tx, req, req.params.id, req.params.itemId, indexes));
+      const indexes = z.array(z.number().int().min(0)).max(MAX_DEVICES_RECEIVED_PER_LINE).parse(req.body?.unitIndexes ?? []);
+      const converted = await addToStock(req, req.params.id, (order) => {
+        const item = order.items.find((i) => i.id === req.params.itemId);
+        if (!item || item.itemType !== 'unit') throw notFound('Order item', req.params.itemId);
+        return [{ item, indexes }];
+      });
       return ok({ converted });
     },
   );
 
   app.post('/supplier-orders/:id/convert-all-units', async (req: Req<unknown, unknown, { id: string }>) => {
-    const order = await loadOrder(req.auth.tenantId, req.params.id);
-    const converted = await prisma.$transaction(async (tx) => {
-      let n = 0;
-      for (const item of order.items.filter((i) => i.itemType === 'unit')) {
-        assertDeviceCount(item);
-        const details = parseJson<UnitDetail[]>(item.unitDetails, []);
-        const idx = Array.from({ length: item.quantityOrdered }, (_, i) => i).filter((i) => !details[i]?.addedToInventory);
-        n += await convertUnits(tx, req, order.id, item.id, idx);
-      }
-      return n;
+    const converted = await addToStock(req, req.params.id, (order) => {
+      const items = order.items.filter((i) => i.itemType === 'unit');
+      for (const i of items) assertReceivable(i, i.quantityOrdered <= MAX_DEVICES_RECEIVED_PER_LINE);
+      // Orders made before the limits.
+      if (items.reduce((n, i) => n + i.quantityOrdered - i.quantityReceived, 0) > MAX_DEVICES_PER_ORDER)
+        throw badRequest(`Maximum ${MAX_DEVICES_PER_ORDER} appareils à la fois : ajoutez-les au stock ligne par ligne`);
+      return items.map((item) => ({ item }));
     });
     return ok({ converted });
   });

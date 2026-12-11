@@ -4,8 +4,8 @@ import { newTenant } from './helpers.js';
 
 /**
  * Size limits of a supplier order — security finding CP-03: one small request with a huge quantity filled the
- * server's memory and stopped it for every shop. Limits chosen by the owner: 500 devices and 100,000 pieces per line,
- * 200 lines per order.
+ * server's memory and stopped it for every shop. Limits chosen by the owner: 100 devices and 10,000 pieces per line,
+ * 100 lines and 2,000 devices per order.
  */
 let t: Awaited<ReturnType<typeof newTenant>>;
 let supplierId: string;
@@ -19,26 +19,29 @@ const create = (items: unknown) => t.api.post('/supplier-orders', { supplierId, 
 
 /** Field errors arrive as "items.0.quantityOrdered: message"; the screens show the message alone. */
 const text = (r: { body: any }) => String(r.body.message).replace(/^items\.\d+\.quantityOrdered: /, '');
-const DEVICES = 'Maximum 500 appareils par ligne : répartissez-les sur plusieurs lignes';
-const PIECES = 'Maximum 100000 pièces par ligne';
-const LINES = 'Maximum 200 lignes par commande';
+const DEVICES = 'Maximum 100 appareils par ligne : répartissez-les sur plusieurs lignes';
+const PIECES = 'Maximum 10000 pièces par ligne';
+const LINES = 'Maximum 100 lignes par commande';
+const TOTAL = 'Maximum 2000 appareils par commande : répartissez-les sur plusieurs commandes';
 
 describe('supplier order limits', () => {
   it('up to the limits, an order works as before', async () => {
-    const r = await create([device(500), product(100_000)]);
+    const r = await create([device(100), product(10_000)]);
     expect(r.status).toBe(201);
     const lines = r.body.data.order.items as { itemType: string; unitDetails: unknown[] }[];
-    expect(lines.find((i) => i.itemType === 'unit')!.unitDetails).toHaveLength(500);
-    expect((await create(Array.from({ length: 200 }, () => product(1)))).status).toBe(201);
+    expect(lines.find((i) => i.itemType === 'unit')!.unitDetails).toHaveLength(100);
+    expect((await create(Array.from({ length: 100 }, () => product(1)))).status).toBe(201);
+    expect((await create(Array.from({ length: 20 }, () => device(100)))).status).toBe(201);
   });
 
   it.each([
-    ['501 devices', [device(501)], DEVICES],
-    ['501 devices without storage or colour', [device(501, { storage: undefined })], DEVICES],
+    ['101 devices', [device(101)], DEVICES],
+    ['101 devices without storage or colour', [device(101, { storage: undefined })], DEVICES],
     // Kept small enough here not to stop the test run on unfixed code; the crash itself is in the audit evidence.
     ['200,000 devices as text', [device('200000')], DEVICES],
-    ['100,001 pieces', [product(100_001)], PIECES],
-    ['201 lines', Array.from({ length: 201 }, () => product(1)), LINES],
+    ['10,001 pieces', [product(10_001)], PIECES],
+    ['101 lines', Array.from({ length: 101 }, () => product(1)), LINES],
+    ['2,001 devices over 21 lines', [...Array.from({ length: 20 }, () => device(100)), device(1)], TOTAL],
   ])('%s: refused with a clear message, nothing saved', async (_name, items, message) => {
     const before = await prisma.supplierOrder.count({ where: { tenantId: t.tenant.id } });
     const r = await create(items);
@@ -52,7 +55,7 @@ describe('supplier order limits', () => {
 
   it('editing a draft follows the same limits and leaves it unchanged when refused', async () => {
     const order = (await create([device(2)])).body.data.order;
-    for (const [items, message] of [[[device(501)], DEVICES], [[product(100_001)], PIECES], [Array.from({ length: 201 }, () => product(1)), LINES]] as const) {
+    for (const [items, message] of [[[device(101)], DEVICES], [[product(10_001)], PIECES], [Array.from({ length: 101 }, () => product(1)), LINES], [Array.from({ length: 21 }, () => device(100)), TOTAL]] as const) {
       const r = await t.api.put(`/supplier-orders/${order.id}`, { items });
       expect([r.status, text(r)]).toEqual([400, message]);
     }

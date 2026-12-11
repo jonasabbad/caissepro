@@ -15,8 +15,9 @@ const totalPrice = ref(0);
 const salePrice = ref(0);
 const quantity = ref(1);
 
+const maxDevices = maxQuantity({ itemType: 'unit' });
 const name = computed(() => [device.value.brand, device.value.model].filter(Boolean).join(' '));
-const canAdd = computed(() => !!device.value.brand && !!device.value.model && Number.isInteger(quantity.value) && quantity.value >= 1 && quantity.value <= maxQuantity({ itemType: 'unit' }) && totalPrice.value > 0);
+const canAdd = computed(() => !!device.value.brand && !!device.value.model && Number.isInteger(quantity.value) && quantity.value >= 1 && quantity.value <= maxDevices && totalPrice.value > 0);
 
 function add() {
   if (!canAdd.value) return;
@@ -64,7 +65,8 @@ function add() {
       </div>
       <div>
         <label class="label">{{ t('supplierOrders.table.quantity') }} *</label>
-        <input v-model.number="quantity" type="number" min="1" :max="maxQuantity({ itemType: 'unit' })" class="input" />
+        <input v-model.number="quantity" type="number" min="1" :max="maxDevices" class="input" :aria-invalid="quantity > maxDevices" />
+        <p v-if="quantity > maxDevices" class="mt-1 text-xs text-danger-600">{{ t('supplierOrders.limits.devicesPerLine', { max: maxDevices }) }}</p>
       </div>
     </div>
     <div class="flex justify-end gap-2">

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { prisma, Prisma } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry } from '../lib/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, r2, serialize, toJson } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
@@ -12,19 +12,27 @@ import { isAllowedImageUrl, removeUpload } from '../lib/uploads.js';
 import { learnTac, lookupTac } from '../lib/tac.js';
 import { learnModelBarcode } from './scan.js';
 import { lockPurchase, purchaseFields, recordSupplierPurchase, resolvePurchase, sourceOf } from '../lib/purchaseSource.js';
-import { canonicalName, nameKey } from '../lib/deviceNames.js';
+import { canonicalName, nameKey, nameResolver } from '../lib/deviceNames.js';
 import { lockOrder, orderInvoices } from '../lib/orderMoney.js';
 import { moveDeviceDisposition } from '../lib/defective.js';
 import { soldDeviceLine } from '../lib/sales.js';
 
 const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
-async function newUnitRef(tenantId: string) {
-  for (;;) {
-    let ref = '';
-    for (let i = 0; i < 8; i++) ref += REF_ALPHABET[randomInt(REF_ALPHABET.length)];
-    if (!(await prisma.soldUnit.findFirst({ where: { tenantId, ref } }))) return ref;
+/** Codes not used by any device of this business yet. */
+async function newUnitRefs(db: Prisma.TransactionClient, tenantId: string, count: number) {
+  const refs = new Set<string>();
+  while (refs.size < count) {
+    const tried: string[] = [];
+    for (let n = refs.size; n < count; n++) {
+      let ref = '';
+      for (let i = 0; i < 8; i++) ref += REF_ALPHABET[randomInt(REF_ALPHABET.length)];
+      tried.push(ref);
+    }
+    const taken = new Set((await db.soldUnit.findMany({ where: { tenantId, ref: { in: tried } }, select: { ref: true } })).map((u) => u.ref));
+    for (const ref of tried) if (!taken.has(ref)) refs.add(ref);
   }
+  return [...refs];
 }
 
 const PERSON_SELECT = { id: true, firstName: true, lastName: true, phone: true } as const;
@@ -97,10 +105,26 @@ function checkImage(tenantId: string, url: string | null | undefined) {
   if (url && !isAllowedImageUrl(tenantId, url)) throw badRequest('URL d’image invalide');
 }
 
-async function assertUniqueImei(tenantId: string, imei: string | null | undefined, exceptId?: string) {
+async function assertUniqueImei(tenantId: string, imei: string | null | undefined, exceptId?: string, db: Prisma.TransactionClient = prisma) {
   if (!imei) return;
-  const clash = await prisma.soldUnit.findFirst({ where: { tenantId, imei, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+  const clash = await db.soldUnit.findFirst({ where: { tenantId, imei, ...(exceptId ? { id: { not: exceptId } } : {}) } });
   if (clash) throw conflict(`Device with IMEI ${imei} already exists`);
+}
+
+/**
+ * Last check before a transaction that added devices is saved: no other device has one of their IMEIs. Unlike a plain
+ * read, this one sees (and waits for) a device being added at the same moment by another screen or supplier order; the
+ * database stops one of the two, which then starts again (transactionWithRetry) and finds the IMEI taken.
+ */
+export async function assertImeisAddedOnce(tx: Prisma.TransactionClient, tenantId: string, imeis: string[]) {
+  const seen = new Set<string>();
+  for (let i = 0; i < imeis.length; i += 500) {
+    const rows = await tx.$queryRaw<{ imei: string }[]>`SELECT imei FROM \`SoldUnit\` WHERE tenantId = ${tenantId} AND imei IN (${Prisma.join(imeis.slice(i, i + 500))}) LOCK IN SHARE MODE`;
+    for (const { imei } of rows) {
+      if (seen.has(imei)) throw conflict(`Device with IMEI ${imei} already exists`);
+      seen.add(imei);
+    }
+  }
 }
 
 /**
@@ -122,44 +146,64 @@ async function removePurchaseLine(tx: Prisma.TransactionClient, tenantId: string
   await tx.supplierOrder.update({ where: { id: order.id }, data: { totalAmount: total, amountRemaining: r2(total - paid), ...(empty ? { status: 'cancelled' } : {}) } });
 }
 
-export async function createUnit(
-  tx: Prisma.TransactionClient,
-  ctx: { tenantId: string; userId: string; storeId: string | null },
-  input: UnitInput,
-  extra: Partial<Prisma.SoldUnitUncheckedCreateInput> = {},
-) {
+interface UnitContext {
+  tenantId: string;
+  userId: string;
+  storeId: string | null;
+}
+
+/** A new device as stored. */
+const unitRow = (ctx: UnitContext, input: UnitInput, names: { brand: string; model: string }, ref: string) => ({
+  tenantId: ctx.tenantId,
+  storeId: ctx.storeId,
+  ref,
+  deviceType: input.deviceType,
+  brand: names.brand,
+  model: names.model,
+  storage: input.storage || null,
+  ram: input.ram || null,
+  color: input.color || null,
+  condition: input.condition,
+  imei: input.imei || null,
+  serialNumber: input.serialNumber || null,
+  batteryHealth: input.batteryHealth ?? null,
+  chargeCycles: input.chargeCycles ?? null,
+  purchasePrice: r2(input.purchasePrice),
+  salePrice: r2(input.salePrice),
+  profit: r2(input.salePrice - input.purchasePrice),
+  hasWarranty: input.hasWarranty ?? true,
+  warrantyDays: input.warrantyDays ?? null,
+  notes: input.notes || null,
+  accessories: toJson(input.accessories),
+  imageUrl: input.imageUrl || null,
+  supplierId: input.supplierId || null,
+  supplierOrderId: input.supplierOrderId || null,
+  createdBy: ctx.userId,
+});
+
+/**
+ * Adds many devices with a few statements, whatever their number (createUnit needs several per device). The caller
+ * checks the IMEIs, and remembers their models with learnTacs once the transaction is saved.
+ */
+export async function createUnits(tx: Prisma.TransactionClient, ctx: UnitContext, inputs: UnitInput[]) {
+  if (!inputs.length) return [];
+  const nameOf = await nameResolver(tx, ctx.tenantId);
+  const refs = await newUnitRefs(tx, ctx.tenantId, inputs.length);
+  const start = Date.now() - inputs.length;
+  const rows = inputs.map((input, i) => ({
+    ...unitRow(ctx, input, nameOf(input.brand, input.model), refs[i]),
+    id: randomUUID(),
+    createdAt: new Date(start + i), // one after the other, as if added one by one: the lists are sorted by it
+  }));
+  for (let i = 0; i < rows.length; i += 500) await tx.soldUnit.createMany({ data: rows.slice(i, i + 500) });
+  return rows;
+}
+
+export async function createUnit(tx: Prisma.TransactionClient, ctx: UnitContext, input: UnitInput, extra: Partial<Prisma.SoldUnitUncheckedCreateInput> = {}) {
   // A brand / model already known (other case or spacing) keeps its spelling; a new one is thereby added for next time.
   const names = await canonicalName(tx, ctx.tenantId, input.brand, input.model);
-  const unit = await tx.soldUnit.create({
-    data: {
-      tenantId: ctx.tenantId,
-      storeId: ctx.storeId,
-      ref: await newUnitRef(ctx.tenantId),
-      deviceType: input.deviceType,
-      brand: names.brand,
-      model: names.model,
-      storage: input.storage || null,
-      ram: input.ram || null,
-      color: input.color || null,
-      condition: input.condition,
-      imei: input.imei || null,
-      serialNumber: input.serialNumber || null,
-      batteryHealth: input.batteryHealth ?? null,
-      chargeCycles: input.chargeCycles ?? null,
-      purchasePrice: r2(input.purchasePrice),
-      salePrice: r2(input.salePrice),
-      profit: r2(input.salePrice - input.purchasePrice),
-      hasWarranty: input.hasWarranty ?? true,
-      warrantyDays: input.warrantyDays ?? null,
-      notes: input.notes || null,
-      accessories: toJson(input.accessories),
-      imageUrl: input.imageUrl || null,
-      supplierId: input.supplierId || null,
-      supplierOrderId: input.supplierOrderId || null,
-      createdBy: ctx.userId,
-      ...extra,
-    },
-  });
+  const [ref] = await newUnitRefs(prisma, ctx.tenantId, 1);
+  const unit = await tx.soldUnit.create({ data: { ...unitRow(ctx, input, names, ref), ...extra } });
   // Remembers this TAC → brand / model for the next device with the same model (see lib/tac.ts).
   await learnTac(tx, ctx.tenantId, unit);
   return unit;
@@ -373,8 +417,9 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     await assertUniqueImei(req.auth.tenantId, input.imei);
     const storeId = await resolveStoreId(req.auth.tenantId, req.auth.storeId);
     const { data: purchase, record } = await resolvePurchase(req.auth.tenantId, input);
-    const unit = await prisma.$transaction(async (tx) => {
+    const unit = await transactionWithRetry(async (tx) => {
       await lockPurchase(tx, record);
+      await assertUniqueImei(req.auth.tenantId, input.imei, undefined, tx);
       const { boxBarcode, purchaseSource: _s, purchaseNote: _n, purchasedAt: _d, supplierOrderId: _o, ...rest } = input;
       const unitInput = { ...rest, purchasePrice: purchase.purchasePrice !== undefined ? Number(purchase.purchasePrice) : rest.purchasePrice };
       const ctx = { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId };
@@ -382,6 +427,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       // Supplier: recorded as a real purchase (supplier order line, total, left to pay).
       if (record) created = await recordSupplierPurchase(tx, ctx, created, record);
       await learnModelBarcode(tx, req.auth.tenantId, boxBarcode, created);
+      if (created.imei) await assertImeisAddedOnce(tx, req.auth.tenantId, [created.imei]);
       return created;
     });
     reply.status(201);
@@ -424,12 +470,13 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       salePrice: r2(sale),
       profit: r2(sale - purchase - num(existing.repairCost)),
     };
-    const unit = await prisma.$transaction(async (tx) => {
+    const unit = await transactionWithRetry(async (tx) => {
       await lockPurchase(tx, record);
       let u = await tx.soldUnit.update({ where: { id: existing.id }, data });
       // Changed to a supplier purchase: recorded like one bought from the Add device form.
       if (record) u = await recordSupplierPurchase(tx, { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId: existing.storeId }, u, record);
       if (input.imei !== undefined || input.brand !== undefined || input.model !== undefined) await learnTac(tx, req.auth.tenantId, u);
+      if (u.imei && u.imei !== existing.imei) await assertImeisAddedOnce(tx, req.auth.tenantId, [u.imei]);
       return u;
     });
     // A replaced or removed photo is deleted from storage.

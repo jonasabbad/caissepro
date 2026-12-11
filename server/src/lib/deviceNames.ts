@@ -80,11 +80,22 @@ export async function modelsFor(tenantId: string, brand: string, deviceType?: st
  * brands; model among that brand's models only), else the entry tidied. A new brand or model is thereby "created".
  */
 export async function canonicalName(db: Db, tenantId: string, brand: string, model: string) {
-  const own = await ownNames(db, tenantId);
-  const names: Name[] = [...catalog, ...own];
-  const b = nameKey(brand);
-  const knownBrand = names.find((n) => nameKey(n.brand) === b)?.brand;
-  const m = nameKey(model);
-  const knownModel = names.find((n) => nameKey(n.brand) === b && nameKey(n.model) === m)?.model;
-  return { brand: tidyName(knownBrand ?? brand), model: tidyName(knownModel ?? model) };
+  return (await nameResolver(db, tenantId))(brand, model);
+}
+
+/** Same as canonicalName for many names: what is known is read once. */
+export async function nameResolver(db: Db, tenantId: string) {
+  const brands = new Map<string, string>();
+  const models = new Map<string, string>();
+  // The first one met wins: the catalogue, then this business's most used.
+  for (const n of [...catalog, ...(await ownNames(db, tenantId))]) {
+    const b = nameKey(n.brand);
+    const key = `${b}|${nameKey(n.model)}`;
+    if (!brands.has(b)) brands.set(b, n.brand);
+    if (!models.has(key)) models.set(key, n.model);
+  }
+  return (brand: string, model: string) => {
+    const b = nameKey(brand);
+    return { brand: tidyName(brands.get(b) ?? brand), model: tidyName(models.get(`${b}|${nameKey(model)}`) ?? model) };
+  };
 }
