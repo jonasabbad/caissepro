@@ -9,9 +9,12 @@ const day = (d) => new Date(d).toLocaleDateString(docIntlLocale(), { day: '2-dig
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}...` : s);
 
-/** Company block shown at the bottom of invoices, from GET /settings/tenant. */
-export function companyFromSettings(s) {
-  const b = s?.settings?.businessInfo || {};
+/**
+ * Company block shown at the bottom of invoices, from GET /settings/tenant and the bank details of GET /invoices/issuer
+ * (the settings give them to the owner and allowed managers only; every account that prints invoices gets the issuer).
+ */
+export function companyFromSettings(s, issuer = null) {
+  const b = { ...(s?.settings?.businessInfo || {}), ...(issuer || {}) };
   return {
     phone: s?.storePhone || b.phone || '',
     address: s?.storeAddress || b.address || '',

@@ -2,7 +2,7 @@
  * Seller permissions in the browser: which page belongs to which module, and whether the signed-in account may use
  * it. The server checks every request on its own (server lib/permissions.ts); this only hides what would be refused.
  */
-export const PERMISSION_MODULES = ['dashboard', 'pos', 'products', 'inventory', 'phones', 'sales', 'customers', 'repairs', 'supplierOrders', 'expenses', 'finance', 'reports', 'refunds', 'settings', 'sellers'];
+export const PERMISSION_MODULES = ['dashboard', 'pos', 'products', 'inventory', 'phones', 'sales', 'customers', 'repairs', 'supplierOrders', 'expenses', 'finance', 'reports', 'refunds', 'settings', 'bank', 'sellers'];
 export const PERMISSION_ACTIONS = ['view', 'create', 'edit', 'delete'];
 
 const isOwner = (user) => (user?.roles || []).some((r) => r === 'admin' || r === 'super_admin');
@@ -86,4 +86,17 @@ export function firstAllowedPage(user) {
 export function seesMoney(user) {
   if (!user || user.sellerMode) return false;
   return can(user, 'finance', 'view');
+}
+
+/** The owner of the account (only the owner changes the bank details). */
+export const isAccountOwner = (user) => isOwner(user);
+
+/**
+ * May this account see the bank details in the settings? The owner, and the managers given "bank details" (never by
+ * default), as the server decides (server lib/permissions.ts canSeeBank). Invoices print them for everyone who prints.
+ */
+export function seesBank(user) {
+  if (!user || user.sellerMode) return false;
+  if (isOwner(user)) return true;
+  return (user.roles || []).includes('manager') && !!user.permissions?.bank?.view;
 }

@@ -30,6 +30,7 @@ export const MODULES = [
   'reports',
   'refunds',
   'settings',
+  'bank',
   'sellers',
 ] as const;
 export type Module = (typeof MODULES)[number];
@@ -53,6 +54,8 @@ export const MODULE_ACTIONS: Record<Module, Action[]> = {
   reports: ['view'],
   refunds: ['view', 'create', 'edit', 'delete'],
   settings: ['view', 'edit'],
+  // The shop's bank details in the settings (they are printed on invoices for whoever prints them).
+  bank: ['view'],
   sellers: ['view', 'create', 'edit', 'delete'],
 };
 
@@ -71,6 +74,7 @@ export function roleCeiling(roles: Role[]): Permissions {
   p.sales = { view: true, create: true, edit: true }; // cancelling a sale is for managers
   p.supplierOrders = { view: true, create: true, edit: true };
   p.settings = { view: true };
+  p.bank = {}; // bank settings: the owner and the managers he chooses
   p.sellers = { view: true };
   return p;
 }
@@ -91,6 +95,7 @@ export const SELLER_PRESET: Permissions = {
   reports: {},
   refunds: { create: true },
   settings: { view: true },
+  bank: {},
   sellers: {},
 };
 
@@ -109,9 +114,10 @@ export function cleanPermissions(input: unknown): Permissions {
 
 /**
  * Modules an account whose permissions were never set does not get, although its role allows them: they must be
- * ticked on the account. Supplier orders spend the shop's money (the owner's decision of 2026-12-11).
+ * ticked on the account. Supplier orders spend the shop's money, bank details are the owner's to share (the owner's
+ * decisions of 2026-12-11).
  */
-const NOT_BY_DEFAULT: Module[] = ['supplierOrders'];
+const NOT_BY_DEFAULT: Module[] = ['supplierOrders', 'bank'];
 
 /** The access an account really has: its permissions within its role's ceiling (everything for the owner). */
 export function effectivePermissions(user: { roles: Role[]; permissions: string | null }): Permissions {
@@ -136,6 +142,17 @@ export function canSeeFinance(user: { roles: Role[]; permissions: string | null;
 }
 
 export const can = (p: Permissions, m: Module, a: Action) => !!p[m]?.[a];
+
+/**
+ * May this account read the shop's bank details in the settings? The owner, and the managers the owner gave
+ * "bank details" (never by default), never while locked for a seller. Only the owner changes them. Invoices print
+ * them for whoever prints invoices, through their own route.
+ */
+export function canSeeBank(user: { roles: Role[]; permissions: string | null; sellerMode?: boolean }) {
+  if (user.sellerMode) return false;
+  if (isOwner(user.roles)) return true;
+  return user.roles.includes('manager') && can(effectivePermissions(user), 'bank', 'view');
+}
 
 /** Routes that every signed-in account needs whatever its permissions (session, own profile, reference data…). */
 // `public`: pages opened without an account (a customer following a repair), never signed in.

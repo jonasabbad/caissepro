@@ -243,6 +243,7 @@ export default {
     cashOutAboveLimit: 'Au-delà de {limit} DH, une sortie de caisse doit être faite par un responsable',
     onlyManagerCorrectsDrawer: 'Seul un responsable peut corriger le solde de la caisse',
     onlyManagerArchivesInvoice: 'Seul un responsable peut archiver une facture',
+    onlyOwnerChangesBank: 'Seul le propriétaire du compte peut modifier les coordonnées bancaires',
     onlyManagerReassignsSale: 'Seul un responsable peut changer le client ou le vendeur d’une vente',
     discountAboveSellerLimit: 'Remise trop élevée : au-delà de {pct} % ou sous le prix d’achat, demandez à un responsable',
   },

@@ -132,6 +132,7 @@ export default {
         "reports": "Reports",
         "refunds": "Refunds",
         "settings": "Settings",
+        "bank": "Bank details (RIB)",
         "sellers": "Sellers"
       }
     }

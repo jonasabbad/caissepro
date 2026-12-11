@@ -9,10 +9,10 @@ import { hashPassword, isManager, verifyPassword } from '../lib/auth.js';
 import { forbidden } from '../lib/errors.js';
 import { buildProfile } from './auth.js';
 import { guarded } from '../lib/rateLimit.js';
-import { can, effectivePermissions, isOwner } from '../lib/permissions.js';
+import { canSeeBank, isOwner } from '../lib/permissions.js';
 
-/** Bank details printed on invoices: only accounts that sell (and so print invoices) receive them. */
-const BANK_KEYS = ['rib', 'bankName', 'accountHolder', 'accountNumber'];
+/** Bank details: in the settings for the owner and the managers he allows (canSeeBank); changed by the owner only. */
+export const BANK_KEYS = ['rib', 'bankName', 'accountHolder', 'accountNumber'] as const;
 
 const opt = z.string().trim().optional().nullable();
 const businessInfoSchema = z
@@ -49,6 +49,8 @@ export default async function settingsRoutes(app: FastifyInstance) {
   const managersOnly = (req: Req) => {
     if (!isManager(req.auth.roles)) throw forbidden();
   };
+  const seesBank = (req: Req) =>
+    canSeeBank({ roles: req.auth.roles, permissions: ((req as any).user as { permissions: string | null }).permissions, sellerMode: req.auth.sellerMode });
   const mergeJson = (current: string | null | undefined, patch: Record<string, unknown>) => {
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
     return JSON.stringify({ ...parseJson<Record<string, unknown>>(current, {}), ...clean });
@@ -59,9 +61,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
     const storeId = await resolveStoreId(tenant.id, req.auth.storeId);
     const store = storeId ? await prisma.store.findUnique({ where: { id: storeId } }) : null;
     const businessInfo = parseJson<Record<string, unknown>>(tenant.businessInfo, {});
-    const user = (req as any).user as { permissions: string | null };
-    const sells = isOwner(req.auth.roles) || can(effectivePermissions({ roles: req.auth.roles, permissions: user.permissions }), 'sales', 'view');
-    if (!sells) for (const k of BANK_KEYS) delete businessInfo[k];
+    if (!seesBank(req as Req)) for (const k of BANK_KEYS) delete businessInfo[k];
     return ok({
       settings: { ...tenantSettings(tenant), businessInfo, printingSettings: parseJson(tenant.printing, {}) },
       tenantName: tenant.name,
@@ -91,8 +91,22 @@ export default async function settingsRoutes(app: FastifyInstance) {
     const body = businessInfoSchema.parse(req.body ?? {});
     if (body.rib) body.rib = body.rib.replace(/\s/g, '');
     const tenant = await getTenant(req.auth.tenantId);
+    if (!isOwner(req.auth.roles)) {
+      // Only the owner changes the bank details. The settings form sends every field back: the same values are
+      // accepted, and a manager who cannot see them (and so sends them empty) leaves them as they are.
+      const current = parseJson<Record<string, unknown>>(tenant.businessInfo, {});
+      const norm = (v: unknown) => String(v ?? '').replace(/\s/g, '');
+      const sees = seesBank(req);
+      for (const k of BANK_KEYS) {
+        if (!(k in body)) continue;
+        if (sees && norm(body[k]) !== norm(current[k])) throw forbidden('Seul le propriétaire du compte peut modifier les coordonnées bancaires', 'OWNER_REQUIRED');
+        delete body[k];
+      }
+    }
     const t = await prisma.tenant.update({ where: { id: tenant.id }, data: { businessInfo: mergeJson(tenant.businessInfo, body) } });
-    return ok({ businessInfo: parseJson(t.businessInfo, {}) });
+    const businessInfo = parseJson<Record<string, unknown>>(t.businessInfo, {});
+    if (!seesBank(req)) for (const k of BANK_KEYS) delete businessInfo[k];
+    return ok({ businessInfo });
   });
 
   /**

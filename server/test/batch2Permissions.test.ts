@@ -175,6 +175,21 @@ describe('costs and profit (CP-04, CP-16): only accounts with the finance permis
     expect([Number(again.purchasePrice), Number(again.salePrice), again.purchaseSource]).toEqual([1500, 2200, unit.purchaseSource]);
   });
 
+  it('a hidden cost is never changed by a box price at reception, nor a phone moved to a supplier purchase', async () => {
+    const t = await newTenant();
+    const p = (await t.api.post('/products', { name: 'Verre trempé', costPrice: 5, packSize: 10, packCostPrice: 50, retailPrice: 20, stockQuantity: 0 })).body.data.product;
+    const supplier = (await t.api.post('/suppliers', { name: 'Atlas', phone: '0522000000' })).body.data.supplier;
+    const u = (await t.api.post('/phone-seller/sold-units', { deviceType: 'phone', brand: 'Apple', model: 'iPhone 13', condition: 'grade_a', purchasePrice: 3000, salePrice: 3600 })).body.data.unit;
+    const api = await seller(t, { products: { view: true }, inventory: { view: true, create: true, edit: true }, phones: { view: true, edit: true } });
+    expect((await api.post(`/products/${p.id}/adjust-stock`, { quantity: 10, type: 'purchase', packCostPrice: 999 })).status).toBe(200);
+    const saved = await prisma.product.findUniqueOrThrow({ where: { id: p.id } });
+    expect([saved.stockQuantity, Number(saved.costPrice), Number(saved.packCostPrice)]).toEqual([10, 5, 50]);
+    expect((await api.put(`/phone-seller/sold-units/${u.id}`, { salePrice: 3700, purchaseSource: 'supplier', supplierId: supplier.id })).status).toBe(200);
+    const unit = await prisma.soldUnit.findUniqueOrThrow({ where: { id: u.id } });
+    expect([Number(unit.purchasePrice), Number(unit.salePrice), unit.supplierId, unit.supplierOrderId]).toEqual([3000, 3700, null, null]);
+    expect(await prisma.supplierOrder.count({ where: { tenantId: t.tenant.id } })).toBe(0); // no purchase recorded behind the owner's back
+  });
+
   it('whoever may order from suppliers still sees the purchase prices of the orders', async () => {
     const t = await newTenant();
     const supplier = (await t.api.post('/suppliers', { name: 'Atlas', phone: '0522000000' })).body.data.supplier;
@@ -186,19 +201,74 @@ describe('costs and profit (CP-04, CP-16): only accounts with the finance permis
   });
 });
 
-describe('team and bank details (CP-28)', () => {
-  it('the team list is for managers; bank details only for those who print invoices', async () => {
+describe('team and bank details (CP-28): owner and authorized managers see them, only the owner changes them', () => {
+  const RIB = '011780000012345678901234';
+  const NEW_RIB = '230780000012345678909999';
+  /** A manager account created by the owner, with the given permissions (null: the role's defaults). */
+  async function managerWith(t: T, permissions: unknown) {
+    const email = `mg-${randomUUID().slice(0, 8)}@test.local`;
+    const r = await t.api.post('/sellers', { firstName: 'Resp', account: { email, password: 'motdepasse1', role: 'manager', ...(permissions ? { permissions } : {}) } });
+    expect(r.status).toBe(201);
+    return signIn(email, 'motdepasse1');
+  }
+  const withBank = async () => {
     const t = await newTenant();
-    await prisma.tenant.update({ where: { id: t.tenant.id }, data: { businessInfo: JSON.stringify({ rib: 'TEST-RIB', ice: '001' }) } });
-    const preset = await seller(t);
-    expect((await preset.get('/settings/team')).status).toBe(403);
-    expect(JSON.stringify((await preset.get('/settings/tenant')).body)).toContain('TEST-RIB'); // prints invoices
-    const repairsOnly = await seller(t, { repairs: { view: true, create: true } });
-    const s = await repairsOnly.get('/settings/tenant');
-    expect(s.status).toBe(200);
-    expect(JSON.stringify(s.body)).not.toContain('TEST-RIB');
-    expect(s.body.data.settings.businessInfo.ice).toBe('001');
+    await prisma.tenant.update({ where: { id: t.tenant.id }, data: { businessInfo: JSON.stringify({ rib: RIB, bankName: 'CIH Bank', accountHolder: 'Boutique Essai', accountNumber: '123', ice: '001', address: 'Rue 1' }) } });
+    return t;
+  };
+  const stored = async (t: T) => JSON.parse((await prisma.tenant.findUniqueOrThrow({ where: { id: t.tenant.id } })).businessInfo ?? '{}');
+  const ALL_BUT_BANK = { dashboard: { view: true }, pos: { view: true, create: true }, sales: { view: true, create: true, edit: true }, settings: { view: true, edit: true } };
+
+  it('the team list is for managers', async () => {
+    const t = await newTenant();
+    expect((await (await seller(t)).get('/settings/team')).status).toBe(403);
     expect((await (await manager(t)).get('/settings/team')).status).toBe(200);
+  });
+
+  it('bank settings: the owner and managers given "bank details" see them; other managers, sellers and cashiers do not', async () => {
+    const t = await withBank();
+    const bankOf = async (api: Awaited<ReturnType<typeof signIn>>) => {
+      const r = await api.get('/settings/tenant');
+      expect(r.status).toBe(200);
+      expect(r.body.data.settings.businessInfo.ice).toBe('001'); // the rest of the business details stays readable
+      return r.body.data.settings.businessInfo.rib ?? null;
+    };
+    expect(await bankOf(t.api)).toBe(RIB);
+    expect(await bankOf(await managerWith(t, { ...ALL_BUT_BANK, bank: { view: true } }))).toBe(RIB);
+    expect(await bankOf(await managerWith(t, null))).toBeNull(); // never given by default
+    expect(await bankOf(await managerWith(t, ALL_BUT_BANK))).toBeNull();
+    expect(await bankOf(await manager(t))).toBeNull();
+    expect(await bankOf(await seller(t))).toBeNull();
+    expect(await bankOf(await cashier(t))).toBeNull();
+    // A cashier ticked for bank details still cannot have them: the cashier role never reaches them.
+    expect(await bankOf(await seller(t, { pos: { view: true, create: true }, bank: { view: true } }))).toBeNull();
+  });
+
+  it('bank details: only the owner changes them; saving the other details never erases them', async () => {
+    const t = await withBank();
+    const authorized = await managerWith(t, { ...ALL_BUT_BANK, bank: { view: true } });
+    const r = await authorized.patch('/settings/business-info', { rib: NEW_RIB, address: 'Rue 2' });
+    expect([r.status, r.body.error]).toEqual([403, 'OWNER_REQUIRED']);
+    expect((await stored(t)).rib).toBe(RIB);
+    // The same values sent back with another change (what the settings form does) are accepted.
+    expect((await authorized.patch('/settings/business-info', { rib: RIB, bankName: 'CIH Bank', address: 'Rue 3' })).status).toBe(200);
+    // A manager who cannot see them sends them empty: they are left as they are.
+    const other = await managerWith(t, ALL_BUT_BANK);
+    expect((await other.patch('/settings/business-info', { rib: '', bankName: '', accountHolder: '', accountNumber: '', address: 'Rue 4' })).status).toBe(200);
+    expect(await stored(t)).toMatchObject({ rib: RIB, bankName: 'CIH Bank', accountHolder: 'Boutique Essai', accountNumber: '123', address: 'Rue 4' });
+    expect((await t.api.patch('/settings/business-info', { rib: NEW_RIB })).status).toBe(200);
+    expect((await stored(t)).rib).toBe(NEW_RIB);
+  });
+
+  it('invoices: whoever may print invoices gets the bank details printed on them, without the bank settings', async () => {
+    const t = await withBank();
+    const issuer = async (api: Awaited<ReturnType<typeof signIn>>) => api.get('/invoices/issuer');
+    for (const api of [await seller(t), await cashier(t), await managerWith(t, ALL_BUT_BANK), t.api]) {
+      const r = await issuer(api);
+      expect(r.status).toBe(200);
+      expect(r.body.data.issuer).toEqual({ rib: RIB, bankName: 'CIH Bank', accountHolder: 'Boutique Essai', accountNumber: '123' });
+    }
+    expect((await issuer(await seller(t, { repairs: { view: true, create: true } }))).status).toBe(403);
   });
 });
 

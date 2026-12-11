@@ -134,6 +134,16 @@ export default async function invoiceRoutes(app: FastifyInstance) {
     return ok({ totalRevenue: t.ttc, flatTaxRate: rate, irAmount: r2((t.ttc * rate) / 100), invoiceCount: t.count, period: { from: dateFrom, to: dateTo } });
   });
 
+  /**
+   * The bank details printed on the shop's invoices, for whoever may print invoices (the invoices permission, as every
+   * route here). The bank settings themselves stay with the owner and the managers he allows.
+   */
+  app.get('/invoices/issuer', async (req) => {
+    const info = parseJson<Record<string, unknown>>((await getTenant(req.auth.tenantId)).businessInfo, {});
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    return ok({ issuer: { rib: text(info.rib), bankName: text(info.bankName), accountHolder: text(info.accountHolder), accountNumber: text(info.accountNumber) } });
+  });
+
   app.get('/invoices/:id', async (req: Req<unknown, unknown, { id: string }>) => ok({ invoice: (await present([await load(req.auth.tenantId, req.params.id)]))[0] }));
 
   app.post('/invoices/standalone', async (req: Req<z.infer<typeof standaloneSchema>>, reply) => {

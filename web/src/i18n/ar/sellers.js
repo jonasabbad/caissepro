@@ -132,6 +132,7 @@ export default {
         "reports": "التقارير",
         "refunds": "الاستردادات",
         "settings": "الإعدادات",
+        "bank": "المعلومات البنكية (RIB)",
         "sellers": "البائعون"
       }
     }

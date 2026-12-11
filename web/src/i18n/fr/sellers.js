@@ -132,6 +132,7 @@ export default {
         "reports": "Rapports",
         "refunds": "Remboursements",
         "settings": "Paramètres",
+        "bank": "Coordonnées bancaires (RIB)",
         "sellers": "Vendeurs"
       }
     }

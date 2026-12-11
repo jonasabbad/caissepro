@@ -136,6 +136,7 @@ export default {
     cnieHelp: "National Identity Card (self-employed) — Format: 1-2 letters + 5-7 digits",
     accountHolderPlaceholder: "Account holder name",
     ribHelp: "Bank account identifier (RIB) — 24 digits",
+    bankOwnerOnly: "Only the account owner can change them.",
   },
   users: {
     title: 'User management',

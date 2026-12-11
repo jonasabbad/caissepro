@@ -241,6 +241,7 @@ export default {
     cashOutAboveLimit: "فوق {limit} درهم، يجب أن يُخرج المدير المبلغ من الصندوق",
     onlyManagerCorrectsDrawer: "المدير وحده يمكنه تصحيح رصيد الصندوق",
     onlyManagerArchivesInvoice: "المدير وحده يمكنه أرشفة فاتورة",
+    onlyOwnerChangesBank: "صاحب الحساب وحده يمكنه تعديل المعلومات البنكية",
     onlyManagerReassignsSale: "المدير وحده يمكنه تغيير الزبون أو البائع في عملية بيع",
     discountAboveSellerLimit: "الخصم مرتفع جدًا: أكثر من {pct}% أو أقل من سعر الشراء، اطلب ذلك من المدير",
   },

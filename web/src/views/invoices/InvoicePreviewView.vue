@@ -16,7 +16,8 @@ const router = useRouter();
 const id = computed(() => route.params.id);
 const { data: invoice, isLoading, isError } = useQuery({ queryKey: ['invoice', id], queryFn: () => invoicesApi.getById(id.value) });
 const { data: settings } = useQuery({ queryKey: ['tenant-settings'], queryFn: () => settingsApi.getTenantSettings() });
-const company = computed(() => companyFromSettings(settings.value));
+const { data: issuer } = useQuery({ queryKey: ['invoice-issuer'], queryFn: () => invoicesApi.getIssuer() });
+const company = computed(() => companyFromSettings(settings.value, issuer.value));
 const words = computed(() => {
   const s = amountInWords(invoice.value?.totalAmount);
   return s.charAt(0).toUpperCase() + s.slice(1);

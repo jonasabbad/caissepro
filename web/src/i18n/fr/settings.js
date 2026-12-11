@@ -135,6 +135,7 @@ export default {
     cnieHelp: "Carte Nationale d'Identité (Auto-entrepreneur) — Format : 1-2 lettres + 5-7 chiffres",
     accountHolderPlaceholder: "Nom du titulaire",
     ribHelp: "Relevé d'Identité Bancaire — 24 chiffres",
+    bankOwnerOnly: "Seul le propriétaire du compte peut les modifier.",
   },
   "users": {
     "title": "Gestion des utilisateurs",

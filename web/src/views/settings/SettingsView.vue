@@ -15,6 +15,7 @@ import {
 import { settingsApi } from '@/api/misc';
 import { authApi } from '@/api/auth';
 import { useAuthStore } from '@/stores/auth';
+import { isAccountOwner, seesBank } from '@/utils/permissions';
 import { currentLocale } from '@/i18n';
 import { getSavedPrinter, isQzAvailable, listPrinters, printHtml, setSavedPrinter } from '@/services/printer';
 import {
@@ -35,6 +36,9 @@ import ScannerDevicesManager from '@/components/scan/ScannerDevicesManager.vue';
 
 const { t } = useI18n();
 const auth = useAuthStore();
+// Bank details: shown to the owner and the managers he allows; only the owner changes them.
+const showBank = computed(() => seesBank(auth.user));
+const editBank = computed(() => isAccountOwner(auth.user));
 const queryClient = useQueryClient();
 const toast = ref({ show: false, message: '', type: 'success' });
 const ok = (message) => (toast.value = { show: true, message, type: 'success' });
@@ -187,8 +191,9 @@ const businessMut = useMutation({
   onError: (e) => fail(errMsg(e, t('settings.saveError'))),
 });
 function saveBusiness() {
-  if (ribError.value) return fail(ribError.value);
-  businessMut.mutate({ ...business.value, rib: business.value.rib.replace(/\s/g, '') });
+  if (editBank.value && ribError.value) return fail(ribError.value);
+  const { bankName, accountHolder, accountNumber, rib, ...rest } = business.value;
+  businessMut.mutate(editBank.value ? { ...rest, bankName, accountHolder, accountNumber, rib: rib.replace(/\s/g, '') } : rest);
 }
 const prefsMut = useMutation({
   mutationFn: (p) => settingsApi.updatePreferences(p),
@@ -468,12 +473,13 @@ async function unpairDrawer() {
             </div>
           </div>
 
-          <div class="card p-6 space-y-4">
+          <div v-if="showBank" class="card p-6 space-y-4">
             <div>
               <h2 class="text-lg font-semibold text-gray-900">{{ t('settings.bankingInfo') }}</h2>
               <p class="text-sm text-gray-500">{{ t('settings.bankingInfoHelp') }}</p>
+              <p v-if="!editBank" class="mt-1 text-sm text-gray-500">{{ t('settings.bankOwnerOnly') }}</p>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <fieldset :disabled="!editBank" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label class="label">{{ t('settings.bankName') }}</label>
                 <select v-model="business.bankName" class="input"><option value="">—</option><option v-for="b in Object.keys(BANK_CODES)" :key="b" :value="b">{{ b }}</option></select>
@@ -484,7 +490,7 @@ async function unpairDrawer() {
                 <label class="label">RIB</label><input v-model="business.rib" class="input font-mono" inputmode="numeric" maxlength="29" />
                 <p :class="['text-xs mt-1', ribError ? 'text-danger-600' : 'text-gray-500']">{{ ribError || t('settings.ribHelp') }}</p>
               </div>
-            </div>
+            </fieldset>
           </div>
           <button class="btn-primary" :disabled="businessMut.isPending.value" @click="saveBusiness">{{ t('common.save') }}</button>
         </div>

@@ -147,7 +147,8 @@ async function downloadPeriod(from, to, label, summaryInfo) {
   try {
     const rows = (await invoicesApi.getAll({ dateFrom: from, dateTo: to, isArchived: false, limit: 9999 })).invoices;
     if (!rows.length) return inform(t('invoices.noInvoicesInPeriod'));
-    const company = companyFromSettings(await settingsApi.getTenantSettings());
+    const [settings, issuer] = await Promise.all([settingsApi.getTenantSettings(), invoicesApi.getIssuer()]);
+    const company = companyFromSettings(settings, issuer);
     const sum = (k) => rows.reduce((s, i) => s + Number(i[k]), 0);
     const summary =
       summaryInfo?.type === 'ir'

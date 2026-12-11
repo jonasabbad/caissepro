@@ -3,6 +3,11 @@ import { http } from './http';
 const base = (id, type) => (type === 'standalone' ? `/invoices/standalone/${id}` : `/invoices/${id}`);
 
 export const invoicesApi = {
+  /** The bank details printed on invoices: { rib, bankName, accountHolder, accountNumber } (whoever prints invoices). */
+  async getIssuer() {
+    const { data } = await http.get('/invoices/issuer');
+    return data.data.issuer;
+  },
   /** { invoices, total, meta } — params: query, type, dateFrom, dateTo, isArchived, page, limit. */
   async getAll(params = {}) {
     const { data } = await http.get('/invoices', { params });
