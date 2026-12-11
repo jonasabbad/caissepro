@@ -6,6 +6,7 @@ import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/pagination.js';
 import { INFLOW_TYPES, moveCaisse, type CaisseType } from '../lib/caisse.js';
+import { assertCashOut, assertCountCorrection, assertTill } from '../lib/drawerRules.js';
 
 const moneySchema = z.object({ amount: z.coerce.number().positive('Montant invalide'), reason: z.string().trim().min(1, 'Le motif est obligatoire') });
 const adjustSchema = z.object({ newBalance: z.coerce.number(), reason: z.string().trim().min(1, 'Le motif est obligatoire') });
@@ -41,6 +42,7 @@ export default async function storesRoutes(app: FastifyInstance) {
 
   /** Drawer balance, movements of the period (default: today) and the period's in/out summary. */
   app.get('/stores/:id/caisse', async (req: Req<unknown, Record<string, string>, { id: string }>) => {
+    assertTill(req, 'view');
     const store = await loadStore(req.auth.tenantId, req.params.id);
     const today = new Date();
     const from = startOfDay(qStr(req.query.startDate) ?? today);
@@ -83,13 +85,16 @@ export default async function storesRoutes(app: FastifyInstance) {
   });
 
   app.get('/stores/:id/caisse/balance', async (req: Req<unknown, unknown, { id: string }>) => {
+    assertTill(req, 'view');
     const store = await loadStore(req.auth.tenantId, req.params.id);
     return ok({ balance: num(store.caisseBalance) });
   });
 
   const manual = (type: 'cash_in' | 'cash_out') => async (req: Req<z.infer<typeof moneySchema>, unknown, { id: string }>, reply: { header: (k: string, v: string) => unknown }) => {
+    assertTill(req, 'create');
     const store = await loadStore(req.auth.tenantId, req.params.id);
     const body = moneySchema.parse(req.body);
+    if (type === 'cash_out') assertCashOut(req, body.amount);
     const movement = await prisma.$transaction((tx) =>
       moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: store.id, delta: type === 'cash_in' ? body.amount : -body.amount, type, reason: body.reason, userId: req.auth.userId }),
     );
@@ -101,6 +106,8 @@ export default async function storesRoutes(app: FastifyInstance) {
 
   /** Count correction: sets the balance to the counted amount and logs the difference. */
   app.post('/stores/:id/caisse/adjust', async (req: Req<z.infer<typeof adjustSchema>, unknown, { id: string }>) => {
+    assertTill(req, 'create');
+    assertCountCorrection(req);
     const store = await loadStore(req.auth.tenantId, req.params.id);
     const body = adjustSchema.parse(req.body);
     const delta = r2(body.newBalance - num(store.caisseBalance));

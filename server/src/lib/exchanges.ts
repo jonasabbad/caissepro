@@ -8,7 +8,7 @@ import { moveStock } from './stock.js';
 import { moveCaisse } from './caisse.js';
 import type { AuthContext } from './auth.js';
 import { resolveStoreId } from './tenant.js';
-import { RETURN_REFUND_METHODS, assertSeller, lockSales, moneyHeld, priceLines, sellUnit, takeBack, totals, withoutChange, writeReturn } from './sales.js';
+import { RETURN_REFUND_METHODS, assertDiscountLimits, assertSeller, lockSales, moneyHeld, priceLines, sellUnit, takeBack, totals, withoutChange, writeReturn } from './sales.js';
 
 /**
  * Product exchange (swap) at the till: a customer brings back item(s) of one of their sales — typically because it
@@ -126,6 +126,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
     }
     // Same checks as a sale: devices not sold / quarantined / returned to supplier, one device once.
     const lines = await priceLines(tx, auth.tenantId, items);
+    assertDiscountLimits(auth, lines, input.discountAmount);
     // Same tax rate as the original sale; the discount can bring the replacements down to 0, never below.
     const t = totals(lines, input.discountAmount, num(original.taxRate));
     const total = t.totalAmount;

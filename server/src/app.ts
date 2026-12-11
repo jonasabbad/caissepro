@@ -8,6 +8,7 @@ import { ZodError } from 'zod';
 import { HttpError } from './lib/errors.js';
 import { routes } from './routes/index.js';
 import { UPLOAD_DIR } from './lib/uploads.js';
+import { hideMoney } from './lib/moneyVisibility.js';
 import { mkdirSync } from 'node:fs';
 
 export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; cert: Buffer } } = {}): Promise<FastifyInstance> {
@@ -73,6 +74,9 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
       statusCode: status,
     });
   });
+
+  // Costs and profit only for accounts allowed to see them (lib/moneyVisibility.ts), on every API answer.
+  app.addHook('preSerialization', hideMoney);
 
   await app.register(routes, { prefix: '/api/v1' });
 

@@ -230,7 +230,9 @@ describe('POS: selling price changed at the till', () => {
       payments: [{ method: 'cash', amount: 2517.5 }],
     });
     expect(r.status).toBe(200);
-    const tx = r.body.data.transaction;
+    // The cashier's answer has no cost or profit (security batch 2); the owner reads the recorded figures.
+    expect(r.body.data.transaction.totalProfit).toBeUndefined();
+    const tx = (await t.api.get(`/transactions/${r.body.data.transaction.id}`)).body.data.transaction;
     const line = tx.items.find((i: any) => i.productId === t.cable.id);
     expect([line.unitPrice, line.totalPrice, line.costPrice, line.profit]).toEqual(['22.50', '67.50', '6.00', '49.50']);
     // (22.50 − 6) × 3 + (2450 − 2000)
@@ -249,7 +251,8 @@ describe('POS: selling price changed at the till', () => {
     const t = await setup();
     const cashier = await cashierOf(t);
     expect((await cashier.post('/checkout', { items: [{ productId: t.cable.id, quantity: 1, unitPrice: -5 }], payments: [{ method: 'cash', amount: 0 }] })).status).toBe(400);
-    const tx = (await cashier.post('/checkout', { items: [{ productId: t.cable.id, quantity: 1, unitPrice: 20 }], payments: [{ method: 'cash', amount: 20 }] })).body.data.transaction;
+    // 23 DH: within the 10 % a cashier may take off the 25 DH price (security batch 2).
+    const tx = (await cashier.post('/checkout', { items: [{ productId: t.cable.id, quantity: 1, unitPrice: 23 }], payments: [{ method: 'cash', amount: 23 }] })).body.data.transaction;
     const del = await cashier.delete(`/transactions/${tx.id}`);
     expect(del.status).toBeGreaterThanOrEqual(400);
     expect((await t.api.get(`/transactions/${tx.id}`)).body.data.transaction.status).toBe('completed');

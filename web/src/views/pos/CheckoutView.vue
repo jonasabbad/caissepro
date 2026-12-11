@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -1353,7 +1355,7 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
             </div>
             <div class="text-end">
               <p class="font-bold text-gray-900">{{ formatCurrency(item.total) }}</p>
-              <p :class="['text-xs', item.profit >= 0 ? 'text-success-600' : 'text-danger-600']">{{ formatCurrency(item.profit, 'DH', item.profit > 0 ? '+' : '') }}</p>
+              <p v-if="money" :class="['text-xs', item.profit >= 0 ? 'text-success-600' : 'text-danger-600']">{{ formatCurrency(item.profit, 'DH', item.profit > 0 ? '+' : '') }}</p>
             </div>
           </div>
         </div>
@@ -1383,7 +1385,7 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           <div v-if="cart.applyTva" class="flex items-center justify-between text-sm">
             <span class="text-gray-500">{{ t('pos.tax') }} ({{ cart.taxRate }}%)</span><span class="font-medium">{{ formatCurrency(cart.taxAmount) }}</span>
           </div>
-          <div :class="['flex items-center justify-between text-sm', cart.totalProfit >= 0 ? 'text-success-600' : 'text-danger-600']">
+          <div v-if="money" :class="['flex items-center justify-between text-sm', cart.totalProfit >= 0 ? 'text-success-600' : 'text-danger-600']">
             <span>{{ t('pos.profit') }}</span><span class="font-medium">{{ formatCurrency(cart.totalProfit, 'DH', cart.totalProfit > 0 ? '+' : '') }}</span>
           </div>
           <div class="h-px bg-gray-200" />

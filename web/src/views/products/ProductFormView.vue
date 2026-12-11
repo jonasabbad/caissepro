@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { DEVICE_CATEGORY_SLUGS } from '@/config/categories';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -53,6 +55,8 @@ const STORAGE_OPTIONS = ['32GB', '64GB', '128GB', '256GB', '512GB', '1TB'];
 
 const productId = computed(() => route.params.id);
 const isEdit = computed(() => !!productId.value);
+// An account without the finance permission enters a cost when it adds a product, but never sees or changes it after.
+const hideCost = computed(() => isEdit.value && !money.value);
 const fromReceive = route.query.from === 'receive';
 
 const emptyVariants = () => ({ brand: '', model: '', storage: '', color: '', condition: '' });
@@ -358,12 +362,12 @@ function validate() {
   const e = {};
   if (!form.value.name.trim()) e.name = t('validation.required');
   if (!form.value.categoryId) e.categoryId = t('validation.required');
-  if (form.value.costPrice < 0) e.costPrice = t('validation.positive');
+  if (!hideCost.value && form.value.costPrice < 0) e.costPrice = t('validation.positive');
   if (form.value.retailPrice <= 0) e.retailPrice = t('validation.positive');
-  if (form.value.retailPrice < form.value.costPrice) e.retailPrice = t('validation.priceTooLow');
+  if (!hideCost.value && form.value.retailPrice < form.value.costPrice) e.retailPrice = t('validation.priceTooLow');
   if (packEnabled.value) {
     if (!Number.isInteger(pack.value.packSize) || pack.value.packSize < 2) e.packSize = t('validation.positive');
-    if (pack.value.packCostPrice <= 0) e.packCostPrice = t('validation.positive');
+    if (!hideCost.value && pack.value.packCostPrice <= 0) e.packCostPrice = t('validation.positive');
   }
   errors.value = e;
   const valid = Object.keys(e).length === 0;
@@ -443,8 +447,8 @@ const chip = (active) =>
         <div class="card space-y-4 p-6">
           <h2 class="border-b pb-2 text-lg font-semibold text-gray-900">{{ t('products.pricing') }}</h2>
           <div class="space-y-4">
-            <div class="grid grid-cols-2 gap-4">
-              <div>
+            <div :class="['grid gap-4', hideCost ? 'grid-cols-1' : 'grid-cols-2']">
+              <div v-if="!hideCost">
                 <label class="label">{{ t('products.costPrice') }} *</label>
                 <input
                   v-model.number="form.costPrice"
@@ -463,7 +467,7 @@ const chip = (active) =>
                 <p v-if="errors.retailPrice" class="mt-1 text-sm text-danger-600">{{ errors.retailPrice }}</p>
               </div>
             </div>
-            <div>
+            <div v-if="!hideCost">
               <label class="label">{{ t('products.margin') }}</label>
               <div class="input flex items-center justify-between bg-gray-50">
                 <span class="font-medium text-success-600">{{ formatCurrency(margin) }}</span>
@@ -487,13 +491,13 @@ const chip = (active) =>
                 <input v-model.number="pack.packSize" type="number" min="2" step="1" :class="['input', { 'input-error': errors.packSize }]" />
                 <p v-if="errors.packSize" class="mt-1 text-sm text-danger-600">{{ errors.packSize }}</p>
               </div>
-              <div>
+              <div v-if="!hideCost">
                 <label class="label">{{ t('products.packCostPrice') }} *</label>
                 <input v-model.number="pack.packCostPrice" type="number" min="0" step="0.01" :class="['input', { 'input-error': errors.packCostPrice }]" />
                 <p v-if="errors.packCostPrice" class="mt-1 text-sm text-danger-600">{{ errors.packCostPrice }}</p>
               </div>
             </div>
-            <div v-if="packUnitCost != null" class="input bg-gray-50 text-sm text-gray-700">
+            <div v-if="!hideCost && packUnitCost != null" class="input bg-gray-50 text-sm text-gray-700">
               {{ t('products.packUnitCost') }} :
               <span class="font-medium text-success-600">{{ formatCurrency(packUnitCost) }} {{ t('products.perPiece') }}</span>
             </div>

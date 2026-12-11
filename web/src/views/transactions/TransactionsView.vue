@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { intlLocale } from '@/i18n';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -140,7 +142,7 @@ async function exportCsv() {
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('transactions.customer') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('transactions.typeLabel') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('transactions.total') }}</th>
-              <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('transactions.profit') }}</th>
+              <th v-if="money" class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('transactions.profit') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('transactions.statusLabel') }}</th>
               <th class="px-4 py-3 text-end text-sm font-medium text-gray-500">{{ t('common.actions') }}</th>
             </tr>
@@ -184,7 +186,7 @@ async function exportCsv() {
                   <span class="text-xs text-danger-600">{{ t('transactions.dueAmount', { amount: formatCurrency(tx.totalAmount - tx.amountPaid) }) }}</span>
                 </div>
               </td>
-              <td :class="['px-4 py-3 font-medium whitespace-nowrap', tx.totalProfit > 0 ? 'text-success-600' : tx.totalProfit < 0 ? 'text-danger-600' : 'text-gray-500']">
+              <td v-if="money" :class="['px-4 py-3 font-medium whitespace-nowrap', tx.totalProfit > 0 ? 'text-success-600' : tx.totalProfit < 0 ? 'text-danger-600' : 'text-gray-500']">
                 {{ formatCurrency(tx.totalProfit, 'DH', tx.totalProfit > 0 ? '+' : '') }}
               </td>
               <td class="px-4 py-3"><span :class="['badge', STATUS_BADGE[tx.status] || 'badge-secondary']">{{ t(`transactions.status.${tx.status}`) }}</span></td>

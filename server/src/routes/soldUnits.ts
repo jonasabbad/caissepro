@@ -16,6 +16,7 @@ import { canonicalName, nameKey, nameResolver } from '../lib/deviceNames.js';
 import { lockOrder, orderInvoices } from '../lib/orderMoney.js';
 import { moveDeviceDisposition } from '../lib/defective.js';
 import { soldDeviceLine } from '../lib/sales.js';
+import { seesMoney } from '../lib/moneyVisibility.js';
 
 const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
@@ -438,6 +439,11 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
     const input = unitSchema.partial().parse(req.body);
+    // An account that cannot see the purchase price cannot change it, nor the purchase it belongs to (its origin,
+    // supplier and order): its edit form cannot tell them apart, and changing them would rewrite the cost.
+    if (!seesMoney(req)) {
+      for (const k of ['purchasePrice', 'purchaseSource', 'purchaseNote', 'purchasedAt', 'supplierId', 'supplierOrderId'] as const) delete input[k];
+    }
     checkImage(req.auth.tenantId, input.imageUrl);
     await assertUniqueImei(req.auth.tenantId, input.imei, existing.id);
     const { data: resolved, record } = await resolvePurchase(req.auth.tenantId, input, existing);

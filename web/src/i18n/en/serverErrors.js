@@ -238,5 +238,10 @@ export default {
     exchangeReplacementInvalid: "Invalid replacement item",
     exchangeReasonNote: "Give the reason",
     exchangeSaleNoCancel: "This sale is part of an exchange: it cannot be cancelled separately",
+    cashOutAboveLimit: "Above {limit} DH, cash must be taken out of the drawer by a manager",
+    onlyManagerCorrectsDrawer: "Only a manager can correct the drawer balance",
+    onlyManagerArchivesInvoice: "Only a manager can archive an invoice",
+    onlyManagerReassignsSale: "Only a manager can change the customer or the seller of a sale",
+    discountAboveSellerLimit: "Discount too high: above {pct}% or below the cost price, ask a manager",
   },
 };

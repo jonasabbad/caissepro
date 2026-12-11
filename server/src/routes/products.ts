@@ -11,6 +11,7 @@ import { resolveStoreId } from '../lib/tenant.js';
 import { isAllowedImageUrl, removeUpload } from '../lib/uploads.js';
 import { generateProductBarcode } from '../lib/codes.js';
 import { assertCategoryUsable } from './categories.js';
+import { seesMoney } from '../lib/moneyVisibility.js';
 
 const money = z.coerce.number().min(0);
 const optMoney = z.union([z.coerce.number().min(0), z.null()]).optional();
@@ -198,6 +199,11 @@ export default async function productRoutes(app: FastifyInstance) {
     if (!existing) throw notFound('Product', req.params.id);
     // Stock is changed through adjustments only; a quantity sent here is ignored.
     const input = productSchema.partial().parse(req.body);
+    // An account that cannot see the cost cannot change it either (its form has no cost to send back).
+    if (!seesMoney(req)) {
+      delete input.costPrice;
+      delete input.packCostPrice;
+    }
     await assertUniqueBarcode(req.auth.tenantId, input.barcode, existing.id);
     checkImage(req.auth.tenantId, input.imageUrl);
     if (input.categoryId) await assertCategoryUsable(req.auth.tenantId, input.categoryId);
@@ -246,7 +252,7 @@ export default async function productRoutes(app: FastifyInstance) {
     const product = await prisma.$transaction(async (tx) => {
       const existing = await tx.product.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
       if (!existing) throw notFound('Product', req.params.id);
-      if (body.packCostPrice && existing.packSize && existing.packSize >= 2) {
+      if (body.packCostPrice && seesMoney(req) && existing.packSize && existing.packSize >= 2) {
         await tx.product.update({
           where: { id: existing.id },
           data: { packCostPrice: body.packCostPrice, costPrice: r2(body.packCostPrice / existing.packSize) },

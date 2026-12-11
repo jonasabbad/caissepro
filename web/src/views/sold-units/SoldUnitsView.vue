@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { intlLocale } from '@/i18n';
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -365,9 +367,9 @@ const th = 'px-4 py-3 text-start text-xs font-medium uppercase text-gray-500';
               <th :class="th">{{ t('soldUnits.imeiSerial') }}</th>
               <th :class="th">{{ t('soldUnits.condition') }}</th>
               <th :class="th">{{ t('soldUnits.source') }}</th>
-              <th :class="th">{{ t('soldUnits.purchasePrice') }}</th>
+              <th v-if="money" :class="th">{{ t('soldUnits.purchasePrice') }}</th>
               <th :class="th">{{ t('soldUnits.salePrice') }}</th>
-              <th :class="th">{{ t('soldUnits.profit') }}</th>
+              <th v-if="money" :class="th">{{ t('soldUnits.profit') }}</th>
               <th :class="th">{{ t('soldUnits.status') }}</th>
               <th :class="[th, 'text-end']">{{ t('common.actions') }}</th>
             </tr>
@@ -435,9 +437,9 @@ const th = 'px-4 py-3 text-start text-xs font-medium uppercase text-gray-500';
                 </div>
                 <span v-else class="text-gray-400">-</span>
               </td>
-              <td class="px-4 py-3 text-sm">{{ formatCurrency(u.purchasePrice) }}</td>
+              <td v-if="money" class="px-4 py-3 text-sm">{{ formatCurrency(u.purchasePrice) }}</td>
               <td class="px-4 py-3 text-sm font-medium">{{ formatCurrency(u.salePrice) }}</td>
-              <td class="px-4 py-3 text-sm">
+              <td v-if="money" class="px-4 py-3 text-sm">
                 <span :class="['font-medium', Number(u.profit) >= 0 ? 'text-success-600' : 'text-danger-600']">
                   <template v-if="Number(u.profit) > 0">+</template>{{ formatCurrency(u.profit) }}
                 </span>

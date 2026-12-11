@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { hasManagerRole } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import { intlLocale } from '@/i18n';
@@ -146,7 +148,7 @@ const PRESETS = computed(() => [
         color="blue"
       />
       <KpiCard
-        v-if="hasWidget('realProfit')"
+        v-if="money && hasWidget('realProfit')"
         :title="t('dashboard.realProfit')"
         :value="formatCurrency(profit, 'DH', profit > 0 ? '+' : '')"
         :subtitle="`${(kpis?.realProfit?.margin ?? 0).toFixed(1)}% ${t('dashboard.margin')}`"
@@ -173,14 +175,14 @@ const PRESETS = computed(() => [
       <KpiCard
         :title="t('dashboard.repairs')"
         :value="formatCurrency(kpis?.repairs?.revenue ?? 0)"
-        :subtitle="`${t('dashboard.repairProfit')}: ${formatCurrency(kpis?.repairs?.profit ?? 0)} · ${kpis?.repairs?.count ?? 0} ${t('dashboard.realized')}`"
+        :subtitle="money ? `${t('dashboard.repairProfit')}: ${formatCurrency(kpis?.repairs?.profit ?? 0)} · ${kpis?.repairs?.count ?? 0} ${t('dashboard.realized')}` : `${kpis?.repairs?.count ?? 0} ${t('dashboard.realized')}`"
         :change="kpis?.repairs?.comparison"
         :icon="WrenchScrewdriverIcon"
         color="green"
       />
     </div>
 
-    <div v-if="pnl" class="card p-5 mb-6">
+    <div v-if="money && pnl" class="card p-5 mb-6">
       <h2 class="font-semibold text-gray-900 mb-1">{{ t('dashboard.profitStatement') }}</h2>
       <p class="text-xs text-gray-500 mb-4">{{ t('dashboard.profitStatementHint') }}</p>
       <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 text-sm">
@@ -236,16 +238,16 @@ const PRESETS = computed(() => [
           <div class="grid grid-cols-2 gap-3 text-sm">
             <div><p class="text-gray-500">{{ t('dashboard.sales') }}</p><p class="font-semibold">{{ formatCurrency(s.sales) }}</p></div>
             <div><p class="text-gray-500">{{ t('dashboard.transactions') }}</p><p class="font-semibold">{{ s.transactionCount }}</p></div>
-            <div>
+            <div v-if="money">
               <p class="text-gray-500">{{ t('dashboard.profit') }}</p>
               <p :class="['font-semibold', s.profit >= 0 ? 'text-green-600' : 'text-red-600']">{{ formatCurrency(s.profit) }}</p>
             </div>
             <div><p class="text-gray-500">{{ t('dashboard.drawer') }}</p><p class="font-semibold">{{ formatCurrency(s.caisseBalance) }}</p></div>
           </div>
-          <div class="mt-3 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+          <div v-if="money" class="mt-3 h-1.5 bg-gray-100 rounded-full overflow-hidden">
             <div :class="['h-full rounded-full', s.margin >= 20 ? 'bg-green-500' : s.margin >= 10 ? 'bg-amber-500' : 'bg-red-500']" :style="{ width: `${Math.min(Math.max(s.margin, 0), 100)}%` }" />
           </div>
-          <p class="text-xs text-gray-500 mt-1">{{ s.margin.toFixed(1) }}% {{ t('dashboard.margin') }}</p>
+          <p v-if="money" class="text-xs text-gray-500 mt-1">{{ s.margin.toFixed(1) }}% {{ t('dashboard.margin') }}</p>
         </div>
       </div>
     </div>

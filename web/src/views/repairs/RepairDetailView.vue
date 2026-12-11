@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { intlLocale } from '@/i18n';
 import { computed, ref, watch } from 'vue';
 import QRCode from 'qrcode';
@@ -67,6 +69,8 @@ const closed = computed(() => repair.value?.status === 'cancelled' || repair.val
 // Profit as computed by the server (lib/profit.ts): revenue − parts − technician − other, capitalized for stock devices.
 const fin = computed(() => repair.value?.financials);
 const margin = computed(() => fin.value?.profit ?? 0);
+// Without the finance permission the server sends the parts, labour and other costs but not their total.
+const costsOnly = computed(() => Number(fin.value?.partsCost || 0) + Number(fin.value?.laborCost || 0) + Number(fin.value?.otherCost || 0));
 const marginPct = computed(() => (!fin.value?.revenue ? 0 : Math.round((margin.value / fin.value.revenue) * 100)));
 const PAY_BADGE = { unpaid: 'bg-red-100 text-red-700', partial: 'bg-amber-100 text-amber-700', paid: 'bg-emerald-100 text-emerald-700' };
 
@@ -355,11 +359,11 @@ async function printLabel() {
             <div class="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center"><BanknotesIcon class="w-5 h-5 text-gray-600" /></div>
             <div>
               <p class="text-sm text-gray-500">{{ t('repairs.totalCost') }}</p>
-              <p class="text-xl font-bold text-gray-900">{{ formatCurrency(repair.totalCost) }}</p>
+              <p class="text-xl font-bold text-gray-900">{{ formatCurrency(repair.totalCost ?? costsOnly) }}</p>
             </div>
           </div>
         </div>
-        <div class="card p-4">
+        <div v-if="money" class="card p-4">
           <div class="flex items-center gap-3">
             <div :class="['w-10 h-10 rounded-full flex items-center justify-center', margin >= 0 ? 'bg-success-100' : 'bg-danger-100']">
               <ArrowTrendingUpIcon :class="['w-5 h-5', margin >= 0 ? 'text-success-600' : 'text-danger-600']" />
@@ -405,7 +409,7 @@ async function printLabel() {
           <p v-else class="text-sm text-gray-400">{{ t('repairs.payment.none') }}</p>
         </div>
 
-        <div class="card p-5">
+        <div v-if="money" class="card p-5">
           <h2 class="font-semibold text-gray-900 mb-1">{{ t('repairs.profit.breakdown') }}</h2>
           <p class="text-xs text-gray-500 mb-4">{{ t('repairs.profit.formula') }}</p>
           <div class="space-y-2 text-sm">
@@ -589,16 +593,16 @@ async function printLabel() {
                   <input v-model="productSearch" type="text" class="input mb-2" :placeholder="t('repairs.expenseForm.searchPart')" />
                   <select v-model="expense.productId" class="input" size="5">
                     <option v-for="p in stockProducts || []" :key="p.id" :value="p.id" :disabled="p.stockQuantity <= 0">
-                      {{ p.name }} — {{ t('repairs.expenseForm.inStock', { n: p.stockQuantity }) }} · {{ formatCurrency(p.costPrice) }}
+                      {{ p.name }} — {{ t('repairs.expenseForm.inStock', { n: p.stockQuantity }) }}<template v-if="money"> · {{ formatCurrency(p.costPrice) }}</template>
                     </option>
                   </select>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
+                <div :class="['grid gap-3', money ? 'grid-cols-2' : 'grid-cols-1']">
                   <div>
                     <label class="label">{{ t('repairs.expenseForm.quantity') }}</label>
                     <input v-model.number="expense.quantity" type="number" min="1" :max="selectedPart?.stockQuantity" class="input" />
                   </div>
-                  <div>
+                  <div v-if="money">
                     <label class="label">{{ t('repairs.expenseForm.cost') }}</label>
                     <p class="input bg-gray-50">{{ formatCurrency((Number(selectedPart?.costPrice) || 0) * (expense.quantity || 0)) }}</p>
                   </div>

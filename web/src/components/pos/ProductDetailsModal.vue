@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { intlLocale } from '@/i18n';
 import { itemCost } from '@/utils/cost';
 import { computed } from 'vue';
@@ -205,7 +207,7 @@ function add() {
             </div>
           </template>
 
-          <div class="bg-success-50 p-4 rounded-xl mb-6">
+          <div v-if="money" class="bg-success-50 p-4 rounded-xl mb-6">
             <div class="flex items-center justify-between">
               <div>
                 <span class="text-xs text-success-600 uppercase font-medium">{{ t('pos.estimatedProfit') }}</span>

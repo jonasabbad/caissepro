@@ -78,3 +78,12 @@ export function firstAllowedPage(user) {
   for (const [path, module] of PAGE_MODULES) if (can(user, module, 'view')) return path;
   return '/app/settings'; // own profile and password, always available
 }
+
+/**
+ * May this account see costs, purchase prices, profit and margins? Like the server (lib/moneyVisibility.ts): only with
+ * the finance permission, and never while the account is locked for a seller. Hides what the server leaves out.
+ */
+export function seesMoney(user) {
+  if (!user || user.sellerMode) return false;
+  return can(user, 'finance', 'view');
+}

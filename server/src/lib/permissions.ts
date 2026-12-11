@@ -107,6 +107,12 @@ export function cleanPermissions(input: unknown): Permissions {
   return out;
 }
 
+/**
+ * Modules an account whose permissions were never set does not get, although its role allows them: they must be
+ * ticked on the account. Supplier orders spend the shop's money (the owner's decision of 2026-12-11).
+ */
+const NOT_BY_DEFAULT: Module[] = ['supplierOrders'];
+
 /** The access an account really has: its permissions within its role's ceiling (everything for the owner). */
 export function effectivePermissions(user: { roles: Role[]; permissions: string | null }): Permissions {
   const ceiling = roleCeiling(user.roles);
@@ -115,15 +121,25 @@ export function effectivePermissions(user: { roles: Role[]; permissions: string 
   const out: Permissions = {};
   for (const m of MODULES) {
     out[m] = {};
-    for (const a of MODULE_ACTIONS[m]) out[m]![a] = !!ceiling[m]?.[a] && (chosen ? !!chosen[m]?.[a] : true);
+    for (const a of MODULE_ACTIONS[m]) out[m]![a] = !!ceiling[m]?.[a] && (chosen ? !!chosen[m]?.[a] : !NOT_BY_DEFAULT.includes(m));
   }
   return out;
+}
+
+/**
+ * May this account see costs, purchase prices, profit and margins? Only with the finance permission (managers and
+ * the owner, unless it was removed from them), and never while locked for a seller at the till.
+ */
+export function canSeeFinance(user: { roles: Role[]; permissions: string | null; sellerMode?: boolean }) {
+  if (user.sellerMode) return false;
+  return can(effectivePermissions(user), 'finance', 'view');
 }
 
 export const can = (p: Permissions, m: Module, a: Action) => !!p[m]?.[a];
 
 /** Routes that every signed-in account needs whatever its permissions (session, own profile, reference data…). */
-const OPEN = new Set(['auth', 'reference', 'subscriptions', 'uploads', 'tenant', 'scanner', 'scan', 'tac', 'health', 'paper-orders', 'stores', 'catalog', 'accessory-catalog']);
+// `public`: pages opened without an account (a customer following a repair), never signed in.
+const OPEN = new Set(['auth', 'public', 'reference', 'subscriptions', 'uploads', 'tenant', 'scanner', 'scan', 'tac', 'health', 'paper-orders', 'stores', 'catalog', 'accessory-catalog']);
 
 const MODULE_OF: Record<string, Module> = {
   dashboard: 'dashboard',
@@ -154,8 +170,11 @@ const MODULE_OF: Record<string, Module> = {
   sellers: 'sellers',
 };
 
-/** The module and action an API route needs, or null when it is open to every signed-in account. */
-export function routePermission(method: string, url: string): { module: Module; action: Action } | null {
+/**
+ * The module and action an API route needs, null when it is open to every signed-in account on purpose, or
+ * 'unknown' for an address of no known group: refused to every account but the owner's.
+ */
+export function routePermission(method: string, url: string): { module: Module; action: Action } | null | 'unknown' {
   const path = url.replace(/^\/api\/v1/, '').split('?')[0];
   const parts = path.split('/').filter(Boolean);
   const head = parts[0] ?? '';
@@ -163,10 +182,12 @@ export function routePermission(method: string, url: string): { module: Module; 
   // Exchanges are returns at the till followed by a sale: whoever may take returns at the till may exchange.
   if (head === 'exchanges') return { module: 'refunds', action: 'create' };
   let module = MODULE_OF[head];
-  if (!module) return null;
+  if (!module) return 'unknown';
   if (head === 'reports' && parts[1] === 'profit-loss') module = 'finance';
   if (head === 'checkout' && parts[1] === 'return') return { module: 'refunds', action: 'create' };
   if (head === 'checkout') return { module: 'pos', action: method === 'GET' ? 'view' : 'create' };
+  // Correcting stock by hand is an inventory action, not a product edit.
+  if (head === 'products' && parts[2] === 'adjust-stock') return { module: 'inventory', action: 'edit' };
   if (head === 'reservations') return { module: 'pos', action: method === 'GET' ? 'view' : 'create' };
   const m = method.toUpperCase();
   // The list of sellers a sale can be credited to, read by every till.
@@ -204,6 +225,7 @@ const SELLER_MODE_MODULES: Module[] = ['pos', 'products', 'phones', 'customers',
 
 function checkSellerMode(found: { module: Module; action: Action } | null, method: string, url: string) {
   if (!found) return;
+  if (found.module === 'inventory') throw forbidden('Compte verrouillé en mode vendeur', 'SELLER_MODE');
   if (found.module === 'refunds' && found.action === 'create') return; // returns at the till
   // Adding a phone to stock picks its supplier (the supplier list, and that supplier's open orders).
   if (method === 'GET' && /^(\/api\/v1)?\/suppliers(\/|$|\?)/.test(url)) return;
@@ -213,7 +235,12 @@ function checkSellerMode(found: { module: Module; action: Action } | null, metho
 
 export function checkPermission(req: FastifyRequest, user: { roles: Role[]; permissions: string | null; sellerMode?: boolean }) {
   const url = req.routeOptions?.url ?? req.url;
-  const found = routePermission(req.method, url);
+  const route = routePermission(req.method, url);
+  if (route === 'unknown') {
+    if (isOwner(user.roles) && !user.sellerMode) return;
+    throw forbidden('Vous n’avez pas l’autorisation pour cette action', 'PERMISSION');
+  }
+  const found = route;
   if (user.sellerMode) checkSellerMode(found, req.method.toUpperCase(), url);
   if (isOwner(user.roles)) return;
   if (!found) return;
@@ -221,5 +248,7 @@ export function checkPermission(req: FastifyRequest, user: { roles: Role[]; perm
   const p = effectivePermissions(user);
   if (can(p, need.module, need.action)) return;
   if (need.action === 'view' && TILL_READS.includes(need.module) && can(p, 'pos', 'create')) return;
+  // Adding a phone to stock picks its supplier from the list (not the suppliers' accounts or orders).
+  if (req.method.toUpperCase() === 'GET' && /^(\/api\/v1)?\/suppliers$/.test(url) && can(p, 'phones', 'create')) return;
   throw forbidden('Vous n’avez pas l’autorisation pour cette action', 'PERMISSION');
 }

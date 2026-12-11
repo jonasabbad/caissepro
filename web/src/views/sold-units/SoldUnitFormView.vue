@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
@@ -84,6 +86,8 @@ const PURCHASE_SOURCES = ['supplier', 'other', 'unknown'];
 const today = new Date().toISOString().slice(0, 10);
 const bySupplier = computed(() => details.value.purchaseSource === 'supplier');
 const costRecorded = computed(() => details.value.purchaseSource !== 'unknown');
+// An account without the finance permission enters the purchase price when it adds a device, never sees or changes it after.
+const hideCost = computed(() => isEdit.value && !money.value);
 // A device received with its order keeps that order as its purchase record (its origin is not edited here).
 const lockedOrder = ref(null);
 // Same query as the Purchase information card (shared cache): gives the linked order's number.
@@ -260,11 +264,11 @@ function validate() {
     if (details.value.imei && !imeiCheck.value?.valid) e.imei = imeiCheck.value?.message || t('soldUnits.imeiInvalid');
   }
   if (isComputer.value && !device.value.ram) e.ram = t('validation.required');
-  if (costRecorded.value && details.value.purchasePrice < 0) e.purchasePrice = t('validation.positive');
+  if (!hideCost.value && costRecorded.value && details.value.purchasePrice < 0) e.purchasePrice = t('validation.positive');
   if (details.value.salePrice <= 0) e.salePrice = t('validation.positive');
-  else if (costRecorded.value && details.value.salePrice < details.value.purchasePrice) e.salePrice = t('validation.priceTooLow');
+  else if (!hideCost.value && costRecorded.value && details.value.salePrice < details.value.purchasePrice) e.salePrice = t('validation.priceTooLow');
   if (bySupplier.value && !lockedOrder.value && !details.value.supplierId) e.supplierId = t('soldUnits.purchaseSource.supplierRequired');
-  if (bySupplier.value && !lockedOrder.value && !(details.value.purchasePrice > 0)) e.purchasePrice = t('soldUnits.purchaseSource.costRequired');
+  if (!hideCost.value && bySupplier.value && !lockedOrder.value && !(details.value.purchasePrice > 0)) e.purchasePrice = t('soldUnits.purchaseSource.costRequired');
   errors.value = e;
   return Object.keys(e).length === 0;
 }
@@ -364,7 +368,7 @@ async function submit() {
       notes: details.value.notes || undefined,
       deviceType: deviceType.value,
       // A device received with its order keeps it: its purchase part is not sent.
-      ...(lockedOrder.value ? {} : purchasePayload()),
+      ...(lockedOrder.value || hideCost.value ? {} : purchasePayload()),
       imageUrl: details.value.imageUrl || null,
       boxBarcode: !isEdit.value ? details.value.boxBarcode || null : undefined,
     });
@@ -528,8 +532,8 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
       <div class="space-y-6">
         <div class="card space-y-4 p-6">
           <h2 :class="section">{{ t('soldUnits.pricing') }}</h2>
-          <div class="grid grid-cols-2 gap-4">
-            <div v-if="costRecorded">
+          <div :class="['grid gap-4', hideCost ? 'grid-cols-1' : 'grid-cols-2']">
+            <div v-if="costRecorded && !hideCost">
               <label class="label">{{ t('soldUnits.purchasePrice') }} *</label>
               <input
                 v-model.number="details.purchasePrice"
@@ -548,7 +552,7 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
               <p v-if="errors.salePrice" class="mt-1 text-sm text-danger-600">{{ errors.salePrice }}</p>
             </div>
           </div>
-          <div v-if="costRecorded" class="rounded-lg bg-gray-50 p-4">
+          <div v-if="costRecorded && !hideCost" class="rounded-lg bg-gray-50 p-4">
             <div class="flex items-center justify-between">
               <span class="text-gray-600">{{ t('soldUnits.profit') }}</span>
               <div class="text-end">
@@ -559,8 +563,9 @@ const section = 'border-b pb-2 text-lg font-semibold text-gray-900';
           </div>
         </div>
 
-        <!-- Purchase source: supplier (a real purchase: new, or added to one of its purchases), another source, or not recorded. -->
-        <div class="card space-y-4 p-6">
+        <!-- Purchase source: supplier (a real purchase: new, or added to one of its purchases), another source, or not recorded.
+             Hidden when editing without the finance permission: the purchase and its cost stay as they are. -->
+        <div v-if="!hideCost" class="card space-y-4 p-6">
           <h2 :class="section">{{ t('soldUnits.purchaseSource.title') }}</h2>
           <p v-if="lockedOrder" class="rounded-lg bg-gray-50 p-3 text-sm text-gray-600">{{ t('soldUnits.purchaseSource.locked', { order: lockedOrderNumber }) }}</p>
           <template v-else>

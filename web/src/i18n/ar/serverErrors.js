@@ -238,5 +238,10 @@ export default {
     exchangeReplacementInvalid: "المنتج البديل غير صالح",
     exchangeReasonNote: "وضّح السبب",
     exchangeSaleNoCancel: "هذا البيع جزء من عملية تبديل: لا يمكن إلغاؤه وحده",
+    cashOutAboveLimit: "فوق {limit} درهم، يجب أن يُخرج المدير المبلغ من الصندوق",
+    onlyManagerCorrectsDrawer: "المدير وحده يمكنه تصحيح رصيد الصندوق",
+    onlyManagerArchivesInvoice: "المدير وحده يمكنه أرشفة فاتورة",
+    onlyManagerReassignsSale: "المدير وحده يمكنه تغيير الزبون أو البائع في عملية بيع",
+    discountAboveSellerLimit: "الخصم مرتفع جدًا: أكثر من {pct}% أو أقل من سعر الشراء، اطلب ذلك من المدير",
   },
 };

@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { prisma, Prisma, type Tx } from './prisma.js';
-import { badRequest, conflict, notFound } from './errors.js';
+import { HttpError, badRequest, conflict, notFound } from './errors.js';
 import { num, r2 } from './serialize.js';
 import { makeRef } from './refs.js';
 import { moveStock } from './stock.js';
 import { moveCaisse } from './caisse.js';
-import { isManager, type AuthContext } from './auth.js';
+import { actsAsManager, isManager, type AuthContext } from './auth.js';
 import { resolveStoreId } from './tenant.js';
 import { createUnit } from '../routes/soldUnits.js';
 
@@ -83,6 +83,8 @@ export interface PricedLine {
   profit: number;
   saleMode: string | null;
   variants: string | null;
+  /** Catalogue price of one piece (the box price shared out for a box); not saved, used for the discount limit. */
+  listPrice?: number;
 }
 
 export async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput['items']) {
@@ -111,6 +113,7 @@ export async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput[
         profit: r2(total - cost),
         saleMode: null,
         variants: JSON.stringify({ brand: unit.brand, model: unit.model, storage: unit.storage ?? '', color: unit.color ?? '' }),
+        listPrice: num(unit.salePrice),
       });
       continue;
     }
@@ -132,6 +135,10 @@ export async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput[
       profit: r2(total - cost * item.quantity),
       saleMode: item.saleMode ?? null,
       variants: product.variants,
+      listPrice:
+        item.saleMode === 'pack' && product.packSize && product.packSize >= 2 && num(product.packRetailPrice) > 0
+          ? num(product.packRetailPrice) / product.packSize
+          : num(product.retailPrice),
     });
   }
   return lines;
@@ -163,6 +170,38 @@ export function totals(lines: PricedLine[], discountAmount: number, taxRate: num
   const totalCost = r2(lines.reduce((s, l) => s + l.costPrice * l.quantity, 0));
   const totalProfit = r2(lines.reduce((s, l) => s + l.profit, 0) - discountAmount);
   return { subtotal, taxAmount, totalAmount, totalCost, totalProfit };
+}
+
+/** Most a seller can take off the catalogue price without a manager (the owner's decision of 2026-12-11). */
+export const SELLER_MAX_DISCOUNT = 0.1;
+
+/**
+ * A seller (any account but a manager or the owner on their own account) sells at 90 % of the catalogue price at
+ * least, on each line and on the whole sale, and never lowers a price below its cost. A price the customer pays above
+ * the catalogue (or a negative discount) has no limit. The message never tells the cost.
+ */
+export function assertDiscountLimits(auth: Pick<AuthContext, 'roles' | 'sellerMode'>, lines: PricedLine[], discountAmount: number) {
+  if (actsAsManager(auth)) return;
+  const refuse = () => {
+    throw new HttpError(400, `Remise trop élevée : au-delà de ${SELLER_MAX_DISCOUNT * 100} % ou sous le prix d’achat, demandez à un responsable`, 'DISCOUNT_LIMIT');
+  };
+  const eps = 0.005;
+  let listSum = 0;
+  let costSum = 0;
+  for (const l of lines) {
+    const list = r2((l.listPrice ?? l.unitPrice) * l.quantity);
+    const cost = r2(l.costPrice * l.quantity);
+    listSum += list;
+    costSum += cost;
+    const lowered = list <= 0 || l.totalPrice < list - eps;
+    if (!lowered) continue;
+    if (l.totalPrice < r2(list * (1 - SELLER_MAX_DISCOUNT)) - eps) refuse();
+    if (l.totalPrice < cost - eps) refuse();
+  }
+  if (discountAmount <= 0) return;
+  const net = r2(lines.reduce((s, l) => s + l.totalPrice, 0) - discountAmount);
+  if (net < r2(listSum * (1 - SELLER_MAX_DISCOUNT)) - eps) refuse();
+  if (net < r2(costSum) - eps) refuse();
 }
 
 /** Totals for the cart without saving anything (POST /checkout/preview). */
@@ -197,6 +236,7 @@ export async function createSale(
   return prisma.$transaction(async (tx) => {
     const lines = await priceLines(tx, auth.tenantId, input.items);
     const discount = input.discountAmount ?? 0;
+    assertDiscountLimits(auth, lines, discount);
     const t = totals(lines, discount, input.taxRate);
     const tradeInValue = r2((opts.tradeInDevices ?? []).reduce((s, d) => s + d.tradeInValue, 0));
     const paid = r2(input.payments.reduce((s, p) => s + p.amount, 0));

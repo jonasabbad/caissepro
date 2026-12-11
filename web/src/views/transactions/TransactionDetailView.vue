@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { dt, intlLocale } from '@/i18n';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -369,7 +371,7 @@ const receiptChange = computed(() => {
           <div class="flex justify-between pt-2 border-t border-gray-200">
             <span class="text-lg font-bold text-gray-900">{{ t('pos.total') }}</span><span class="text-lg font-bold text-gray-900">{{ formatCurrency(tx.totalAmount) }}</span>
           </div>
-          <div :class="['flex justify-between text-sm', tx.totalProfit > 0 ? 'text-success-600' : tx.totalProfit < 0 ? 'text-danger-600' : 'text-gray-500']">
+          <div v-if="money" :class="['flex justify-between text-sm', tx.totalProfit > 0 ? 'text-success-600' : tx.totalProfit < 0 ? 'text-danger-600' : 'text-gray-500']">
             <span>{{ t('pos.profit') }}</span><span class="font-medium">{{ formatCurrency(tx.totalProfit, 'DH', tx.totalProfit > 0 ? '+' : '') }}</span>
           </div>
         </div>

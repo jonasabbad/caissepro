@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma, Prisma } from '../lib/prisma.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
-import { isManager } from '../lib/auth.js';
+import { actsAsManager, isManager } from '../lib/auth.js';
+import { changeHistory, logChange } from '../lib/changeLog.js';
+import { seesMoney } from '../lib/moneyVisibility.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { dateRange, pageMeta, pageParams, qStr } from '../lib/pagination.js';
@@ -139,7 +141,9 @@ export default async function transactionRoutes(app: FastifyInstance) {
       (await prisma.customer.findMany({ where: { id: { in: rows.map((r) => r.customerId).filter(Boolean) as string[] } } })).map((x) => [x.id, x]),
     );
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const header = ['Numéro', 'Date', 'Type', 'Statut', 'Client', 'Articles', 'Sous-total', 'TVA', 'Remise', 'Total', 'Payé', 'Reste', 'Profit', 'Paiement'];
+    // The profit column only for accounts allowed to see it.
+    const money = seesMoney(req);
+    const header = ['Numéro', 'Date', 'Type', 'Statut', 'Client', 'Articles', 'Sous-total', 'TVA', 'Remise', 'Total', 'Payé', 'Reste', ...(money ? ['Profit'] : []), 'Paiement'];
     const lines = rows.map((r) => {
       const cust = r.customerId ? customers.get(r.customerId) : null;
       return [
@@ -155,7 +159,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
         num(r.totalAmount).toFixed(2),
         num(r.amountPaid).toFixed(2),
         num(r.amountRemaining).toFixed(2),
-        num(r.totalProfit).toFixed(2),
+        ...(money ? [num(r.totalProfit).toFixed(2)] : []),
         [...new Set(r.payments.map((p) => p.method))].join('/'),
       ]
         .map(esc)
@@ -291,8 +295,23 @@ export default async function transactionRoutes(app: FastifyInstance) {
     // Only a customer / seller of this business can be attached (no pointing a sale at another business's records).
     if (body.customerId && !(await prisma.customer.count({ where: { id: body.customerId, tenantId: req.auth.tenantId } }))) throw notFound('Customer', body.customerId);
     if (body.employeeId && !(await prisma.employee.count({ where: { id: body.employeeId, tenantId: req.auth.tenantId } }))) throw badRequest('Vendeur introuvable');
-    await prisma.transaction.update({ where: { id: t.id }, data: body });
+    // Who sold it and to whom count in commissions and customer debts: only a manager re-attributes a sale.
+    const changed = (['notes', 'employeeId', 'customerId'] as const).filter((f) => body[f] !== undefined && (body[f] ?? null) !== (t[f] ?? null));
+    if (changed.some((f) => f !== 'notes') && !actsAsManager(req.auth)) {
+      throw forbidden('Seul un responsable peut changer le client ou le vendeur d’une vente', 'MANAGER_REQUIRED');
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.transaction.update({ where: { id: t.id }, data: body });
+      for (const f of changed) await logChange(tx, req, { entityType: 'transaction', entityId: t.id, action: 'correct', field: f, oldValue: t[f], newValue: body[f] });
+    });
     return ok({ transaction: await loadTransaction(req.auth.tenantId, t.id) });
+  });
+
+  /** Who changed the notes, the customer or the seller of a sale, and when (managers). */
+  app.get('/transactions/:id/history', async (req: Req<unknown, unknown, { id: string }>) => {
+    const t = await prisma.transaction.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId }, select: { id: true } });
+    if (!t) throw notFound('Transaction', req.params.id);
+    return ok({ history: await changeHistory(req, 'transaction', t.id) });
   });
 
   /** Plain-text receipt (the app renders printable receipts itself; this endpoint serves integrations). */

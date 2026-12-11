@@ -228,7 +228,12 @@ describe('supplier order: delete', () => {
   });
 
   it('only a manager can delete', async () => {
-    const { api, supplier } = await setup(['cashier']);
+    // Supplier orders are no longer given to a cashier by default (security batch 2): this one was allowed them.
+    const t = await newTenant({ roles: ['cashier'] });
+    const allowed = { products: { view: true, create: true, edit: true }, supplierOrders: { view: true, create: true, edit: true, delete: true } };
+    await prisma.user.update({ where: { id: t.user.id }, data: { permissions: JSON.stringify(allowed) } });
+    const api = t.api;
+    const supplier = (await api.post('/suppliers', { name: 'Grossiste', phone: '0522000000' })).body.data.supplier;
     const made = (await api.post('/products', { name: 'Chargeur', costPrice: 20, retailPrice: 50 })).body.data.product;
     const order = (await api.post('/supplier-orders', { supplierId: supplier.id, items: lines(made.id) })).body.data.order;
     expect((await api.delete(`/supplier-orders/${order.id}`)).status).toBe(403);

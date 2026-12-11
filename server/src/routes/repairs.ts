@@ -10,6 +10,7 @@ import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/paginat
 import { resolveStoreId } from '../lib/tenant.js';
 import { moveStock } from '../lib/stock.js';
 import { moveCaisse } from '../lib/caisse.js';
+import { assertCashOut } from '../lib/drawerRules.js';
 import { refreshRepairFinancials, repairFinancials } from '../lib/profit.js';
 import { newTrackingToken } from '../lib/codes.js';
 
@@ -341,6 +342,8 @@ export default async function repairRoutes(app: FastifyInstance) {
     const existing = await load(req.auth.tenantId, req.params.id);
     if (existing.status === 'cancelled' || existing.status === 'delivered') throw badRequest('Réparation clôturée');
     const body = expenseSchema.parse(req.body);
+    // Cash taken from the drawer for a repair follows the drawer rules (200 DH for a seller, more for a manager).
+    if (body.type !== 'stock_part' && body.paidFromDrawer && body.amount) assertCashOut(req, body.amount);
     await prisma.$transaction(async (tx) => {
       let data: Prisma.RepairExpenseUncheckedCreateInput;
       if (body.type === 'stock_part') {

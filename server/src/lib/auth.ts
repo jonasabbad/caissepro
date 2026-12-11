@@ -19,6 +19,8 @@ export interface AuthContext {
   storeId: string | null;
   roles: Role[];
   impersonatorId?: string;
+  /** Locked for a seller at the till ("Verrouiller"): treated as a seller, whatever the role. */
+  sellerMode?: boolean;
 }
 
 declare module 'fastify' {
@@ -74,6 +76,7 @@ export async function authenticate(req: FastifyRequest) {
     storeId: user.currentStoreId,
     roles: parseJson<Role[]>(user.roles, []),
     impersonatorId: payload.impersonatorId,
+    sellerMode: user.sellerMode,
   };
   (req as any).user = user;
   // Per-account module permissions (lib/permissions.ts): every API route, checked on the server.
@@ -81,6 +84,9 @@ export async function authenticate(req: FastifyRequest) {
 }
 
 export const isManager = (roles: Role[]) => roles.some((r) => r === 'admin' || r === 'manager');
+
+/** A manager or the owner using their own account, not locked for a seller at the till. */
+export const actsAsManager = (auth: Pick<AuthContext, 'roles' | 'sellerMode'>) => isManager(auth.roles) && !auth.sellerMode;
 
 export function requireRoles(...allowed: Role[]) {
   return async (req: FastifyRequest, _reply: FastifyReply) => {

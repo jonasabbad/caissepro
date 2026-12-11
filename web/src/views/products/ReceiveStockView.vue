@@ -7,10 +7,13 @@ import { productsApi } from '@/api/products';
 import { formatCurrency } from '@/utils/format';
 import { apiErrorMessage } from '@/api/http';
 import { useScanInput } from '@/composables/useScanInput';
+import { useMoney } from '@/composables/useMoney';
 import Toast from '@/components/ui/Toast.vue';
 
 const { t } = useI18n();
 const queryClient = useQueryClient();
+// The box cost is the product's cost price: only accounts that may see costs set it (the server ignores it otherwise).
+const money = useMoney();
 
 const product = ref(null);
 const notFoundCode = ref('');
@@ -58,7 +61,7 @@ async function validate() {
       boxes.value > 0 ? `Réception commande (${boxes.value} boîte${boxes.value > 1 ? 's' : ''} de ${packSize.value})` : 'Réception commande';
     await productsApi.adjustStock(p.id, totalPieces.value, reason, {
       type: 'purchase',
-      packCostPrice: boxes.value > 0 && boxCost.value > 0 ? boxCost.value : undefined,
+      packCostPrice: money.value && boxes.value > 0 && boxCost.value > 0 ? boxCost.value : undefined,
     });
     received.value.unshift({ name: p.name, units: totalPieces.value, boxes: boxes.value, packSize: packSize.value });
     queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -142,7 +145,7 @@ const stepper = 'flex h-8 w-8 items-center justify-center rounded-lg border bord
         </div>
       </div>
 
-      <div v-if="isPack && boxes > 0" class="grid grid-cols-2 items-end gap-4">
+      <div v-if="money && isPack && boxes > 0" class="grid grid-cols-2 items-end gap-4">
         <div>
           <label class="label">{{ t('products.receiveBoxCost') }}</label>
           <input v-model.number="boxCost" type="number" min="0" step="0.01" class="input" />

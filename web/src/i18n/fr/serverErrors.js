@@ -240,5 +240,10 @@ export default {
     exchangeReplacementInvalid: "Article de remplacement invalide",
     exchangeReasonNote: "Précisez le motif",
     exchangeSaleNoCancel: "Cette vente fait partie d’un échange : elle ne peut pas être annulée seule",
+    cashOutAboveLimit: 'Au-delà de {limit} DH, une sortie de caisse doit être faite par un responsable',
+    onlyManagerCorrectsDrawer: 'Seul un responsable peut corriger le solde de la caisse',
+    onlyManagerArchivesInvoice: 'Seul un responsable peut archiver une facture',
+    onlyManagerReassignsSale: 'Seul un responsable peut changer le client ou le vendeur d’une vente',
+    discountAboveSellerLimit: 'Remise trop élevée : au-delà de {pct} % ou sous le prix d’achat, demandez à un responsable',
   },
 };

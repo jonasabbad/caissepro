@@ -15,6 +15,17 @@ import { DEVICES_CATEGORY, UNCATEGORIZED, byCategory } from '../lib/lineCategory
 import { describeSaleEntries, periodPurchases, profitAndLoss, profitAndLossEntries } from '../lib/profitLoss.js';
 import { isManager } from '../lib/auth.js';
 import { forbidden } from '../lib/errors.js';
+import { can, effectivePermissions, isOwner } from '../lib/permissions.js';
+import { seesMoney, withoutMoney } from '../lib/moneyVisibility.js';
+
+/** The expenses report lists the shop's expenses and its result: the expenses permission, like the expenses page. */
+function assertReportAllowed(req: Req<unknown, Record<string, string>>, type: string) {
+  if (type !== 'expenses' || isOwner(req.auth.roles)) return;
+  const user = (req as any).user as { permissions: string | null };
+  if (!can(effectivePermissions({ roles: req.auth.roles, permissions: user.permissions }), 'expenses', 'view')) {
+    throw forbidden('Vous n’avez pas l’autorisation pour cette action', 'PERMISSION');
+  }
+}
 
 /** Category names for report rows; phones and devices are one category, named on screen. */
 async function categoryNames(tenantId: string) {
@@ -485,6 +496,7 @@ export default async function reportRoutes(app: FastifyInstance) {
   app.get('/reports', async (req: Req<unknown, Record<string, string>>) => {
     const type = (qStr(req.query.type) ?? 'sales') as ReportType;
     if (!BUILDERS[type]) throw badRequest('Type de rapport invalide');
+    assertReportAllowed(req, type);
     return ok({ report: await BUILDERS[type](req.auth.tenantId, period(req.query), req.query) });
   });
 
@@ -522,8 +534,12 @@ export default async function reportRoutes(app: FastifyInstance) {
     const type = (qStr(req.query.type) ?? 'sales') as ReportType;
     if (!BUILDERS[type]) throw badRequest('Type de rapport invalide');
     if (qStr(req.query.format) === 'pdf') throw badRequest("L'export PDF est généré dans le navigateur");
+    assertReportAllowed(req, type);
     const p = period(req.query);
-    const r: any = await BUILDERS[type](req.auth.tenantId, p, req.query);
+    // Accounts that may not see profit get the same file without the cost and profit figures.
+    const money = seesMoney(req);
+    const built: any = await BUILDERS[type](req.auth.tenantId, p, req.query);
+    const r: any = money ? built : withoutMoney(built);
     const rows: unknown[][] = [];
     for (const [k, v] of Object.entries(r.summary)) rows.push([k, v]);
     rows.push([]);
@@ -534,7 +550,8 @@ export default async function reportRoutes(app: FastifyInstance) {
       rows.push([]);
     }
     if (type === 'sales') {
-      rows.push(['Date', 'Ventes', 'Transactions', 'Profit'], ...r.byDay.map((d: any) => [d.date, d.sales, d.transactions, d.profit]));
+      if (money) rows.push(['Date', 'Ventes', 'Transactions', 'Profit'], ...r.byDay.map((d: any) => [d.date, d.sales, d.transactions, d.profit]));
+      else rows.push(['Date', 'Ventes', 'Transactions'], ...r.byDay.map((d: any) => [d.date, d.sales, d.transactions]));
       rows.push([], ['Produit', 'Quantité', 'CA'], ...r.topProducts.map((x: any) => [x.name, x.quantity, x.revenue]));
     } else if (type === 'inventory') {
       rows.push(['Catégorie', 'Produit', 'SKU', 'Stock', 'Minimum', 'Prix', 'Valeur']);
@@ -543,8 +560,10 @@ export default async function reportRoutes(app: FastifyInstance) {
       rows.push(['Client', 'Achats', 'Reprises', 'Retours', 'Total dépensé'], ...r.topCustomers.map((c: any) => [c.name, c.purchases, c.exchanges, c.returns, c.spent]));
       rows.push([], ['Client', 'Dette'], ...r.debtors.map((d: any) => [d.name, d.debt]));
     } else if (type === 'repairs') {
-      rows.push(['Réparation', 'Client', 'Technicien', 'Statut', 'Paiement', 'Prix', 'Pièces', 'Main d’œuvre', 'Autres', 'Profit', 'Réalisée le']);
-      for (const x of r.repairs) rows.push([x.repairNumber, x.customer, x.technician, x.status, x.paymentStatus, x.revenue, x.partsCost, x.laborCost, x.otherCost, x.profit, x.realizedAt?.slice(0, 10) ?? '']);
+      rows.push(['Réparation', 'Client', 'Technicien', 'Statut', 'Paiement', 'Prix', 'Pièces', 'Main d’œuvre', 'Autres', ...(money ? ['Profit'] : []), 'Réalisée le']);
+      for (const x of r.repairs) {
+        rows.push([x.repairNumber, x.customer, x.technician, x.status, x.paymentStatus, x.revenue, x.partsCost, x.laborCost, x.otherCost, ...(money ? [x.profit] : []), x.realizedAt?.slice(0, 10) ?? '']);
+      }
     } else if (type === 'expenses') {
       rows.push(['Date', 'Description', 'Catégorie', 'Paiement', 'Bénéficiaire', 'Montant']);
       for (const x of r.expenses) rows.push([String(x.date).slice(0, 10), x.title, x.category, x.paymentMethod, x.recipient ?? '', x.amount]);

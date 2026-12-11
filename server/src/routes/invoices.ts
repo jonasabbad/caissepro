@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma, Prisma } from '../lib/prisma.js';
-import { badRequest, notFound } from '../lib/errors.js';
+import { badRequest, forbidden, notFound } from '../lib/errors.js';
+import { actsAsManager } from '../lib/auth.js';
+import { changeHistory, logChange } from '../lib/changeLog.js';
 import { parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { endOfDay, pageMeta, pageParams, qBool, qStr, startOfDay } from '../lib/pagination.js';
@@ -200,16 +202,26 @@ export default async function invoiceRoutes(app: FastifyInstance) {
     return ok({ deleted: true });
   });
 
-  app.patch('/invoices/:id/archive', async (req: Req<unknown, unknown, { id: string }>) => {
+  // An archived invoice leaves the declared totals: only a manager archives, and every change is recorded.
+  const setArchived = async (req: Req<unknown, unknown, { id: string }>, archived: boolean) => {
+    if (!actsAsManager(req.auth)) throw forbidden('Seul un responsable peut archiver une facture', 'MANAGER_REQUIRED');
     const existing = await load(req.auth.tenantId, req.params.id);
-    const inv = await prisma.invoice.update({ where: { id: existing.id }, data: { isArchived: true, archivedAt: new Date() } });
+    const inv = await prisma.$transaction(async (tx) => {
+      const updated = await tx.invoice.update({ where: { id: existing.id }, data: { isArchived: archived, archivedAt: archived ? new Date() : null } });
+      if (existing.isArchived !== archived) {
+        await logChange(tx, req, { entityType: 'invoice', entityId: existing.id, action: archived ? 'archive' : 'unarchive' });
+      }
+      return updated;
+    });
     return ok({ invoice: (await present([inv]))[0] });
-  });
+  };
+  app.patch('/invoices/:id/archive', (req: Req<unknown, unknown, { id: string }>) => setArchived(req, true));
+  app.patch('/invoices/:id/unarchive', (req: Req<unknown, unknown, { id: string }>) => setArchived(req, false));
 
-  app.patch('/invoices/:id/unarchive', async (req: Req<unknown, unknown, { id: string }>) => {
+  /** Who archived or brought back an invoice, and when (managers). */
+  app.get('/invoices/:id/history', async (req: Req<unknown, unknown, { id: string }>) => {
     const existing = await load(req.auth.tenantId, req.params.id);
-    const inv = await prisma.invoice.update({ where: { id: existing.id }, data: { isArchived: false, archivedAt: null } });
-    return ok({ invoice: (await present([inv]))[0] });
+    return ok({ history: await changeHistory(req, 'invoice', existing.id) });
   });
 }
 

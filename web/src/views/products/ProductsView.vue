@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { DEVICE_CATEGORY_SLUGS } from '@/config/categories';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -215,7 +217,7 @@ const adjustMutation = useMutation({
               <th class="w-10 px-4 py-3"><input type="checkbox" class="rounded" :checked="allOnPageSelected" :aria-label="t('products.labels.selectAll')" @change="toggleAll" /></th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.product') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.sku') }}</th>
-              <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.costPrice') }}</th>
+              <th v-if="money" class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.costPrice') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.retailPrice') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.stock') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('products.statusLabel') }}</th>
@@ -237,7 +239,7 @@ const adjustMutation = useMutation({
                 </div>
               </td>
               <td class="px-4 py-3 text-gray-500">{{ p.sku }}</td>
-              <td class="px-4 py-3 font-medium">{{ formatCurrency(p.costPrice) }}</td>
+              <td v-if="money" class="px-4 py-3 font-medium">{{ formatCurrency(p.costPrice) }}</td>
               <td class="px-4 py-3 font-medium text-black">{{ formatCurrency(p.retailPrice) }}</td>
               <td class="px-4 py-3">
                 <span :class="p.stockQuantity <= 5 ? 'font-bold text-danger-600' : ''">{{ p.stockQuantity }}</span>

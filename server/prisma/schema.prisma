@@ -546,6 +546,22 @@ model Invoice {
   @@index([transactionId])
 }
 
+/// Who changed what on a sale or an invoice, and when (re-attributing a sale, archiving an invoice). Only added to.
+model ChangeLog {
+  id         String   @id @default(uuid())
+  tenantId   String
+  entityType String // transaction | invoice
+  entityId   String
+  action     String // correct | archive | unarchive
+  field      String?
+  oldValue   String?  @db.Text
+  newValue   String?  @db.Text
+  userId     String?
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, entityType, entityId])
+}
+
 // ─── Repairs ─────────────────────────────────────────────────────────────────
 
 model Repairer {

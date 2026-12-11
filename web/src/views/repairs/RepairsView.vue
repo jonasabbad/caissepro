@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { intlLocale } from '@/i18n';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -125,7 +127,7 @@ async function printLabel(r) {
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('repairs.table.status') }}</th>
               <th class="px-4 py-3 text-start text-sm font-medium text-gray-500">{{ t('repairs.payment.title') }}</th>
               <th class="px-4 py-3 text-end text-sm font-medium text-gray-500">{{ t('repairs.table.price') }}</th>
-              <th class="px-4 py-3 text-end text-sm font-medium text-gray-500">{{ t('repairs.profit.title') }}</th>
+              <th v-if="money" class="px-4 py-3 text-end text-sm font-medium text-gray-500">{{ t('repairs.profit.title') }}</th>
               <th class="px-4 py-3 text-end text-sm font-medium text-gray-500">{{ t('common.actions') }}</th>
             </tr>
           </thead>
@@ -151,7 +153,7 @@ async function printLabel(r) {
               </td>
               <td class="px-4 py-3"><span :class="['px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap', PAY_BADGE[r.paymentStatus]]">{{ t(`repairs.payment.status.${r.paymentStatus}`) }}</span></td>
               <td class="px-4 py-3 text-end font-medium text-gray-900 whitespace-nowrap">{{ formatCurrency(r.fixedPrice) }}</td>
-              <td :class="['px-4 py-3 text-end whitespace-nowrap', r.financials?.realized ? (r.financials.profit >= 0 ? 'text-success-700 font-medium' : 'text-danger-700 font-medium') : 'text-gray-400']">
+              <td v-if="money" :class="['px-4 py-3 text-end whitespace-nowrap', r.financials?.realized ? (r.financials.profit >= 0 ? 'text-success-700 font-medium' : 'text-danger-700 font-medium') : 'text-gray-400']">
                 {{ formatCurrency(r.financials?.profit ?? 0) }}
               </td>
               <td class="px-4 py-3 text-end">

@@ -1,4 +1,9 @@
 <script setup>
+import { can } from '@/utils/permissions';
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
+/** A repair's costs: the total when it is sent, else its parts, labour and other costs (accounts without the finance permission). */
+const repairCost = (x) => x.totalCost ?? Number(x.partsCost || 0) + Number(x.laborCost || 0) + Number(x.otherCost || 0);
 import { tokenColor } from '@/utils/theme';
 import { docIntlLocale, intlLocale } from '@/i18n';
 import { computed, ref, watch } from 'vue';
@@ -49,7 +54,8 @@ const TABS = computed(() => [
   { id: 'customers', icon: UsersIcon, label: 'reports.customers' },
   { id: 'suppliers', icon: TruckIcon, label: 'reports.suppliers' },
   { id: 'repairs', icon: WrenchScrewdriverIcon, label: 'reports.repairs' },
-  { id: 'expenses', icon: ReceiptPercentIcon, label: 'expenses.title' },
+  // The expenses report needs the expenses permission (the server refuses it otherwise).
+  ...(can(auth.user, 'expenses', 'view') ? [{ id: 'expenses', icon: ReceiptPercentIcon, label: 'expenses.title' }] : []),
 ]);
 // Repairs tab filters.
 const repairFilters = ref({ repairerId: '', status: '', paymentStatus: '' });
@@ -202,7 +208,7 @@ async function exportPdf() {
   if (tab.value === 'sales') {
     doc.summary = [
       { label: t('reports.totalSales'), value: dh(r.summary.totalSales) },
-      { label: t('reports.totalProfit'), value: dh(r.summary.totalProfit) },
+      ...(money.value ? [{ label: t('reports.totalProfit'), value: dh(r.summary.totalProfit) }] : []),
       { label: t('reports.transactionCount'), value: String(r.summary.totalTransactions) },
       { label: t('reports.avgTicket'), value: dh(r.summary.averageTransaction) },
     ];
@@ -256,13 +262,13 @@ async function exportPdf() {
       { label: t('reports.repairRevenue'), value: dh(r.summary.revenue) },
       { label: t('reports.partsCost'), value: dh(r.summary.partsCost) },
       { label: t('reports.laborCost'), value: dh(r.summary.laborCost) },
-      { label: t('reports.repairProfit'), value: dh(r.summary.profit) },
+      ...(money.value ? [{ label: t('reports.repairProfit'), value: dh(r.summary.profit) }] : []),
     ];
     if (r.repairs?.length)
       doc.tables.push({
         title: t('reports.repairsList'),
-        headers: [t('repairs.table.repair'), t('repairs.table.repairer'), t('repairs.table.status'), t('reports.revenue'), t('reports.costs'), t('reports.repairProfit')],
-        rows: r.repairs.map((x) => [x.repairNumber, x.technician || '-', t(`repairs.status.${x.status}`), dh(x.revenue), dh(x.totalCost), dh(x.profit)]),
+        headers: [t('repairs.table.repair'), t('repairs.table.repairer'), t('repairs.table.status'), t('reports.revenue'), t('reports.costs'), ...(money.value ? [t('reports.repairProfit')] : [])],
+        rows: r.repairs.map((x) => [x.repairNumber, x.technician || '-', t(`repairs.status.${x.status}`), dh(x.revenue), dh(repairCost(x)), ...(money.value ? [dh(x.profit)] : [])]),
       });
   } else {
     doc.summary = [
@@ -323,7 +329,7 @@ async function exportPdf() {
               <p class="text-emerald-200 text-xs">{{ t('reports.toCollect') }}</p>
               <p class="text-xl font-semibold">{{ formatCurrency(sales.summary.totalAmountPending) }}</p>
             </div>
-            <div>
+            <div v-if="money">
               <p class="text-emerald-200 text-xs">{{ t('reports.totalProfit') }}</p>
               <p :class="['text-xl font-semibold', sales.summary.totalProfit < 0 && 'text-red-300']">{{ formatCurrency(sales.summary.totalProfit, 'DH', sales.summary.totalProfit > 0 ? '+' : '') }}</p>
             </div>
@@ -342,7 +348,7 @@ async function exportPdf() {
         </div>
         <div class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.avgTicket') }}</p><p class="text-2xl font-bold text-gray-900">{{ formatCurrency(sales.summary.averageTransaction) }}</p></div>
         <div class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.totalItems') }}</p><p class="text-2xl font-bold text-gray-900">{{ sales.summary.totalItems }}</p></div>
-        <div class="card p-4 col-span-2 lg:col-span-1">
+        <div v-if="money" class="card p-4 col-span-2 lg:col-span-1">
           <p class="text-sm text-gray-500 mb-1">{{ t('reports.totalProfit') }}</p>
           <p :class="['text-2xl font-bold', sales.summary.totalProfit >= 0 ? 'text-success-600' : 'text-danger-600']">{{ formatCurrency(sales.summary.totalProfit, 'DH', sales.summary.totalProfit > 0 ? '+' : '') }}</p>
         </div>
@@ -384,7 +390,7 @@ async function exportPdf() {
                 <div class="absolute bottom-full mb-2 hidden group-hover:block bg-gray-900 text-white text-xs rounded-lg p-2 whitespace-nowrap z-10">
                   <p class="font-medium">{{ barDay(d.date) }}</p>
                   <p>{{ t('reports.sales') }}: {{ formatCurrency(d.sales) }}</p>
-                  <p>{{ t('reports.profit') }}: {{ formatCurrency(d.profit) }}</p>
+                  <p v-if="money">{{ t('reports.profit') }}: {{ formatCurrency(d.profit) }}</p>
                   <p>{{ t('reports.transactionsCount', { n: d.transactions }) }}</p>
                 </div>
                 <div class="w-full bg-black rounded-t-sm hover:bg-gray-800 min-h-[4px]" :style="{ height: `${(d.sales / barMax) * 180}px` }" />
@@ -426,7 +432,7 @@ async function exportPdf() {
                 <th class="px-4 py-3 text-start font-medium text-gray-500">{{ t('employees.seller') }}</th>
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('employees.salesCount') }}</th>
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('employees.revenue') }}</th>
-                <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('employees.profit') }}</th>
+                <th v-if="money" class="px-4 py-3 text-end font-medium text-gray-500">{{ t('employees.profit') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -434,7 +440,7 @@ async function exportPdf() {
                 <td class="px-4 py-3"><span v-if="s.employeeId" class="font-medium text-gray-900">{{ s.name }}</span><span v-else class="text-gray-400 italic">{{ t('employees.unattributed') }}</span></td>
                 <td class="px-4 py-3 text-end">{{ s.transactions }}</td>
                 <td class="px-4 py-3 text-end">{{ formatCurrency(s.sales) }}</td>
-                <td class="px-4 py-3 text-end">{{ formatCurrency(s.profit) }}</td>
+                <td v-if="money" class="px-4 py-3 text-end">{{ formatCurrency(s.profit) }}</td>
               </tr>
             </tbody>
           </table>
@@ -984,7 +990,7 @@ async function exportPdf() {
       </div>
       <div class="rounded-2xl bg-gradient-to-br from-amber-600 to-amber-800 text-white p-6">
         <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
+          <div v-if="money">
             <p class="text-amber-100 text-sm mb-1">{{ t('reports.repairProfit') }}</p>
             <p class="text-4xl font-bold">{{ formatCurrency(repairsReport.summary.profit) }}</p>
             <p class="text-amber-100 text-xs mt-1">{{ repairsReport.summary.realizedCount }} {{ t('reports.realizedRepairs') }} · {{ repairsReport.summary.margin.toFixed(1) }}%</p>
@@ -1004,7 +1010,7 @@ async function exportPdf() {
       <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.repairRevenue') }}</p><p class="text-2xl font-bold">{{ formatCurrency(repairsReport.summary.revenue) }}</p></div>
         <div class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.partsCost') }}</p><p class="text-2xl font-bold text-danger-600">{{ formatCurrency(repairsReport.summary.partsCost) }}</p></div>
-        <div class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.grossProfit') }}</p><p class="text-2xl font-bold">{{ formatCurrency(repairsReport.summary.grossProfit) }}</p></div>
+        <div v-if="money" class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.grossProfit') }}</p><p class="text-2xl font-bold">{{ formatCurrency(repairsReport.summary.grossProfit) }}</p></div>
         <div class="card p-4"><p class="text-sm text-gray-500 mb-1">{{ t('reports.laborCost') }}</p><p class="text-2xl font-bold text-danger-600">{{ formatCurrency(repairsReport.summary.laborCost) }}</p></div>
         <div class="card p-4 col-span-2 lg:col-span-1"><p class="text-sm text-gray-500 mb-1">{{ t('reports.otherCost') }}</p><p class="text-2xl font-bold text-danger-600">{{ formatCurrency(repairsReport.summary.otherCost) }}</p></div>
       </div>
@@ -1018,7 +1024,7 @@ async function exportPdf() {
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.realizedRepairs') }}</th>
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.revenue') }}</th>
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.laborCost') }}</th>
-                <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.repairProfit') }}</th>
+                <th v-if="money" class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.repairProfit') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -1027,7 +1033,7 @@ async function exportPdf() {
                 <td class="px-4 py-3 text-end">{{ x.count }}</td>
                 <td class="px-4 py-3 text-end">{{ formatCurrency(x.revenue) }}</td>
                 <td class="px-4 py-3 text-end">{{ formatCurrency(x.laborCost) }}</td>
-                <td class="px-4 py-3 text-end font-medium">{{ formatCurrency(x.profit) }}</td>
+                <td v-if="money" class="px-4 py-3 text-end font-medium">{{ formatCurrency(x.profit) }}</td>
               </tr>
             </tbody>
           </table>
@@ -1048,7 +1054,7 @@ async function exportPdf() {
                 <th class="px-4 py-3 text-start font-medium text-gray-500">{{ t('repairs.payment.title') }}</th>
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.revenue') }}</th>
                 <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.costs') }}</th>
-                <th class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.repairProfit') }}</th>
+                <th v-if="money" class="px-4 py-3 text-end font-medium text-gray-500">{{ t('reports.repairProfit') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -1064,9 +1070,9 @@ async function exportPdf() {
                 </td>
                 <td class="px-4 py-3 text-end whitespace-nowrap">{{ formatCurrency(x.revenue) }}</td>
                 <td class="px-4 py-3 text-end whitespace-nowrap">
-                  {{ formatCurrency(x.totalCost) }}<span v-if="x.costsCapitalized" class="block text-[11px] text-gray-400">{{ t('repairs.profit.capitalizedShort') }}</span>
+                  {{ formatCurrency(repairCost(x)) }}<span v-if="x.costsCapitalized" class="block text-[11px] text-gray-400">{{ t('repairs.profit.capitalizedShort') }}</span>
                 </td>
-                <td :class="['px-4 py-3 text-end whitespace-nowrap font-medium', x.realized ? (x.profit >= 0 ? 'text-success-700' : 'text-danger-700') : 'text-gray-400']">
+                <td v-if="money" :class="['px-4 py-3 text-end whitespace-nowrap font-medium', x.realized ? (x.profit >= 0 ? 'text-success-700' : 'text-danger-700') : 'text-gray-400']">
                   {{ formatCurrency(x.profit) }}<span v-if="!x.realized" class="block text-[11px] font-normal">{{ t('repairs.profit.notRealized') }}</span>
                 </td>
               </tr>

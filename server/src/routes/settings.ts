@@ -9,6 +9,10 @@ import { hashPassword, isManager, verifyPassword } from '../lib/auth.js';
 import { forbidden } from '../lib/errors.js';
 import { buildProfile } from './auth.js';
 import { guarded } from '../lib/rateLimit.js';
+import { can, effectivePermissions, isOwner } from '../lib/permissions.js';
+
+/** Bank details printed on invoices: only accounts that sell (and so print invoices) receive them. */
+const BANK_KEYS = ['rib', 'bankName', 'accountHolder', 'accountNumber'];
 
 const opt = z.string().trim().optional().nullable();
 const businessInfoSchema = z
@@ -54,8 +58,12 @@ export default async function settingsRoutes(app: FastifyInstance) {
     const tenant = await getTenant(req.auth.tenantId);
     const storeId = await resolveStoreId(tenant.id, req.auth.storeId);
     const store = storeId ? await prisma.store.findUnique({ where: { id: storeId } }) : null;
+    const businessInfo = parseJson<Record<string, unknown>>(tenant.businessInfo, {});
+    const user = (req as any).user as { permissions: string | null };
+    const sells = isOwner(req.auth.roles) || can(effectivePermissions({ roles: req.auth.roles, permissions: user.permissions }), 'sales', 'view');
+    if (!sells) for (const k of BANK_KEYS) delete businessInfo[k];
     return ok({
-      settings: { ...tenantSettings(tenant), businessInfo: parseJson(tenant.businessInfo, {}), printingSettings: parseJson(tenant.printing, {}) },
+      settings: { ...tenantSettings(tenant), businessInfo, printingSettings: parseJson(tenant.printing, {}) },
       tenantName: tenant.name,
       storeName: store?.name ?? tenant.name,
       storeAddress: store?.address ?? null,
@@ -68,6 +76,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
   });
 
   app.get('/settings/team', async (req) => {
+    managersOnly(req as Req);
     const users = await prisma.user.findMany({
       where: { tenantId: req.auth.tenantId },
       select: { id: true, email: true, firstName: true, lastName: true, roles: true, isActive: true, currentStoreId: true, lastLoginAt: true, createdAt: true },

@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { PlusIcon, MinusIcon, XMarkIcon } from '@heroicons/vue/24/outline';
@@ -63,7 +65,7 @@ function save() {
     quantity: mode.value === 'set' ? quantity.value : pieces.value,
     reason: unit.value === 'boxes' ? `${reason.value} (${boxesNote})` : reason.value,
     movementType: mode.value === 'add' && (unit.value === 'boxes' || reason.value === 'Réception commande') ? 'purchase' : 'adjustment',
-    packCostPrice: receivingBoxes.value && boxCost.value > 0 ? boxCost.value : undefined,
+    packCostPrice: money.value && receivingBoxes.value && boxCost.value > 0 ? boxCost.value : undefined,
   });
 }
 
@@ -139,7 +141,8 @@ const modeClass = (m, active) =>
             </p>
           </div>
 
-          <div v-if="receivingBoxes">
+          <!-- The box cost changes the product cost: only for accounts allowed to see costs (the server ignores it otherwise). -->
+          <div v-if="receivingBoxes && money">
             <label class="label">{{ t('products.adjust.boxCost') }}</label>
             <input v-model.number="boxCost" type="number" min="0" step="0.01" class="input" />
             <p v-if="newUnitCost != null" class="mt-1 text-xs text-gray-500">

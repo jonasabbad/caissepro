@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useQuery } from '@tanstack/vue-query';
@@ -97,7 +99,7 @@ function confirm() {
                 </div>
                 <div class="text-end shrink-0">
                   <p class="font-bold text-gray-900">{{ formatCurrency(u.salePrice) }}</p>
-                  <p class="text-xs text-success-600">{{ formatCurrency(u.profit, 'DH', '+') }}</p>
+                  <p v-if="money" class="text-xs text-success-600">{{ formatCurrency(u.profit, 'DH', '+') }}</p>
                   <CheckCircleIcon v-if="selectedId === u.id" class="w-6 h-6 text-black mt-2 ms-auto" />
                 </div>
               </div>

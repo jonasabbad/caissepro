@@ -10,6 +10,7 @@ const { t } = useI18n();
 
 /** Daily sales and profit as two smoothed areas. `data`: [{ date: 'YYYY-MM-DD', sales, profit }]. */
 const props = defineProps({ data: { type: Array, default: () => [] } });
+const withProfit = computed(() => props.data.some((d) => d.profit !== undefined));
 const money = (v) => formatCurrency(v);
 
 const options = computed(() => ({
@@ -21,7 +22,9 @@ const options = computed(() => ({
     animations: { enabled: true, easing: 'easeinout', speed: 800 },
   },
   // Sales, profit, repairs — from the theme tokens.
-  colors: [tokenColor('brand-600'), tokenColor('success-500'), tokenColor('warning-500')],
+  colors: withProfit.value
+    ? [tokenColor('brand-600'), tokenColor('success-500'), tokenColor('warning-500')]
+    : [tokenColor('brand-600'), tokenColor('warning-500')],
   fill: { type: 'gradient', gradient: { shadeIntensity: 1, opacityFrom: 0.4, opacityTo: 0.05, stops: [0, 90, 100] } },
   dataLabels: { enabled: false },
   stroke: { curve: 'smooth', width: 3 },
@@ -41,7 +44,8 @@ const options = computed(() => ({
 }));
 const series = computed(() => [
   { name: t('dashboard.sales'), data: props.data.map((d) => Number(d.sales) || 0) },
-  { name: t('dashboard.profit'), data: props.data.map((d) => Number(d.profit) || 0) },
+  // Profit only reaches accounts allowed to see it: without it, no empty profit line.
+  ...(withProfit.value ? [{ name: t('dashboard.profit'), data: props.data.map((d) => Number(d.profit) || 0) }] : []),
   { name: t('dashboard.repairs'), data: props.data.map((d) => Number(d.repairRevenue) || 0) },
 ]);
 </script>

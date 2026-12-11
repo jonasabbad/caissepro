@@ -1,4 +1,6 @@
 <script setup>
+import { useMoney } from '@/composables/useMoney';
+const money = useMoney();
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
@@ -250,7 +252,7 @@ function close() {
                 </div>
               </div>
 
-              <dl class="mt-3 grid grid-cols-2 gap-2">
+              <dl :class="['mt-3 grid gap-2', money ? 'grid-cols-2' : 'grid-cols-1']">
                 <!-- Selling price: blue -->
                 <div class="rounded-xl border border-primary-200 bg-primary-50 px-3 py-2">
                   <dt class="text-xs font-semibold text-primary-700">
@@ -259,7 +261,7 @@ function close() {
                   <dd class="mt-0.5 text-xl font-bold tabular-nums text-primary-900">{{ formatCurrency(fig.sellingPrice) }}</dd>
                 </div>
                 <!-- Cost: orange, never mistaken for the price -->
-                <div class="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2">
+                <div v-if="money" class="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2">
                   <dt class="text-xs font-semibold text-orange-700">{{ fig.perBox ? t('pos.scanSheet.costBox', { n: fig.perBox }) : t('pos.scanSheet.cost') }}</dt>
                   <dd class="mt-0.5 text-xl font-bold tabular-nums text-orange-800">{{ formatCurrency(fig.cost) }}</dd>
                 </div>
@@ -280,7 +282,7 @@ function close() {
                 <CartLinePrice :item="lastLine" />
                 <div class="shrink-0 text-end">
                   <p class="text-lg font-bold tabular-nums text-gray-900">{{ formatCurrency(fig.total) }}</p>
-                  <p :class="['text-xs font-medium tabular-nums', fig.profit >= 0 ? 'text-success-700' : 'text-danger-700']">{{ t('pos.profit') }} {{ signed(fig.profit) }}</p>
+                  <p v-if="money" :class="['text-xs font-medium tabular-nums', fig.profit >= 0 ? 'text-success-700' : 'text-danger-700']">{{ t('pos.profit') }} {{ signed(fig.profit) }}</p>
                 </div>
               </div>
             </article>
@@ -347,7 +349,7 @@ function close() {
                   </div>
                   <div class="shrink-0 text-end">
                     <p class="text-base font-bold tabular-nums text-gray-900">{{ formatCurrency(item.total) }}</p>
-                    <p :class="['text-xs tabular-nums', item.profit >= 0 ? 'text-success-600' : 'text-danger-600']">{{ signed(item.profit) }}</p>
+                    <p v-if="money" :class="['text-xs tabular-nums', item.profit >= 0 ? 'text-success-600' : 'text-danger-600']">{{ signed(item.profit) }}</p>
                   </div>
                 </div>
                 <div class="mt-2 flex items-center justify-between">
@@ -392,7 +394,7 @@ function close() {
             <div v-if="cart.taxAmount > 0" class="flex gap-1"><dt>{{ t('pos.tax') }}</dt><dd class="font-semibold tabular-nums text-gray-900">{{ formatCurrency(cart.taxAmount) }}</dd></div>
             <div v-if="cart.discountAmount > 0" class="flex gap-1"><dt>{{ t('pos.discount') }}</dt><dd class="font-semibold tabular-nums text-gray-900">−{{ formatCurrency(cart.discountAmount) }}</dd></div>
             <div v-if="cart.hasTradeIn" class="flex gap-1"><dt>{{ t('pos.tradeInDeduction') }}</dt><dd class="font-semibold tabular-nums text-gray-900">−{{ formatCurrency(cart.totalTradeInValue) }}</dd></div>
-            <div class="flex gap-1">
+            <div v-if="money" class="flex gap-1">
               <dt>{{ t('pos.profit') }}</dt>
               <dd :class="['font-semibold tabular-nums', cart.totalProfit >= 0 ? 'text-success-700' : 'text-danger-700']">{{ signed(cart.totalProfit) }}</dd>
             </div>
