@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
+import { fillOnceLoaded, unitToForm } from '@/utils/soldUnitForm.js';
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -117,30 +118,11 @@ watch(
   },
 );
 
-let loaded = false;
-watch(unit, (u) => {
-  if (!u || loaded) return;
-  loaded = true;
-  device.value = { brand: u.brand, model: u.model, storage: u.storage || '', ram: u.ram || '', color: u.color || '', condition: u.condition };
-  details.value = {
-    imei: u.imei || '',
-    serialNumber: u.serialNumber || '',
-    batteryHealth: u.batteryHealth ?? 100,
-    chargeCycles: u.chargeCycles ?? undefined,
-    purchasePrice: Number(u.purchasePrice),
-    salePrice: Number(u.salePrice),
-    hasWarranty: u.hasWarranty,
-    warrantyDays: u.warrantyDays,
-    notes: u.notes || '',
-    supplierId: u.supplierId || '',
-    imageUrl: u.imageUrl || '',
-    // Devices added before the source was recorded: read from what they hold (as the server does).
-    purchaseSource: u.purchaseSource || (u.supplierOrderId || u.supplierId ? 'supplier' : Number(u.purchasePrice) > 0 || u.tradeInAt ? 'other' : 'unknown'),
-    supplierOrderId: u.supplierOrderId || '',
-    purchaseNote: u.purchaseNote || '',
-    purchasedAt: u.purchasedAt ? String(u.purchasedAt).slice(0, 10) : '',
-  };
-  if (u.supplierOrderId) lockedOrder.value = { id: u.supplierOrderId };
+fillOnceLoaded(unit, (u) => {
+  const f = unitToForm(u);
+  device.value = f.device;
+  details.value = f.details;
+  if (f.lockedOrderId) lockedOrder.value = { id: f.lockedOrderId };
 });
 
 const profit = computed(() => details.value.salePrice - (costRecorded.value ? details.value.purchasePrice : 0));
