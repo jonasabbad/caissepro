@@ -40,6 +40,16 @@ interface OrderPayment {
   createdAt: string;
 }
 
+/**
+ * Size limits of an order. Every device of a line becomes an entry in memory and in the order, so a quantity without a
+ * limit could stop the server for every shop. More devices of one model: several lines.
+ */
+const MAX_DEVICES_PER_LINE = 500; // same as the list of IMEIs saved for a line
+const MAX_PIECES_PER_LINE = 100_000;
+const MAX_LINES = 200;
+/** Lines saved before these limits can still be received, up to this many devices. */
+const MAX_DEVICES_RECEIVED_PER_LINE = 5_000;
+
 const itemSchema = z.object({
   itemType: z.enum(['product', 'unit']).default('product'),
   productId: z.string().optional().nullable(),
@@ -55,6 +65,11 @@ const itemSchema = z.object({
   storage: z.string().trim().max(50).optional().nullable(),
   color: z.string().trim().max(50).optional().nullable(),
   condition: z.string().trim().max(30).optional().nullable(),
+}).superRefine((i, ctx) => {
+  if (i.itemType === 'unit' && i.quantityOrdered > MAX_DEVICES_PER_LINE)
+    ctx.addIssue({ code: 'custom', path: ['quantityOrdered'], message: `Maximum ${MAX_DEVICES_PER_LINE} appareils par ligne : répartissez-les sur plusieurs lignes` });
+  else if (i.quantityOrdered > MAX_PIECES_PER_LINE)
+    ctx.addIssue({ code: 'custom', path: ['quantityOrdered'], message: `Maximum ${MAX_PIECES_PER_LINE} pièces par ligne` });
 });
 type ItemInput = z.infer<typeof itemSchema>;
 
@@ -82,6 +97,18 @@ const orderSchema = z.object({
   items: z.array(itemSchema).min(1, 'Ajoutez au moins un article'),
   notes: z.string().optional().nullable(),
 });
+
+/** Counted before the lines are read: reading a very long list is already too much work. */
+function assertLineCount(body: unknown) {
+  const items = (body as { items?: unknown } | null)?.items;
+  if (Array.isArray(items) && items.length > MAX_LINES) throw badRequest(`Maximum ${MAX_LINES} lignes par commande`);
+}
+
+/** Checked before a list is built with one entry per device ordered. */
+function assertDeviceCount(item: { quantityOrdered: number }) {
+  if (item.quantityOrdered > MAX_DEVICES_RECEIVED_PER_LINE)
+    throw badRequest(`Cette ligne compte ${item.quantityOrdered} appareils : c’est trop pour les ajouter au stock. Annulez la commande et recréez-la`);
+}
 
 const include = { items: true } as const;
 
@@ -288,6 +315,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   );
 
   app.post('/supplier-orders', async (req: Req<z.infer<typeof orderSchema>>, reply) => {
+    assertLineCount(req.body);
     const body = orderSchema.parse(req.body);
     body.items = await withKnownNames(req.auth.tenantId, body.items);
     const supplier = await prisma.supplier.findFirst({ where: { id: body.supplierId, tenantId: req.auth.tenantId } });
@@ -315,6 +343,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
 
   app.put('/supplier-orders/:id', async (req: Req<Partial<z.infer<typeof orderSchema>>, unknown, { id: string }>) => {
     const order = await loadOrder(req.auth.tenantId, req.params.id);
+    assertLineCount(req.body);
     const body = orderSchema.partial().parse(req.body);
     if (body.items && order.status !== 'draft') throw badRequest('Seule une commande en brouillon peut être modifiée');
     if (body.supplierId && !(await prisma.supplier.count({ where: { id: body.supplierId, tenantId: req.auth.tenantId } }))) throw notFound('Supplier', body.supplierId);
@@ -514,6 +543,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     if (order.status === 'draft') await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'pending' } });
     const item = order.items.find((i) => i.id === itemId);
     if (!item || item.itemType !== 'unit') throw notFound('Order item', itemId);
+    assertDeviceCount(item);
     const details = parseJson<UnitDetail[]>(item.unitDetails, []);
     while (details.length < item.quantityOrdered) details.push({});
     let converted = 0;
@@ -568,6 +598,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     const converted = await prisma.$transaction(async (tx) => {
       let n = 0;
       for (const item of order.items.filter((i) => i.itemType === 'unit')) {
+        assertDeviceCount(item);
         const details = parseJson<UnitDetail[]>(item.unitDetails, []);
         const idx = Array.from({ length: item.quantityOrdered }, (_, i) => i).filter((i) => !details[i]?.addedToInventory);
         n += await convertUnits(tx, req, order.id, item.id, idx);

@@ -30,8 +30,8 @@ export default async function checkoutRoutes(app: FastifyInstance) {
   });
 
   app.post('/checkout/return', async (req: Req<z.infer<typeof returnSchema>>, reply) => {
-    const transaction = await processReturn(req.auth, returnSchema.parse(req.body));
-    reply.header('x-cash-drawer', 'open');
-    return ok({ transaction: await loadTransaction(req.auth.tenantId, transaction.id) });
+    const { transaction, moneyBack, debtReduced } = await processReturn(req.auth, returnSchema.parse(req.body));
+    if (moneyBack > 0) reply.header('x-cash-drawer', 'open');
+    return ok({ transaction: await loadTransaction(req.auth.tenantId, transaction.id), refund: { moneyBack, debtReduced } });
   });
 }

@@ -7,6 +7,7 @@ import { authed, ok, type Req } from '../lib/route.js';
 import { pageMeta, pageParams, qStr } from '../lib/pagination.js';
 import { moveCaisse } from '../lib/caisse.js';
 import { resolveStoreId } from '../lib/tenant.js';
+import { lockSales } from '../lib/sales.js';
 
 const customerSchema = z.object({
   firstName: z.string().trim().min(1, 'Le prénom est obligatoire'),
@@ -240,6 +241,10 @@ export default async function customerRoutes(app: FastifyInstance) {
     if (!customer) throw notFound('Customer', req.params.id);
     const stats = (await customerStats(req.auth.tenantId, [customer.id])).get(customer.id);
     const storeId = await resolveStoreId(req.auth.tenantId, req.auth.storeId);
+    const owing = await prisma.transaction.findMany({
+      where: { tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
+      select: { id: true },
+    });
 
     const result = await prisma.$transaction(async (tx) => {
       if (stats.balance > 0) {
@@ -255,9 +260,11 @@ export default async function customerRoutes(app: FastifyInstance) {
       }
 
       if (stats.debt <= 0) throw badRequest("Ce client n'a aucune dette");
+      // Locked before they are read: a return may be lowering what is owed on one of them at this moment.
+      await lockSales(tx, req.auth.tenantId, owing.map((t) => t.id));
       let remaining = Math.min(body.amount, stats.debt);
       const open = await tx.transaction.findMany({
-        where: { tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
+        where: { id: { in: owing.map((t) => t.id) }, tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
         orderBy: { createdAt: 'asc' },
       });
       const allocations: { transactionId: string; amount: number }[] = [];
@@ -278,6 +285,7 @@ export default async function customerRoutes(app: FastifyInstance) {
         allocations.push({ transactionId: t.id, amount: pay });
       }
       const paid = r2(allocations.reduce((s, a) => s + a.amount, 0));
+      if (paid <= 0) throw badRequest("Ce client n'a aucune dette"); // settled in the meantime
       const payment = await tx.customerPayment.create({
         data: {
           tenantId: req.auth.tenantId,

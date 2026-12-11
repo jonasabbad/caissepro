@@ -220,7 +220,7 @@ export default {
       unitCost: 'Cost / unit',
       salePrice: 'Selling price',
       belowCost: 'Below cost',
-      invalidLines: 'Check the quantities (1 or more) and the prices of the lines.',
+      invalidLines: 'Check the quantities (1 to 500 devices or 100,000 pieces per line) and the prices of the lines.',
       noBarcode: 'No barcode',
     },
     units: {

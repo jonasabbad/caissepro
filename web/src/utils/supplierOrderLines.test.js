@@ -51,3 +51,10 @@ describe('supplier order lines', () => {
     ]);
   });
 });
+
+describe('size limits of a line (same as the server)', () => {
+  const line = (itemType, quantityOrdered) => ({ itemType, quantityOrdered, unitCost: 1 });
+  it('500 devices, 100,000 pieces', () => {
+    expect([line('unit', 500), line('unit', 501), line('product', 100000), line('product', 100001)].map(lineValid)).toEqual([true, false, true, false]);
+  });
+});

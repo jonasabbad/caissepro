@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { XMarkIcon } from '@heroicons/vue/24/outline';
 import { formatCurrency } from '@/utils/format';
+import { splitReturn } from '@/utils/returnSplit';
 
 /** Confirms a return; the refund per line can be lowered (100 / 75 / 50 % shortcuts) to keep a retention. */
 const props = defineProps({ isOpen: Boolean, items: { type: Array, default: () => [] }, customerName: String });
@@ -23,6 +24,8 @@ watch(
 const original = (i) => i.originalAmount || i.total;
 const totalOriginal = computed(() => props.items.reduce((s, i) => s + original(i), 0));
 const totalRefund = computed(() => Object.values(refunds.value).reduce((s, v) => s + (Number(v) || 0), 0));
+/** A sale not fully paid: what is owed goes down first, so less money (or none) is given back. */
+const split = computed(() => splitReturn(props.items.map((i) => ({ saleId: i.originalTransactionId, owed: i.saleRemaining, refund: refunds.value[i.productId] }))));
 </script>
 
 <template>
@@ -63,8 +66,11 @@ const totalRefund = computed(() => Object.values(refunds.value).reduce((s, v) =>
           </div>
           <div class="border-t pt-3 space-y-2">
             <div class="flex justify-between text-sm"><span class="text-gray-600">{{ t('returnMode.totalOriginal') }}</span><span>{{ formatCurrency(totalOriginal) }}</span></div>
+            <div v-if="split.debtReduced > 0" class="flex justify-between text-sm">
+              <span class="text-gray-600">{{ t('returnMode.debtReduced') }}</span><span>{{ formatCurrency(split.debtReduced) }}</span>
+            </div>
             <div class="flex justify-between text-lg font-bold">
-              <span class="text-red-700">{{ t('returnMode.totalToRefund') }}</span><span class="text-red-700">{{ formatCurrency(totalRefund) }}</span>
+              <span class="text-red-700">{{ split.debtReduced > 0 ? t('returnMode.moneyBack') : t('returnMode.totalToRefund') }}</span><span class="text-red-700">{{ formatCurrency(split.moneyBack) }}</span>
             </div>
             <div v-if="totalRefund < totalOriginal" class="text-xs text-amber-700 bg-amber-50 rounded p-2">
               {{ t('returnMode.partialRefund') }}: {{ formatCurrency(totalOriginal - totalRefund) }} {{ t('returnMode.retained') }}

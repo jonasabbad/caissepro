@@ -20,7 +20,7 @@ import { supplierOrdersApi } from '@/api/supplierOrders';
 import { formatCurrency } from '@/utils/format';
 import { apiErrorMessage } from '@/api/http';
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner';
-import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, searchProducts } from '@/utils/supplierOrderLines';
+import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, maxQuantity, searchProducts } from '@/utils/supplierOrderLines';
 import SearchableSelect from '@/components/ui/SearchableSelect.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import DeviceUnitItemForm from '@/components/supplier-orders/DeviceUnitItemForm.vue';
@@ -376,10 +376,10 @@ function submit() {
                     type="number"
                     min="1"
                     step="1"
-                    :max="item.itemType === 'unit' ? 100 : undefined"
+                    :max="maxQuantity(item)"
                     class="input w-full px-2 text-center"
                     :aria-label="t('supplierOrders.scan.qty')"
-                    :aria-invalid="!(Number.isInteger(item.quantityOrdered) && item.quantityOrdered >= 1)"
+                    :aria-invalid="!(Number.isInteger(item.quantityOrdered) && item.quantityOrdered >= 1 && item.quantityOrdered <= maxQuantity(item))"
                   />
                 </td>
                 <td class="px-2 py-2">

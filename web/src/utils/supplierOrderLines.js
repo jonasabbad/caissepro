@@ -43,12 +43,15 @@ export function addProductLine(items, product, quantity = 1, prices = {}) {
   return { line, merged: false };
 }
 
-/** Whether a line can be ordered: a whole quantity of 1 or more, and prices that are numbers of 0 or more. */
+/** Most a line can hold; the server refuses more (server/src/routes/supplierOrders.ts). More devices: several lines. */
+export const maxQuantity = (i) => (i.itemType === 'unit' ? 500 : 100000);
+
+/** Whether a line can be ordered: a whole quantity from 1 up to the limit, and prices that are numbers of 0 or more. */
 export function lineValid(i) {
   const q = Number(i.quantityOrdered);
   const cost = Number(i.unitCost);
   const sale = i.defaultSalePrice;
-  return Number.isInteger(q) && q >= 1 && Number.isFinite(cost) && cost >= 0 && (sale == null || sale === '' || (Number.isFinite(Number(sale)) && Number(sale) >= 0));
+  return Number.isInteger(q) && q >= 1 && q <= maxQuantity(i) && Number.isFinite(cost) && cost >= 0 && (sale == null || sale === '' || (Number.isFinite(Number(sale)) && Number(sale) >= 0));
 }
 
 export const lineTotal = (i) => Math.round((Number(i.quantityOrdered) || 0) * (Number(i.unitCost) || 0) * 100) / 100;

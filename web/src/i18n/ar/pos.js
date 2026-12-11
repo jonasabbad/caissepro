@@ -173,6 +173,8 @@ export default {
     refundAmount: "المبلغ الواجب ردّه",
     totalOriginal: "المجموع الأصلي",
     totalToRefund: "المجموع الواجب ردّه",
+    debtReduced: "يُخصم من دين الزبون",
+    moneyBack: "المبلغ الواجب ردّه للزبون",
     partialRefund: "المبلغ المقتطع",
     retained: "مقتطع",
     confirmReturn: "تأكيد الإرجاع",

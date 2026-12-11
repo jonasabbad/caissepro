@@ -136,8 +136,14 @@ Customer returns (sales returns, `lib/sales.ts processReturn`):
   movement), and its cost stays in the cost of goods sold, so the loss shows in the profit.
 - A damaged phone goes back to inventory flagged defective in its notes, with its IMEI history kept. It is still
   stock, so its cost comes off the cost of goods sold.
+- On a sale not fully paid, what is still owed on that sale goes down first; only the rest is given back, and never
+  more than the money really received on it. Two items of 500 DH with 400 paid (600 owed): one item back leaves 100
+  owed and gives no money. The return's total is the value credited, its amount paid is the money given back, and its
+  note says how much debt was cancelled.
+- A phone is refunded only on a sale that really contains it, not returned and not cancelled. Marking a phone as sold
+  or returned by hand only corrects its status; it never allows a refund.
 - The refund method is recorded on the return. Only a cash refund leaves the drawer.
-- The original sale is never changed beyond its returned quantities. A sale with returns can no longer be
+- The original sale is never changed beyond its returned quantities and what is still owed on it. A sale with returns can no longer be
   cancelled, because cancelling would refund it a second time.
 
 Supplier returns (purchase returns, `lib/supplierReturns.ts`):

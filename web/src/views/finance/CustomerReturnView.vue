@@ -7,12 +7,14 @@ import { ArrowLeftIcon, ArrowUturnLeftIcon, MagnifyingGlassIcon } from '@heroico
 import { refundsApi } from '@/api/refunds';
 import { apiErrorMessage } from '@/api/http';
 import { formatCurrency, formatDateTime, round2 } from '@/utils/format';
+import { splitReturn } from '@/utils/returnSplit';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import Toast from '@/components/ui/Toast.vue';
 
 /**
  * Customer return: find the original sale (receipt number, product, barcode or IMEI), pick what comes back, how much
- * is refunded and how. The server caps every refund at what was paid and never lets a line be returned twice.
+ * is refunded and how. The server caps every refund at what was paid and never lets a line be returned twice; on a sale
+ * not fully paid, what is still owed goes down first and only the rest is given back.
  */
 const { t } = useI18n();
 const route = useRoute();
@@ -61,6 +63,7 @@ const reference = ref('');
 const needsReference = computed(() => method.value !== 'cash' && method.value !== 'card');
 const chosen = computed(() => lines.value.filter((l) => l.selected && l.returnable > 0 && l.qty > 0));
 const total = computed(() => round2(chosen.value.reduce((s, l) => s + Math.min(Number(l.refund) || 0, maxRefund(l)), 0)));
+const split = computed(() => splitReturn([{ saleId: sale.value?.id, owed: sale.value?.amountRemaining, refund: total.value }]));
 const invalid = computed(() => {
   if (!chosen.value.length) return t('refunds.customerForm.errors.noItem');
   if (chosen.value.some((l) => Number(l.refund) < 0 || Number(l.refund) > maxRefund(l) + 0.001)) return t('refunds.customerForm.errors.refundTooHigh');
@@ -241,7 +244,8 @@ onMounted(() => searchInput.value?.focus());
       </div>
       <div class="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
         <p class="text-lg">
-          {{ t('refunds.customerForm.total') }} <span class="font-bold tabular-nums">{{ money(total) }}</span>
+          {{ t('refunds.customerForm.total') }} <span class="font-bold tabular-nums">{{ money(split.moneyBack) }}</span>
+          <span v-if="split.debtReduced > 0" class="block text-sm text-gray-600">{{ t('returnMode.debtReduced') }}: {{ money(split.debtReduced) }}</span>
         </p>
         <div class="flex flex-col items-stretch gap-1 sm:items-end">
           <button type="button" class="btn-primary inline-flex items-center justify-center gap-2" :disabled="saving" @click="ask">
@@ -256,7 +260,7 @@ onMounted(() => searchInput.value?.focus());
       :show="confirmOpen"
       type="warning"
       :title="t('refunds.customerForm.confirmTitle')"
-      :message="t('refunds.customerForm.confirmText', { total: money(total), method: t(`refunds.methods.${method}`), n: chosen.length })"
+      :message="(split.debtReduced > 0 ? `${t('returnMode.debtReduced')}: ${money(split.debtReduced)}. ` : '') + t('refunds.customerForm.confirmText', { total: money(split.moneyBack), method: t(`refunds.methods.${method}`), n: chosen.length })"
       :confirm-text="t('refunds.customerForm.submit')"
       :cancel-text="t('common.cancel')"
       :loading="saving"

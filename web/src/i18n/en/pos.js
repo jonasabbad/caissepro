@@ -173,6 +173,8 @@ export default {
     refundAmount: 'Amount to refund',
     totalOriginal: 'Original total',
     totalToRefund: 'Total to refund',
+    debtReduced: 'Taken off what the customer owes',
+    moneyBack: 'Money to give back',
     partialRefund: 'Kept by the shop',
     retained: 'kept',
     confirmReturn: 'Confirm return',

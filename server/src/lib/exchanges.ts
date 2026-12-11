@@ -8,7 +8,7 @@ import { moveStock } from './stock.js';
 import { moveCaisse } from './caisse.js';
 import type { AuthContext } from './auth.js';
 import { resolveStoreId } from './tenant.js';
-import { RETURN_REFUND_METHODS, assertSeller, priceLines, sellUnit, takeBack, totals, withoutChange, writeReturn } from './sales.js';
+import { RETURN_REFUND_METHODS, assertSeller, lockSales, moneyHeld, priceLines, sellUnit, takeBack, totals, withoutChange, writeReturn } from './sales.js';
 
 /**
  * Product exchange (swap) at the till: a customer brings back item(s) of one of their sales — typically because it
@@ -87,6 +87,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
   const exchangeId = randomUUID();
 
   return prisma.$transaction(async (tx) => {
+    await lockSales(tx, auth.tenantId, [input.originalTransactionId]);
     // 1. The original sale: of this business, not cancelled, fully paid (a credit sale is settled first).
     const original = await tx.transaction.findFirst({
       where: { id: input.originalTransactionId, tenantId: auth.tenantId, type: { in: ['sale', 'credit', 'exchange'] }, status: { not: 'cancelled' } },
@@ -103,6 +104,9 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
       reason,
     );
     const credit = r2(taken.lines.reduce((s, l) => s + l.paid, 0));
+    // Nothing owed is not enough: a "credit" payment settles a sale without any money received (a cent per line of
+    // rounding is allowed).
+    if (r2(credit - (await moneyHeld(tx, original.id))) > 0.01 * taken.lines.length) throw badRequest('Cette vente n’est pas soldée : encaissez le reste avant un échange');
 
     // 3. The replacements, at the shop's own prices (never a price sent by the browser), checked available.
     const returnedUnits = new Set(taken.lines.map((l) => l.soldUnitId).filter(Boolean));

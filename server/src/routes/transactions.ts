@@ -6,7 +6,7 @@ import { isManager } from '../lib/auth.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { dateRange, pageMeta, pageParams, qStr } from '../lib/pagination.js';
-import { addTransactionPayment, paymentSchema } from '../lib/sales.js';
+import { addTransactionPayment, lockSales, paymentSchema } from '../lib/sales.js';
 import { moveStock } from '../lib/stock.js';
 import { moveCaisse } from '../lib/caisse.js';
 
@@ -198,6 +198,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
           quantity: qty,
           unitPrice: num(r.unitPrice),
           totalPrice: r2((num(r.totalPrice) / r.quantity) * qty),
+          saleRemaining: r2(num(r.transaction.amountRemaining)), // what is still owed on it: a return lowers it first
           customerId: r.transaction.customerId,
           customerName: cust ? `${cust.firstName} ${cust.lastName}`.trim() : null,
           soldAt: r.transaction.createdAt.toISOString(),
@@ -229,28 +230,30 @@ export default async function transactionRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Cancelling a sale puts goods back in stock, phones back in inventory and takes the cash back out.
+   * Cancelling a sale puts goods back in stock, phones back in inventory and takes the cash back out. The sale is
+   * locked, then read: a return or another cancellation at the same moment waits, and then sees this one is done.
    * Managers and admins only: a cashier must never be able to undo a recorded sale.
    */
   app.post('/transactions/:id/cancel', async (req: Req<{ reason?: string }, unknown, { id: string }>) => {
     if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut annuler une vente');
-    const t = await prisma.transaction.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId }, include: { items: true, payments: true } });
-    if (!t) throw notFound('Transaction', req.params.id);
-    if (t.status === 'cancelled') throw badRequest('Transaction déjà annulée');
-    if (t.type === 'return') throw badRequest("Un retour ne peut pas être annulé");
-    // Half of a product exchange: undoing it alone would leave the other half (and the swapped items) wrong.
-    if (t.exchangeId) throw badRequest('Cette vente fait partie d’un échange : elle ne peut pas être annulée seule');
-    // Its refunds already gave part of the money back: cancelling would refund it a second time.
-    if (t.items.some((i) => i.returnedQuantity > 0)) throw badRequest('Cette vente a des retours : elle ne peut plus être annulée');
     await prisma.$transaction(async (tx) => {
+      await lockSales(tx, req.auth.tenantId, [req.params.id]);
+      const t = await tx.transaction.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId }, include: { items: true, payments: true } });
+      if (!t) throw notFound('Transaction', req.params.id);
+      if (t.status === 'cancelled') throw badRequest('Transaction déjà annulée');
+      if (t.type === 'return') throw badRequest("Un retour ne peut pas être annulé");
+      // Half of a product exchange: undoing it alone would leave the other half (and the swapped items) wrong.
+      if (t.exchangeId) throw badRequest('Cette vente fait partie d’un échange : elle ne peut pas être annulée seule');
+      // Its refunds already gave part of the money back: cancelling would refund it a second time.
+      if (t.items.some((i) => i.returnedQuantity > 0)) throw badRequest('Cette vente a des retours : elle ne peut plus être annulée');
       for (const item of t.items) {
         if (item.soldUnitId) {
-          await tx.soldUnit.update({
-            where: { id: item.soldUnitId },
-            data:
-              t.type === 'reservation'
-                ? { reservedAt: null, reservedByCustomerId: null, reservationDeposit: null, reservationTransactionId: null }
-                : { soldAt: null, transactionId: null, customerId: null, warrantyExpiresAt: null },
+          // Only what this very sale did to the device: since then it may be sold or reserved for someone else.
+          const unit = { id: item.soldUnitId, tenantId: req.auth.tenantId };
+          await tx.soldUnit.updateMany({ where: { ...unit, transactionId: t.id }, data: { soldAt: null, transactionId: null, customerId: null, warrantyExpiresAt: null } });
+          await tx.soldUnit.updateMany({
+            where: { ...unit, reservationTransactionId: t.id },
+            data: { reservedAt: null, reservedByCustomerId: null, reservationDeposit: null, reservationTransactionId: null },
           });
         } else if (item.productId && t.type !== 'reservation') {
           const qty = item.quantity - item.returnedQuantity;
@@ -277,7 +280,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
         data: { status: 'cancelled', cancelReason: req.body?.reason ?? null, cancelledAt: new Date(), amountRemaining: 0 },
       });
     });
-    return ok({ transaction: await loadTransaction(req.auth.tenantId, t.id) });
+    return ok({ transaction: await loadTransaction(req.auth.tenantId, req.params.id) });
   });
 
   /** Corrections limited to notes and the seller/customer attribution (amounts are never rewritten). */

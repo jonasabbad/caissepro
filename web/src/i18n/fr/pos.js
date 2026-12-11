@@ -173,6 +173,8 @@ export default {
     refundAmount: 'Montant à rembourser',
     totalOriginal: 'Total original',
     totalToRefund: 'Total à rembourser',
+    debtReduced: 'Déduit de la dette du client',
+    moneyBack: 'Argent à rendre',
     partialRefund: 'Retenue',
     retained: 'retenus',
     confirmReturn: 'Confirmer le retour',

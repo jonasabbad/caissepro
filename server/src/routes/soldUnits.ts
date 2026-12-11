@@ -15,6 +15,7 @@ import { lockPurchase, purchaseFields, recordSupplierPurchase, resolvePurchase, 
 import { canonicalName, nameKey } from '../lib/deviceNames.js';
 import { lockOrder, orderInvoices } from '../lib/orderMoney.js';
 import { moveDeviceDisposition } from '../lib/defective.js';
+import { soldDeviceLine } from '../lib/sales.js';
 
 const REF_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
@@ -241,7 +242,17 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     });
     const paid = new Map<string, number>();
     for (const l of lines) if (l.soldUnitId && !paid.has(l.soldUnitId)) paid.set(l.soldUnitId, num(l.totalPrice));
-    const rows = (await withUnitRelations(units)).map((u) => ({ ...u, paidAmount: (paid.get(u.id) ?? num(u.salePrice)).toFixed(2) }));
+    // What is still owed on its sale: a return lowers that first.
+    const sales = await prisma.transaction.findMany({
+      where: { tenantId: req.auth.tenantId, id: { in: units.map((u) => u.transactionId).filter(Boolean) as string[] } },
+      select: { id: true, amountRemaining: true },
+    });
+    const owed = new Map(sales.map((s) => [s.id, r2(num(s.amountRemaining))]));
+    const rows = (await withUnitRelations(units)).map((u) => ({
+      ...u,
+      paidAmount: (paid.get(u.id) ?? num(u.salePrice)).toFixed(2),
+      saleRemaining: owed.get(u.transactionId ?? '') ?? 0,
+    }));
     return ok({ units: serialize(rows), meta: pageMeta(total, p) });
   });
 
@@ -450,6 +461,10 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const { transactionId, customerId } = req.body ?? {};
     if (transactionId && !(await prisma.transaction.count({ where: { id: transactionId, tenantId: req.auth.tenantId } }))) throw notFound('Transaction', transactionId);
     if (customerId && !(await prisma.customer.count({ where: { id: customerId, tenantId: req.auth.tenantId } }))) throw notFound('Customer', customerId);
+    // Linked to a sale, a device can be refunded on it: only the sale that really contains it.
+    if (transactionId && !(await soldDeviceLine(prisma, req.auth.tenantId, existing.id, transactionId))) {
+      throw badRequest(`${existing.brand} ${existing.model} n'a pas été vendu sur cette vente`);
+    }
     const unit = await prisma.soldUnit.update({
       where: { id: existing.id },
       data: {
@@ -465,6 +480,10 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
   app.post(`${base}/:id/mark-returned`, async (req: Req<unknown, unknown, { id: string }>) => {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
+    // Sold at the till: it comes back with a customer return, which also settles the money and the sale.
+    if (existing.transactionId && (await soldDeviceLine(prisma, req.auth.tenantId, existing.id, existing.transactionId))) {
+      throw badRequest(`${existing.brand} ${existing.model} a été vendu au comptoir : enregistrez un retour client`);
+    }
     const unit = await prisma.soldUnit.update({
       where: { id: existing.id },
       data: { soldAt: null, returnedAt: new Date(), transactionId: null, customerId: null, warrantyExpiresAt: null },

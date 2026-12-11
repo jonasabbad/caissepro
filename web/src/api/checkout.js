@@ -11,7 +11,7 @@ export const checkoutApi = {
   },
   async processReturn(payload) {
     const { data } = await http.post('/checkout/return', payload);
-    return data.data.transaction;
+    return data.data; // { transaction, refund: { moneyBack, debtReduced } }
   },
   /** Returns { transaction, tradeInUnits }. */
   async checkoutWithTradeIn(payload) {

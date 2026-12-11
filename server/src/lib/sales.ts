@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { prisma, type Tx } from './prisma.js';
+import { prisma, Prisma, type Tx } from './prisma.js';
 import { badRequest, conflict, notFound } from './errors.js';
 import { num, r2 } from './serialize.js';
 import { makeRef } from './refs.js';
@@ -378,11 +378,22 @@ export async function sellUnit(tx: Tx, auth: AuthContext, unitId: string, transa
 }
 
 /**
+ * Locks sales until the end of the transaction, always in the same order. Everything that gives money back on a sale
+ * or changes what is owed on it starts with this, so two of them never work from the same figures. It must be the
+ * FIRST statement of the transaction: what is read after it is then what the previous one left.
+ */
+export async function lockSales(tx: Tx, tenantId: string, ids: string[]) {
+  const unique = [...new Set(ids)].sort();
+  if (unique.length) await tx.$queryRaw`SELECT id FROM \`Transaction\` WHERE tenantId = ${tenantId} AND id IN (${Prisma.join(unique)}) ORDER BY id FOR UPDATE`;
+}
+
+/**
  * Adds a payment to a sale with a remaining balance (credit sales, reservations).
  * A reservation that becomes fully paid is completed: the phones are handed over (marked sold).
  */
 export async function addTransactionPayment(auth: AuthContext, transactionId: string, payment: z.infer<typeof paymentSchema>) {
   return prisma.$transaction(async (tx) => {
+    await lockSales(tx, auth.tenantId, [transactionId]); // a return may be lowering what is owed at this moment
     const t = await tx.transaction.findFirst({ where: { id: transactionId, tenantId: auth.tenantId }, include: { items: true } });
     if (!t) throw notFound('Transaction', transactionId);
     if (t.status === 'cancelled') throw badRequest('Transaction annulée');
@@ -477,6 +488,23 @@ export type ReturnLine = {
 };
 
 /**
+ * The line of a sale that really sold this device and was not returned yet: the only thing a refund can rest on. A
+ * return record, a cancelled sale (its money was given back then) or a reservation whose device was not handed over
+ * is not one.
+ */
+export function soldDeviceLine(tx: Tx, tenantId: string, unitId: string, transactionId: string) {
+  return tx.transactionItem.findFirst({
+    where: {
+      soldUnitId: unitId,
+      transactionId,
+      returnedQuantity: 0,
+      transaction: { tenantId, OR: [{ type: { in: ['sale', 'credit', 'exchange'] }, status: { not: 'cancelled' } }, { type: 'reservation', status: 'completed' }] },
+    },
+    include: { transaction: { select: { subtotal: true, totalAmount: true } } },
+  });
+}
+
+/**
  * Takes items of past sales back, atomically: a device only while it is still sold on that sale, a product line only
  * up to what is left of it (two returns at the same moment can never exceed what was sold). A device that came back
  * not working is quarantined (defectiveAt): it is never offered for sale again until it is checked and released.
@@ -493,10 +521,12 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
       if (!unit) throw notFound('Sold unit', item.soldUnitId);
       if (!unit.soldAt || !unit.transactionId) throw badRequest(`${unit.brand} ${unit.model} n'est pas vendu`);
       if (item.originalTransactionId && item.originalTransactionId !== unit.transactionId) throw badRequest(`${unit.brand} ${unit.model} n'a pas été vendu sur cette vente`);
-      const saleLine = await tx.transactionItem.findFirst({
-        where: { soldUnitId: unit.id, transactionId: unit.transactionId },
-        include: { transaction: { select: { subtotal: true, totalAmount: true } } },
-      });
+      // Never the listed price: a device only marked as sold on a sale that does not contain it was paid by nobody.
+      const saleLine = await soldDeviceLine(tx, auth.tenantId, unit.id, unit.transactionId);
+      if (!saleLine) {
+        if (await tx.transaction.count({ where: { id: unit.transactionId, tenantId: auth.tenantId, status: 'cancelled' } })) throw badRequest('Cette vente a été annulée : son argent a déjà été rendu');
+        throw badRequest(`${unit.brand} ${unit.model} n'a pas été vendu sur cette vente`);
+      }
       const damaged = item.condition === 'damaged';
       const note = damaged ? `Retour client défectueux${reason ? ` : ${reason}` : ''}` : null;
       // Only one return per sold device: the update applies only while it is still marked sold.
@@ -513,8 +543,9 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
         },
       });
       if (done.count !== 1) throw conflict(`${unit.brand} ${unit.model} a déjà été retourné`);
-      if (saleLine) await tx.transactionItem.update({ where: { id: saleLine.id }, data: { returnedQuantity: 1 } });
-      const paid = saleLine ? paidShare(num(saleLine.totalPrice), saleLine.transaction) : num(unit.salePrice);
+      const lineDone = await tx.transactionItem.updateMany({ where: { id: saleLine.id, returnedQuantity: 0 }, data: { returnedQuantity: 1 } });
+      if (lineDone.count !== 1) throw conflict(`${unit.brand} ${unit.model} a déjà été retourné`);
+      const paid = paidShare(num(saleLine.totalPrice), saleLine.transaction);
       customerId ??= unit.customerId;
       lines.push({
         productId: null,
@@ -526,9 +557,9 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
         refund: r2(Math.min(item.refundAmount, paid)),
         // The cost the sale recorded for this device (what its profit was computed on), not today's purchase price /
         // repair cost: those can have been edited since, and the return must take back exactly what the sale charged.
-        cost: saleLine ? num(saleLine.costPrice) : num(unit.purchasePrice) + num(unit.repairCost),
+        cost: num(saleLine.costPrice),
         originalTx: unit.transactionId,
-        originalItemId: saleLine?.id ?? null,
+        originalItemId: saleLine.id,
         condition: item.condition,
       });
       continue;
@@ -572,6 +603,53 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
 }
 
 /**
+ * Money really received on a sale and not given back yet. A "credit" payment only notes that the customer will pay
+ * later: it is not money. What earlier returns credited went to the debt first; only the rest was given back.
+ */
+export async function moneyHeld(tx: Tx, saleId: string) {
+  const sale = await tx.transaction.findUniqueOrThrow({ where: { id: saleId }, include: { items: { select: { id: true } }, payments: { where: { method: 'credit' } } } });
+  const earlier = await tx.transactionItem.aggregate({
+    where: {
+      transaction: { type: 'return', status: { not: 'cancelled' } },
+      // Old returns may not name the sale line, only the sale.
+      OR: [{ originalItemId: { in: sale.items.map((i) => i.id) } }, { originalItemId: null, transaction: { originalTransactionId: sale.id } }],
+    },
+    _sum: { totalPrice: true },
+  });
+  const paid = num(sale.amountPaid) - sale.payments.reduce((s, p) => s + num(p.amount), 0);
+  // A sale's total is what was paid + what is owed + the debt its returns cancelled.
+  const debtCancelled = Math.max(0, num(sale.totalAmount) - num(sale.amountPaid) - num(sale.amountRemaining));
+  return Math.max(0, r2(paid - (num(earlier._sum.totalPrice) - debtCancelled)));
+}
+
+/**
+ * How each line of a plain return is given back: the debt left on its own sale goes down first, then money is given
+ * back, never more than what was really received on that sale. Lines end up with what they are really credited for.
+ */
+async function settleRefunds(tx: Tx, lines: ReturnLine[]) {
+  let moneyBack = 0;
+  let debtReduced = 0;
+  for (const saleId of new Set(lines.map((l) => l.originalTx!))) {
+    const sale = await tx.transaction.findUniqueOrThrow({ where: { id: saleId }, select: { amountRemaining: true, transactionNumber: true } });
+    let held = await moneyHeld(tx, saleId);
+    const owed = Math.max(0, num(sale.amountRemaining));
+    let left = owed;
+    for (const l of lines.filter((x) => x.originalTx === saleId)) {
+      const toDebt = r2(Math.min(l.refund, left));
+      const toMoney = r2(Math.min(l.refund - toDebt, held));
+      left = r2(left - toDebt);
+      held = r2(held - toMoney);
+      l.refund = r2(toDebt + toMoney);
+      moneyBack = r2(moneyBack + toMoney);
+    }
+    if (left === owed) continue;
+    debtReduced = r2(debtReduced + owed - left);
+    await tx.transaction.update({ where: { id: saleId }, data: { amountRemaining: left, ...(left <= 0 && { status: 'completed' }) } });
+  }
+  return { moneyBack, debtReduced };
+}
+
+/**
  * Writes the return (type "return") for lines taken back: stock comes back (a damaged product is then written off),
  * the refund is recorded with the given payments, and the cash part of it leaves the drawer.
  */
@@ -584,6 +662,8 @@ export async function writeReturn(
     customerId: string | null;
     reason: string | null;
     payments: { method: string; amount: number; reference?: string | null }[];
+    /** Part of the refund that lowered the customer's debt instead of being given back: no money moves for it. */
+    debtReduced?: number;
     number?: string;
     /** Set when the return is the first half of a product exchange. */
     exchangeId?: string;
@@ -612,7 +692,8 @@ export async function writeReturn(
       status: 'completed',
       subtotal: refundTotal,
       totalAmount: refundTotal,
-      amountPaid: refundTotal,
+      amountPaid: r2(refundTotal - (o.debtReduced ?? 0)),
+      notes: o.debtReduced ? `Dette du client réduite de ${o.debtReduced.toFixed(2)} DH` : null,
       totalCost,
       // The sale's profit is lost, but the goods are back: net effect = cost taken back − refund.
       totalProfit: r2(totalCost - refundTotal),
@@ -676,23 +757,37 @@ export async function writeReturn(
  * Customer return, linked to the sale line it comes from. The refund is capped at what the customer paid for the
  * returned quantity (worked out here, never taken from the request); a line can only be returned up to what was sold,
  * and the checks are atomic so a double click never refunds twice. The original sale is kept: its lines record the
- * returned quantity. The refund leaves the drawer only when paid in cash.
+ * returned quantity. On a sale not fully paid, the refund lowers what is owed on it first (settleRefunds); only the
+ * rest is given back, and leaves the drawer only when paid in cash.
  */
 export async function processReturn(auth: AuthContext, input: z.infer<typeof returnSchema>) {
   const storeId = await resolveStoreId(auth.tenantId, auth.storeId);
   if (input.refundMethod !== 'cash' && input.refundMethod !== 'card' && !input.refundReference) {
     throw badRequest('Référence requise pour ce mode de remboursement');
   }
+  // The sales concerned, found first so they can be locked before anything is read for good.
+  const [units, saleLines] = await Promise.all([
+    prisma.soldUnit.findMany({ where: { tenantId: auth.tenantId, id: { in: input.items.map((i) => i.soldUnitId).filter(Boolean) as string[] } }, select: { transactionId: true } }),
+    prisma.transactionItem.findMany({
+      where: { id: { in: input.items.map((i) => i.transactionItemId).filter(Boolean) as string[] }, transaction: { tenantId: auth.tenantId } },
+      select: { transactionId: true },
+    }),
+  ]);
+  const saleIds = [...units, ...saleLines].map((x) => x.transactionId).filter(Boolean) as string[];
   return prisma.$transaction(async (tx) => {
+    await lockSales(tx, auth.tenantId, saleIds);
     const taken = await takeBack(tx, auth, input.items, input.reason);
-    const refundTotal = r2(taken.lines.reduce((s, l) => s + l.refund, 0));
+    // A device sold on another sale in the meantime: that sale is not locked, so start again.
+    if (taken.lines.some((l) => !saleIds.includes(l.originalTx!))) throw conflict('Cette vente vient de changer, réessayez');
+    const { moneyBack, debtReduced } = await settleRefunds(tx, taken.lines);
     const { transaction } = await writeReturn(tx, auth, {
       storeId,
       lines: taken.lines,
       customerId: input.customerId || taken.customerId,
       reason: input.reason || null,
-      payments: [{ method: input.refundMethod, amount: refundTotal, reference: input.refundReference }],
+      payments: [{ method: input.refundMethod, amount: moneyBack, reference: input.refundReference }],
+      debtReduced,
     });
-    return transaction;
+    return { transaction, moneyBack, debtReduced };
   });
 }

@@ -42,6 +42,7 @@ import PackChoiceModal from '@/components/pos/PackChoiceModal.vue';
 import UnitSelectionModal from '@/components/pos/UnitSelectionModal.vue';
 import { can } from '@/utils/permissions';
 import ReturnModal from '@/components/pos/ReturnModal.vue';
+import { splitReturn } from '@/utils/returnSplit';
 import TradeInModal from '@/components/pos/TradeInModal.vue';
 import Toast from '@/components/ui/Toast.vue';
 import Pagination from '@/components/ui/Pagination.vue';
@@ -755,6 +756,7 @@ function addReturnUnit(u) {
     soldUnit: { id: u.id, imei: u.imei, serialNumber: u.serialNumber, condition: u.condition },
     originalTransactionId: u.transactionId || '',
     originalAmount: paid,
+    saleRemaining: Number(u.saleRemaining) || 0,
     refundAmount: paid,
     originalCustomerId: u.customerId,
     originalCustomerName: name,
@@ -777,12 +779,14 @@ function addReturnItem(it) {
     transactionItemId: it.transactionItemId,
     originalTransactionId: it.transactionId,
     originalAmount: it.totalPrice,
+    saleRemaining: Number(it.saleRemaining) || 0,
     refundAmount: it.totalPrice,
     originalCustomerId: it.customerId,
     originalCustomerName: it.customerName,
   });
   syncReturnCustomer();
 }
+const returnSplit = computed(() => splitReturn(cart.items.map((i) => ({ saleId: i.originalTransactionId, owed: i.saleRemaining, refund: i.refundAmount ?? i.total }))));
 function openReturnConfirm() {
   returnError.value = '';
   showReturnModal.value = true;
@@ -801,13 +805,13 @@ async function confirmReturn(refunds) {
       refundAmount: refunds[i.productId] ?? i.refundAmount ?? i.total,
       quantity: i.quantity,
     }));
-    const tx = await checkoutApi.processReturn({ items, customerId: customer.value?.id });
+    const { transaction: tx, refund } = await checkoutApi.processReturn({ items, customerId: customer.value?.id });
     lastTransactionNumber.value = tx.transactionNumber;
     showReturnModal.value = false;
     cart.setReturnMode(false);
     customer.value = null;
     invalidate('transactions', 'pos-products', 'pos-inventory-units', 'pos-sold-units', 'pos-sold-items');
-    notify(`${t('returnMode.returnSuccess')} — ${tx.transactionNumber}`, 'success');
+    notify(`${t('returnMode.returnSuccess')} — ${tx.transactionNumber} — ${t('returnMode.moneyBack')}: ${formatCurrency(refund.moneyBack)}`, 'success');
   } catch (e) {
     returnError.value = e.response?.data?.message || t('returnMode.returnError');
     notify(returnError.value);
@@ -1362,8 +1366,11 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           </div>
           <div class="h-px bg-red-200" />
           <div class="flex items-center justify-between">
-            <span class="text-lg font-bold text-red-700">{{ t('returnMode.totalToRefund') }}</span>
-            <span class="text-2xl font-bold text-red-600">{{ formatCurrency(cart.totalRefund) }}</span>
+            <span class="text-lg font-bold text-red-700">{{ returnSplit.debtReduced > 0 ? t('returnMode.moneyBack') : t('returnMode.totalToRefund') }}</span>
+            <span class="text-2xl font-bold text-red-600">{{ formatCurrency(returnSplit.moneyBack) }}</span>
+          </div>
+          <div v-if="returnSplit.debtReduced > 0" class="flex items-center justify-between text-sm">
+            <span class="text-gray-500">{{ t('returnMode.debtReduced') }}</span><span class="font-medium">{{ formatCurrency(returnSplit.debtReduced) }}</span>
           </div>
         </template>
         <template v-else>
