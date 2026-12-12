@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { moveCaisse } from '../lib/caisse.js';
-import { prisma, Prisma, type Tx } from '../lib/prisma.js';
+import { lockDrawer, moveCaisse } from '../lib/caisse.js';
+import { prisma, Prisma, transactionWithRetry, type Tx } from '../lib/prisma.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
@@ -10,7 +10,7 @@ import { moveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { invoiceState } from '../lib/suppliers.js';
 import { createProduct } from './products.js';
-import { lockOrder } from '../lib/orderMoney.js';
+import { lockInvoice, lockOrder } from '../lib/orderMoney.js';
 import { DEVICES_CATEGORY, deviceLineNames, isDeviceInvoiceLine } from '../lib/lineCategory.js';
 
 /**
@@ -118,6 +118,21 @@ async function nextNumber(tx: Tx, tenantId: string, date: Date) {
   return `${prefix}${String(n).padStart(4, '0')}`;
 }
 
+/**
+ * Creates an invoice in a transaction, again with the next number when another invoice took that number at the same
+ * moment (H-14: the second used to fail with a server error). Write conflicts are retried as well.
+ */
+async function withNextNumber<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await transactionWithRetry(fn);
+    } catch (e) {
+      const taken = e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+      if (!taken || i >= 6) throw e;
+    }
+  }
+}
+
 async function assertProducts(tenantId: string, items: InvoiceInput['items']) {
   const ids = [...new Set(items.map((i) => i.productId).filter((x): x is string => !!x))];
   if (!ids.length) return;
@@ -149,6 +164,12 @@ async function carryOrderPayments(tx: Tx, inv: { id: string; tenantId: string; s
     });
   }
   return r2(pays.reduce((s, p) => s + num(p.amount), 0));
+}
+
+/** Locks the invoice's purchase order (when it has one), then the invoice: the order every payment path uses. */
+async function lockPurchase(tx: Tx, inv: { id: string; supplierOrderId: string | null }) {
+  if (inv.supplierOrderId) await lockOrder(tx, inv.supplierOrderId);
+  await lockInvoice(tx, inv.id);
 }
 
 async function recomputePaid(tx: Tx, invoiceId: string) {
@@ -210,7 +231,7 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     const t = totals(body.items, body.discount, body.taxRate, body.extraCharges);
     const storeId = await resolveStoreId(tenantId, req.auth.storeId);
     const invoiceDate = asDate(body.invoiceDate);
-    const inv = await prisma.$transaction(async (tx) =>
+    const inv = await withNextNumber(async (tx) =>
       tx.supplierInvoice.create({
         data: {
           tenantId,
@@ -260,7 +281,7 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     const now = new Date();
     // One supplier order = one purchase invoice: the order row is locked, then checked again, so two clicks at the
     // same moment can never create two invoices.
-    const inv = await prisma.$transaction(async (tx) => {
+    const inv = await withNextNumber(async (tx) => {
       await lockOrder(tx, order.id);
       const dup = await tx.supplierInvoice.findFirst({ where: { tenantId, supplierOrderId: order.id, status: { not: 'cancelled' } }, select: { number: true } });
       if (dup) throw conflict(`Cette commande est déjà facturée (${dup.number})`);
@@ -350,13 +371,20 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
   app.post('/supplier-invoices/:id/confirm', async (req: Req<unknown, unknown, { id: string }>) => {
     const inv = await load(req.auth.tenantId, req.params.id);
     if (inv.status !== 'draft') throw badRequest('Seule une facture en brouillon peut être confirmée');
-    await prisma.$transaction(async (tx) => {
-      await tx.supplierInvoice.update({ where: { id: inv.id }, data: { status: 'confirmed', confirmedAt: new Date() } });
-      if (await carryOrderPayments(tx, inv, req.auth.userId)) await recomputePaid(tx, inv.id);
+    // Order then invoice locked, then read again (CP-22): confirmed twice at the same moment, the order's payments are
+    // carried once; and the check that they do not exceed the total is made before anything is kept, so an overpaid
+    // draft stays a draft.
+    await transactionWithRetry(async (tx) => {
+      await lockPurchase(tx, inv);
+      const cur = await tx.supplierInvoice.findUniqueOrThrow({ where: { id: inv.id } });
+      if (cur.status !== 'draft') throw badRequest('Seule une facture en brouillon peut être confirmée');
+      await tx.supplierInvoice.update({ where: { id: cur.id }, data: { status: 'confirmed', confirmedAt: new Date() } });
+      if (await carryOrderPayments(tx, cur, req.auth.userId)) {
+        const after = await recomputePaid(tx, cur.id);
+        if (num(after.amountPaid) > num(after.total)) throw badRequest('Le total ne peut pas être inférieur au montant déjà payé');
+      }
     });
-    const after = await load(req.auth.tenantId, inv.id);
-    if (num(after.amountPaid) > num(after.total)) throw badRequest('Le total ne peut pas être inférieur au montant déjà payé');
-    return ok({ invoice: await present(after) });
+    return ok({ invoice: await present(await load(req.auth.tenantId, inv.id)) });
   });
 
   /** Cancelling keeps the invoice and its history; it needs no stock received and no payment left (void them first). */
@@ -427,14 +455,18 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     const tenantId = req.auth.tenantId;
     const inv = await load(tenantId, req.params.id);
     if (inv.status !== 'confirmed') throw badRequest('Confirmez la facture avant de la payer');
-    await prisma.$transaction(async (tx) => {
-      // Remaining read inside the transaction so two submissions cannot overpay.
+    const storeId = inv.storeId ?? (await resolveStoreId(tenantId, req.auth.storeId));
+    // Order and invoice locked first (CP-36), in the same order as a payment made from the order page, then the
+    // remaining amount is read: two payments at the same moment, from either page, never pay more than the total.
+    await transactionWithRetry(async (tx) => {
+      await lockPurchase(tx, inv);
+      if (body.method === 'cash') await lockDrawer(tx, storeId);
+      if ((await tx.supplierInvoice.findUniqueOrThrow({ where: { id: inv.id }, select: { status: true } })).status !== 'confirmed') throw badRequest('Confirmez la facture avant de la payer');
       const fresh = await recomputePaid(tx, inv.id);
       const remaining = r2(num(fresh.total) - num(fresh.amountPaid));
       if (remaining <= 0) throw badRequest('Cette facture est déjà payée');
       const amount = r2(body.amount);
       if (amount > remaining) throw badRequest(`Le montant dépasse le reste à payer (${remaining} DH)`);
-      const storeId = inv.storeId ?? (await resolveStoreId(tenantId, req.auth.storeId));
       await tx.supplierPayment.create({
         data: {
           tenantId,
@@ -464,7 +496,9 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     if (!p) throw notFound('Supplier payment', req.params.paymentId);
     if (p.voidedAt) throw badRequest('Paiement déjà annulé');
     if (p.fromOrder) throw badRequest('Ce paiement a été fait sur la commande');
-    await prisma.$transaction(async (tx) => {
+    await transactionWithRetry(async (tx) => {
+      await lockPurchase(tx, inv);
+      if (p.method === 'cash') await lockDrawer(tx, p.storeId);
       const done = await tx.supplierPayment.updateMany({ where: { id: p.id, voidedAt: null }, data: { voidedAt: new Date(), voidReason: z.string().optional().parse(req.body?.reason) || null } });
       if (done.count !== 1) throw badRequest('Paiement déjà annulé');
       if (p.method === 'cash') {

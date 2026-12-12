@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { prisma } from './prisma.js';
+import { prisma, transactionWithRetry } from './prisma.js';
 import { badRequest, notFound } from './errors.js';
 import { num, r2 } from './serialize.js';
 import { makeRef } from './refs.js';
@@ -86,7 +86,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
   // Known up front: both records it writes (the return and the replacement sale) carry it.
   const exchangeId = randomUUID();
 
-  return prisma.$transaction(async (tx) => {
+  return transactionWithRetry(async (tx) => {
     await lockSales(tx, auth.tenantId, [input.originalTransactionId]);
     // 1. The original sale: of this business, not cancelled, fully paid (a credit sale is settled first).
     const original = await tx.transaction.findFirst({

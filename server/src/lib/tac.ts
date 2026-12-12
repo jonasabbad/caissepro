@@ -159,10 +159,12 @@ export async function lookupTac(tenantId: string, tac: string) {
 export async function learnTac(tx: Tx, tenantId: string, unit: { imei?: string | null; brand: string; model: string; deviceType?: string | null }) {
   if (!unit.imei || !isValidImei(unit.imei) || !unit.brand?.trim() || !unit.model?.trim()) return;
   const tac = tacOf(unit.imei);
-  const existing = await tx.tacModel.findUnique({ where: { tenantId_tac: { tenantId, tac } } });
-  const data = { brand: unit.brand.trim(), model: unit.model.trim(), deviceType: unit.deviceType ?? 'phone', source: 'own' };
-  if (existing) await tx.tacModel.update({ where: { id: existing.id }, data: { ...data, seenCount: existing.seenCount + 1 } });
-  else await tx.tacModel.create({ data: { ...data, tenantId, tac } });
+  const now = new Date();
+  // One statement (CP-41): two devices of a model code not known yet, added at the same moment, never both try to
+  // create it (the second used to fail on the unique code and lose its device); a known code is counted in place.
+  await tx.$executeRaw`INSERT INTO \`TacModel\` (id, tenantId, tac, brand, model, deviceType, source, seenCount, updatedAt, createdAt)
+    VALUES (${randomUUID()}, ${tenantId}, ${tac}, ${unit.brand.trim()}, ${unit.model.trim()}, ${unit.deviceType ?? 'phone'}, 'own', 1, ${now}, ${now})
+    ON DUPLICATE KEY UPDATE brand = VALUES(brand), model = VALUES(model), deviceType = VALUES(deviceType), source = 'own', seenCount = seenCount + 1, updatedAt = VALUES(updatedAt)`;
 }
 
 /** learnTac for many devices: one entry per TAC (the last device's model), counted once per device, in one statement. */

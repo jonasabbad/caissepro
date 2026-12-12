@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { prisma, Prisma } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry } from '../lib/prisma.js';
 import { notFound } from '../lib/errors.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/pagination.js';
-import { INFLOW_TYPES, moveCaisse, type CaisseType } from '../lib/caisse.js';
+import { INFLOW_TYPES, lockDrawer, moveCaisse, type CaisseType } from '../lib/caisse.js';
 import { assertCashOut, assertCountCorrection, assertTill } from '../lib/drawerRules.js';
 
 const moneySchema = z.object({ amount: z.coerce.number().positive('Montant invalide'), reason: z.string().trim().min(1, 'Le motif est obligatoire') });
@@ -95,9 +95,10 @@ export default async function storesRoutes(app: FastifyInstance) {
     const store = await loadStore(req.auth.tenantId, req.params.id);
     const body = moneySchema.parse(req.body);
     if (type === 'cash_out') assertCashOut(req, body.amount);
-    const movement = await prisma.$transaction((tx) =>
-      moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: store.id, delta: type === 'cash_in' ? body.amount : -body.amount, type, reason: body.reason, userId: req.auth.userId }),
-    );
+    const movement = await transactionWithRetry(async (tx) => {
+      await lockDrawer(tx, store.id);
+      return moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: store.id, delta: type === 'cash_in' ? body.amount : -body.amount, type, reason: body.reason, userId: req.auth.userId });
+    });
     reply.header('x-cash-drawer', 'open');
     return ok({ movement: serialize(movement) });
   };
@@ -110,10 +111,14 @@ export default async function storesRoutes(app: FastifyInstance) {
     assertCountCorrection(req);
     const store = await loadStore(req.auth.tenantId, req.params.id);
     const body = adjustSchema.parse(req.body);
-    const delta = r2(body.newBalance - num(store.caisseBalance));
-    const movement = delta
-      ? await prisma.$transaction((tx) => moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: store.id, delta, type: 'adjustment', reason: body.reason, userId: req.auth.userId }))
-      : null;
+    // The difference is taken from the balance as it is once the drawer is locked, never from an earlier reading:
+    // a sale paid during the count is not wiped out by the correction.
+    const movement = await transactionWithRetry(async (tx) => {
+      await lockDrawer(tx, store.id);
+      const current = await tx.store.findUniqueOrThrow({ where: { id: store.id }, select: { caisseBalance: true } });
+      const delta = r2(body.newBalance - num(current.caisseBalance));
+      return delta ? moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: store.id, delta, type: 'adjustment', reason: body.reason, userId: req.auth.userId }) : null;
+    });
     return ok({ movement: serialize(movement), balance: body.newBalance });
   });
 }

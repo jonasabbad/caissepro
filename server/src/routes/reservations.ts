@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { prisma, Prisma } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry } from '../lib/prisma.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
-import { moveCaisse } from '../lib/caisse.js';
+import { lockDrawer, moveCaisse } from '../lib/caisse.js';
 import { dateRange, qStr } from '../lib/pagination.js';
 
 interface RefundPayment {
@@ -76,19 +76,26 @@ export default async function reservationRoutes(app: FastifyInstance) {
   });
 
   app.post(`${base}/:id/record-payment`, async (req: Req<{ amount: number; method?: string; notes?: string }, unknown, { id: string }>, reply) => {
-    const body = z.object({ amount: z.coerce.number().positive(), method: z.string().default('cash'), notes: z.string().optional() }).parse(req.body);
+    // The method is one the shop knows (CP-08): any other word used to close the refund without any cash leaving.
+    const body = z
+      .object({ amount: z.coerce.number().positive(), method: z.enum(['cash', 'card', 'bank_transfer', 'check', 'mobile_money']).default('cash'), notes: z.string().optional() })
+      .parse(req.body);
     const r = await prisma.reservationRefund.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!r) throw notFound('Reservation refund', req.params.id);
-    const remaining = r2(num(r.amount) - num(r.amountPaid));
-    if (remaining <= 0) throw badRequest('Acompte déjà remboursé');
-    const amount = r2(Math.min(body.amount, remaining));
-    const payments = parseJson<RefundPayment[]>(r.payments, []);
-    payments.push({ id: randomUUID(), amount, method: body.method, notes: body.notes, paidAt: new Date().toISOString() });
-    const paid = r2(num(r.amountPaid) + amount);
-    const done = paid >= num(r.amount);
-    await prisma.$transaction(async (tx) => {
+    // Locked, then read again: of two clicks at the same moment, the second sees what the first paid (CP-08).
+    await transactionWithRetry(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM \`ReservationRefund\` WHERE id = ${r.id} FOR UPDATE`;
+      if (body.method === 'cash') await lockDrawer(tx, req.auth.storeId);
+      const cur = await tx.reservationRefund.findUniqueOrThrow({ where: { id: r.id } });
+      const remaining = r2(num(cur.amount) - num(cur.amountPaid));
+      if (remaining <= 0) throw badRequest('Acompte déjà remboursé');
+      const amount = r2(Math.min(body.amount, remaining));
+      const payments = parseJson<RefundPayment[]>(cur.payments, []);
+      payments.push({ id: randomUUID(), amount, method: body.method, notes: body.notes, paidAt: new Date().toISOString() });
+      const paid = r2(num(cur.amountPaid) + amount);
+      const done = paid >= num(cur.amount);
       await tx.reservationRefund.update({
-        where: { id: r.id },
+        where: { id: cur.id },
         data: { amountPaid: paid, payments: JSON.stringify(payments), status: done ? 'completed' : 'partial', completedAt: done ? new Date() : null },
       });
       if (body.method === 'cash') {
@@ -98,7 +105,7 @@ export default async function reservationRoutes(app: FastifyInstance) {
           delta: -amount,
           type: 'reservation_refund',
           reason: 'Remboursement acompte réservation',
-          transactionId: r.transactionId,
+          transactionId: cur.transactionId,
           userId: req.auth.userId,
         });
       }

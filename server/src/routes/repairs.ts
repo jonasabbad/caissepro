@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { prisma, Prisma, type Tx } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry, type Tx } from '../lib/prisma.js';
 import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
@@ -9,7 +9,7 @@ import { makeRef } from '../lib/refs.js';
 import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/pagination.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { moveStock } from '../lib/stock.js';
-import { moveCaisse } from '../lib/caisse.js';
+import { lockDrawer, moveCaisse } from '../lib/caisse.js';
 import { assertCashOut } from '../lib/drawerRules.js';
 import { refreshRepairFinancials, repairFinancials } from '../lib/profit.js';
 import { newTrackingToken } from '../lib/codes.js';
@@ -323,20 +323,26 @@ export default async function repairRoutes(app: FastifyInstance) {
     const existing = await load(req.auth.tenantId, req.params.id);
     if (existing.status === 'cancelled') throw badRequest('Réparation annulée');
     const body = paymentSchema.parse(req.body);
-    const price = num(existing.fixedPrice);
-    if (price <= 0) throw badRequest('Définissez le prix de la réparation avant d’encaisser');
-    const due = r2(price - num(existing.amountPaid));
-    if (due <= 0) throw badRequest('Réparation déjà payée');
     if (body.method !== 'cash' && !body.reference?.trim()) throw badRequest('Référence requise pour ce mode de paiement');
-    const amount = r2(Math.min(body.amount, due));
-    const payments = parseJson<RepairPayment[]>(existing.payments, []);
-    payments.push({ id: randomUUID(), amount, method: body.method, reference: body.reference ?? null, paidAt: new Date().toISOString(), userId: req.auth.userId });
-    await prisma.$transaction(async (tx) => {
-      await tx.repair.update({ where: { id: existing.id }, data: { amountPaid: r2(num(existing.amountPaid) + amount), payments: JSON.stringify(payments) } });
+    // The repair is locked first, then read again: what is due and the payments already made are the ones the previous
+    // click left, so a double click or two screens never record the same payment twice (CP-20).
+    await transactionWithRetry(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM \`Repair\` WHERE id = ${existing.id} FOR UPDATE`;
+      if (body.method === 'cash') await lockDrawer(tx, existing.storeId);
+      const cur = await tx.repair.findUniqueOrThrow({ where: { id: existing.id } });
+      if (cur.status === 'cancelled') throw badRequest('Réparation annulée');
+      const price = num(cur.fixedPrice);
+      if (price <= 0) throw badRequest('Définissez le prix de la réparation avant d’encaisser');
+      const due = r2(price - num(cur.amountPaid));
+      if (due <= 0) throw badRequest('Réparation déjà payée');
+      const amount = r2(Math.min(body.amount, due));
+      const payments = parseJson<RepairPayment[]>(cur.payments, []);
+      payments.push({ id: randomUUID(), amount, method: body.method, reference: body.reference ?? null, paidAt: new Date().toISOString(), userId: req.auth.userId });
+      await tx.repair.update({ where: { id: cur.id }, data: { amountPaid: r2(num(cur.amountPaid) + amount), payments: JSON.stringify(payments) } });
       if (body.method === 'cash') {
-        await moveCaisse(tx, { tenantId: existing.tenantId, storeId: existing.storeId, delta: amount, type: 'sale', reason: `Paiement réparation - ${existing.repairNumber}`, userId: req.auth.userId });
+        await moveCaisse(tx, { tenantId: cur.tenantId, storeId: cur.storeId, delta: amount, type: 'sale', reason: `Paiement réparation - ${cur.repairNumber}`, userId: req.auth.userId });
       }
-      await refreshRepairFinancials(tx, existing.id);
+      await refreshRepairFinancials(tx, cur.id);
     });
     if (body.method === 'cash') reply.header('x-cash-drawer', 'open');
     return ok({ repair: await one(req.auth.tenantId, existing.id) });
@@ -375,7 +381,7 @@ export default async function repairRoutes(app: FastifyInstance) {
     if (body.method === 'cash') assertCashOut(req, amount);
     const refundId = body.requestId ?? randomUUID();
     let duplicate = false;
-    await prisma.$transaction(async (tx) => {
+    await transactionWithRetry(async (tx) => {
       // First statement of the transaction: refunds of one repair go one at a time, each seeing the ones before.
       await tx.$queryRaw`SELECT id FROM \`Repair\` WHERE id = ${existing.id} FOR UPDATE`;
       if (body.requestId && (await tx.repairRefund.findUnique({ where: { id: refundId } }))) {

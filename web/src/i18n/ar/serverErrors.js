@@ -250,6 +250,7 @@ export default {
     refundDateFuture: 'لا يمكن أن يكون تاريخ الاسترداد في المستقبل',
     refundDateBeforePayment: 'لا يمكن أن يسبق تاريخ الاسترداد دفع الإصلاح',
     refundAlreadyRecorded: 'تم تسجيل هذا الاسترداد من قبل',
+    saleAlreadyRecorded: 'تم تسجيل عملية البيع هذه من قبل',
     repairNotRefundable: 'لا يمكن استرداد المبلغ إلا لإصلاح منتهٍ ومدفوع',
     refundAboveLeft: 'لا يمكن أن يتجاوز الاسترداد {amount} درهم (المبلغ المدفوع الذي لم يُردّ بعد)',
     repairFullyRefunded: 'تم استرداد مبلغ هذا الإصلاح بالكامل',

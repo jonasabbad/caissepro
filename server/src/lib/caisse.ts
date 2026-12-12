@@ -10,6 +10,14 @@ export const INFLOW_TYPES: CaisseType[] = ['cash_in', 'sale'];
  * count adjustment) updates the store's caisseBalance and appends a CaisseMovement row.
  * `delta` is the signed change of the balance; the row stores a positive amount except for adjustments.
  */
+/**
+ * Locks the store's drawer row until the transaction ends. Called as the first statement of a cash transaction, it
+ * makes two cash operations of the same store wait for each other instead of failing on a write conflict.
+ */
+export async function lockDrawer(tx: Tx, storeId: string | null | undefined) {
+  if (storeId) await tx.$queryRaw`SELECT id FROM \`Store\` WHERE id = ${storeId} FOR UPDATE`;
+}
+
 export async function moveCaisse(
   tx: Tx,
   m: {
@@ -24,11 +32,15 @@ export async function moveCaisse(
   },
 ) {
   if (!m.storeId || !m.delta) return null;
-  const store = await tx.store.findUnique({ where: { id: m.storeId } });
-  if (!store) return null;
-  const before = num(store.caisseBalance);
-  const after = r2(before + m.delta);
-  await tx.store.update({ where: { id: store.id }, data: { caisseBalance: after } });
+  // Added to the balance as it is in the database, not to a value read earlier: two tills paying at the same moment
+  // can never overwrite each other's cash (security finding CP-34). The update keeps the row locked until the end of
+  // the transaction, so the balance read just after it is exact.
+  const delta = r2(m.delta);
+  const changed = await tx.$executeRaw`UPDATE \`Store\` SET caisseBalance = caisseBalance + ${delta} WHERE id = ${m.storeId}`;
+  if (!changed) return null;
+  const store = await tx.store.findUniqueOrThrow({ where: { id: m.storeId }, select: { id: true, caisseBalance: true } });
+  const after = num(store.caisseBalance);
+  const before = r2(after - delta);
   return tx.caisseMovement.create({
     data: {
       tenantId: m.tenantId,

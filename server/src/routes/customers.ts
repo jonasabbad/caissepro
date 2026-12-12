@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { prisma, Prisma } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry } from '../lib/prisma.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { pageMeta, pageParams, qStr } from '../lib/pagination.js';
-import { moveCaisse } from '../lib/caisse.js';
+import { lockDrawer, moveCaisse } from '../lib/caisse.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { lockSales } from '../lib/sales.js';
 
@@ -239,17 +239,28 @@ export default async function customerRoutes(app: FastifyInstance) {
     if (body.method !== 'cash' && !body.reference) throw badRequest('Une référence est requise pour ce mode de paiement');
     const customer = await prisma.customer.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!customer) throw notFound('Customer', req.params.id);
-    const stats = (await customerStats(req.auth.tenantId, [customer.id])).get(customer.id);
     const storeId = await resolveStoreId(req.auth.tenantId, req.auth.storeId);
     const owing = await prisma.transaction.findMany({
       where: { tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
       select: { id: true },
     });
 
-    const result = await prisma.$transaction(async (tx) => {
-      if (stats.balance > 0) {
-        const refund = Math.min(body.amount, stats.balance);
-        await tx.customer.update({ where: { id: customer.id }, data: { currentBalance: r2(num(customer.currentBalance) - refund) } });
+    // The customer, the sales they owe on and (for cash) the drawer are locked before anything is read (H-12): the same
+    // credit refunded twice at the same moment leaves the drawer once; credit and debt are read as they are now.
+    const result = await transactionWithRetry(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM \`Customer\` WHERE id = ${customer.id} FOR UPDATE`;
+      await lockSales(tx, req.auth.tenantId, owing.map((t) => t.id));
+      if (body.method === 'cash') await lockDrawer(tx, storeId);
+      const credit = num((await tx.customer.findUniqueOrThrow({ where: { id: customer.id }, select: { currentBalance: true } })).currentBalance);
+      const owed = await tx.transaction.aggregate({
+        where: { tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { notIn: ['return', 'reservation'] } },
+        _sum: { amountRemaining: true },
+      });
+      const debt = r2(num(owed._sum.amountRemaining));
+      const balance = r2(credit - debt);
+      if (balance > 0) {
+        const refund = Math.min(body.amount, balance);
+        await tx.customer.update({ where: { id: customer.id }, data: { currentBalance: r2(credit - refund) } });
         const payment = await tx.customerPayment.create({
           data: { tenantId: req.auth.tenantId, customerId: customer.id, amount: -refund, method: body.method, reference: body.reference, notes: body.notes, createdBy: req.auth.userId },
         });
@@ -259,10 +270,8 @@ export default async function customerRoutes(app: FastifyInstance) {
         return payment;
       }
 
-      if (stats.debt <= 0) throw badRequest("Ce client n'a aucune dette");
-      // Locked before they are read: a return may be lowering what is owed on one of them at this moment.
-      await lockSales(tx, req.auth.tenantId, owing.map((t) => t.id));
-      let remaining = Math.min(body.amount, stats.debt);
+      if (debt <= 0) throw badRequest("Ce client n'a aucune dette");
+      let remaining = Math.min(body.amount, debt);
       const open = await tx.transaction.findMany({
         where: { id: { in: owing.map((t) => t.id) }, tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
         orderBy: { createdAt: 'asc' },

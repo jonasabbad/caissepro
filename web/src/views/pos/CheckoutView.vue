@@ -884,11 +884,15 @@ function removePayRow(i) {
   payRows.value.splice(i, 1);
 }
 
+let saleRequestId = null;
 function openPayment() {
   if (sellerRequired.value && !cart.selectedEmployeeId) {
     sellerError.value = t('employees.selectSellerRequired');
     return;
   }
+  // One key per payment dialog: the same sale sent twice (double click, slow network, retry after an error) is
+  // recorded once by the server, which gives the first sale back.
+  saleRequestId = crypto.randomUUID();
   // Nothing pre-filled: the cashier types what the customer hands over (empty = the exact amount).
   payRows.value = [{ method: 'cash', amount: '', reference: '' }];
   giveGapAsDiscount.value = false;
@@ -969,6 +973,7 @@ async function completePayment() {
           taxRate: cart.applyTva ? cart.taxRate : 0,
           notes: `Reprise: ${cart.tradeInDevices.map((d) => `${d.brand} ${d.model}`).join(', ')}`,
           tradeInDevices: cart.tradeInDevices,
+          requestId: saleRequestId ?? undefined,
         })
       ).transaction;
     } else {
@@ -982,6 +987,7 @@ async function completePayment() {
         discountAmount: discount === 0 ? undefined : discount,
         taxRate: cart.applyTva ? cart.taxRate : 0,
         notes: saleType.value === 'sale' ? undefined : `Type: ${saleType.value}`,
+        requestId: saleRequestId ?? undefined,
       });
     }
 
@@ -1002,6 +1008,7 @@ async function completePayment() {
       paymentMethod: payments.length > 1 ? 'mixed' : payments[0]?.method || mainRow.value.method,
     };
     lastTransactionNumber.value = tx.transactionNumber;
+    saleRequestId = null;
     showPayment.value = false;
     showReceipt.value = true;
     cart.clear();

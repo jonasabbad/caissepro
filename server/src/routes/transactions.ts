@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { prisma, Prisma } from '../lib/prisma.js';
+import { prisma, Prisma, transactionWithRetry } from '../lib/prisma.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { actsAsManager, isManager } from '../lib/auth.js';
 import { changeHistory, logChange } from '../lib/changeLog.js';
@@ -240,7 +240,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
    */
   app.post('/transactions/:id/cancel', async (req: Req<{ reason?: string }, unknown, { id: string }>) => {
     if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut annuler une vente');
-    await prisma.$transaction(async (tx) => {
+    await transactionWithRetry(async (tx) => {
       await lockSales(tx, req.auth.tenantId, [req.params.id]);
       const t = await tx.transaction.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId }, include: { items: true, payments: true } });
       if (!t) throw notFound('Transaction', req.params.id);

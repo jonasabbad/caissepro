@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { prisma, type Tx } from '../lib/prisma.js';
+import { prisma, transactionWithRetry, type Tx } from '../lib/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { isManager } from '../lib/auth.js';
 import { pageMeta, pageParams, qStr } from '../lib/pagination.js';
-import { moveCaisse } from '../lib/caisse.js';
+import { lockDrawer, moveCaisse } from '../lib/caisse.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { EXPENSE_CATEGORIES, EXPENSE_METHODS } from '../lib/expenses.js';
 import { isOwnUpload, removeUpload } from '../lib/uploads.js';
@@ -36,6 +36,14 @@ const dayBounds = (d: Date) => [new Date(d.getFullYear(), d.getMonth(), d.getDat
  * Direct expenses of the business. Cash expenses leave the store's cash drawer; editing or deleting one records
  * the matching reversal in the drawer, and a deleted expense is kept (soft delete) so the history stays complete.
  */
+/** Locks an expense (first statement of the transaction) and reads it as it is now; gone or deleted: not found. */
+async function lockExpense(tx: Tx, tenantId: string, id: string) {
+  await tx.$queryRaw`SELECT id FROM \`Expense\` WHERE id = ${id} FOR UPDATE`;
+  const cur = await tx.expense.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!cur) throw notFound('Expense', id);
+  return cur;
+}
+
 export default async function expenseRoutes(app: FastifyInstance) {
   authed(app);
   const managersOnly = (req: Req) => {
@@ -119,7 +127,8 @@ export default async function expenseRoutes(app: FastifyInstance) {
       if (dup) throw conflict(`Dépense similaire déjà enregistrée le même jour (${dup.title})`);
     }
     const storeId = await resolveStoreId(tenantId, req.auth.storeId);
-    const created = await prisma.$transaction(async (tx) => {
+    const created = await transactionWithRetry(async (tx) => {
+      if (input.paymentMethod === 'cash') await lockDrawer(tx, storeId);
       const e = await tx.expense.create({
         data: {
           tenantId,
@@ -161,11 +170,16 @@ export default async function expenseRoutes(app: FastifyInstance) {
       const dup = await findDuplicate(tenantId, next, existing.id);
       if (dup) throw conflict(`Dépense similaire déjà enregistrée le même jour (${dup.title})`);
     }
-    const oldAmount = r2(num(existing.amount));
-    const cashChanged = existing.paymentMethod !== next.paymentMethod || oldAmount !== r2(next.amount);
-    await prisma.$transaction(async (tx) => {
+    // Locked, then read again (CP-21): two edits at the same moment each move the drawer from what the other left.
+    await transactionWithRetry(async (tx) => {
+      const cur = await lockExpense(tx, tenantId, existing.id);
+      const amount = input.amount ?? num(cur.amount);
+      const method = input.paymentMethod ?? cur.paymentMethod;
+      const oldAmount = r2(num(cur.amount));
+      const cashChanged = cur.paymentMethod !== method || oldAmount !== r2(amount);
+      if (cashChanged && (cur.paymentMethod === 'cash' || method === 'cash')) await lockDrawer(tx, cur.storeId);
       await tx.expense.update({
-        where: { id: existing.id },
+        where: { id: cur.id },
         data: {
           ...(input.title !== undefined && { title: input.title }),
           ...(input.category !== undefined && { category: input.category }),
@@ -181,8 +195,8 @@ export default async function expenseRoutes(app: FastifyInstance) {
       });
       // The drawer only follows cash: undo the old cash movement, record the new one.
       if (cashChanged) {
-        if (existing.paymentMethod === 'cash') await cashBack(tx, tenantId, existing.storeId, oldAmount, existing.title, req.auth.userId);
-        if (next.paymentMethod === 'cash') await cashOut(tx, tenantId, existing.storeId, r2(next.amount), next.title, req.auth.userId);
+        if (cur.paymentMethod === 'cash') await cashBack(tx, tenantId, cur.storeId, oldAmount, cur.title, req.auth.userId);
+        if (method === 'cash') await cashOut(tx, tenantId, cur.storeId, r2(amount), input.title ?? cur.title, req.auth.userId);
       }
     });
     if (input.receiptUrl !== undefined && input.receiptUrl !== existing.receiptUrl) await removeUpload(tenantId, existing.receiptUrl);
@@ -194,9 +208,12 @@ export default async function expenseRoutes(app: FastifyInstance) {
     const tenantId = req.auth.tenantId;
     const existing = await prisma.expense.findFirst({ where: { id: req.params.id, tenantId, deletedAt: null } });
     if (!existing) throw notFound('Expense', req.params.id);
-    await prisma.$transaction(async (tx) => {
-      await tx.expense.update({ where: { id: existing.id }, data: { deletedAt: new Date(), deletedBy: req.auth.userId } });
-      if (existing.paymentMethod === 'cash') await cashBack(tx, tenantId, existing.storeId, r2(num(existing.amount)), existing.title, req.auth.userId);
+    // Locked, then read again (CP-21): deleted twice at the same moment, the cash comes back once.
+    await transactionWithRetry(async (tx) => {
+      const cur = await lockExpense(tx, tenantId, existing.id);
+      if (cur.paymentMethod === 'cash') await lockDrawer(tx, cur.storeId);
+      await tx.expense.update({ where: { id: cur.id }, data: { deletedAt: new Date(), deletedBy: req.auth.userId } });
+      if (cur.paymentMethod === 'cash') await cashBack(tx, tenantId, cur.storeId, r2(num(cur.amount)), cur.title, req.auth.userId);
     });
     return ok({ deleted: true });
   });

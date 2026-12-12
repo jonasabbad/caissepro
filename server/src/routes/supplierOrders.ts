@@ -542,7 +542,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       .object({ amount: z.coerce.number().finite().positive('Montant invalide'), note: z.string().max(500).optional(), requestId: z.string().uuid().optional() })
       .parse(req.body);
     const order = await loadOrder(req.auth.tenantId, req.params.id);
-    await prisma.$transaction((tx) => payOrder(tx, req.auth.tenantId, order.id, amount, { id: req.auth.userId, name: userName(req) }, { note, requestId }));
+    await transactionWithRetry((tx) => payOrder(tx, req.auth.tenantId, order.id, amount, { id: req.auth.userId, name: userName(req) }, { note, requestId }));
     return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
   });
 
@@ -709,7 +709,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut supprimer une commande fournisseur');
     const tenantId = req.auth.tenantId;
     const { id } = await loadOrder(tenantId, req.params.id);
-    const images = await prisma.$transaction(async (tx) => {
+    const images = await transactionWithRetry(async (tx) => {
       await lockOrder(tx, id);
       const order = await loadOrder(tenantId, id, tx);
       const history = await deleteHistory(tenantId, [order], tx);

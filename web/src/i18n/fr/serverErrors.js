@@ -252,6 +252,7 @@ export default {
     refundDateFuture: 'La date du remboursement ne peut pas être dans le futur',
     refundDateBeforePayment: 'La date du remboursement ne peut pas précéder le paiement de la réparation',
     refundAlreadyRecorded: 'Ce remboursement a déjà été enregistré',
+    saleAlreadyRecorded: 'Cette vente a déjà été enregistrée',
     repairNotRefundable: 'Seule une réparation terminée et payée peut être remboursée',
     refundAboveLeft: 'Le remboursement ne peut pas dépasser {amount} DH (montant payé non encore remboursé)',
     repairFullyRefunded: 'Cette réparation est déjà entièrement remboursée',

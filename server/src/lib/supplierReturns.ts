@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { prisma, type Tx } from './prisma.js';
+import { prisma, transactionWithRetry, type Tx } from './prisma.js';
 import { badRequest, conflict, notFound } from './errors.js';
 import { num, parseJson, r2, serialize } from './serialize.js';
 import { makeRef } from './refs.js';
@@ -197,7 +197,7 @@ export const createReturnSchema = z
 
 export async function createSupplierReturn(auth: AuthContext, input: z.infer<typeof createReturnSchema>) {
   const storeId = await resolveStoreId(auth.tenantId, auth.storeId);
-  return prisma.$transaction(async (tx) => {
+  return transactionWithRetry(async (tx) => {
     // Lock the purchase first: two returns of the same lines at once are applied one after the other.
     let orderId = input.supplierOrderId || null;
     if (!orderId && input.supplierInvoiceId) {
@@ -292,7 +292,7 @@ const lockReturn = (tx: Tx, id: string) => tx.$queryRaw`SELECT id FROM \`Supplie
 
 /** Records what the supplier gave back. Never more than what is still owed; each one is kept in the audit trail. */
 export async function settleSupplierReturn(auth: AuthContext, id: string, input: z.infer<typeof settleSchema>) {
-  return prisma.$transaction(async (tx) => {
+  return transactionWithRetry(async (tx) => {
     await lockReturn(tx, id);
     const r = await tx.supplierReturn.findFirst({ where: { id, tenantId: auth.tenantId }, include: { items: true } });
     if (!r) throw notFound('Supplier return', id);
@@ -372,7 +372,7 @@ export async function settleSupplierReturn(auth: AuthContext, id: string, input:
 
 /** A return entered by mistake: the goods come back into stock. Only while the supplier has settled nothing. */
 export async function cancelSupplierReturn(auth: AuthContext, id: string, reason?: string | null) {
-  return prisma.$transaction(async (tx) => {
+  return transactionWithRetry(async (tx) => {
     await lockReturn(tx, id);
     const r = await tx.supplierReturn.findFirst({ where: { id, tenantId: auth.tenantId }, include: { items: true } });
     if (!r) throw notFound('Supplier return', id);

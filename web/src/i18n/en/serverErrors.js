@@ -250,6 +250,7 @@ export default {
     refundDateFuture: 'The refund date cannot be in the future',
     refundDateBeforePayment: 'The refund date cannot be before the repair was paid',
     refundAlreadyRecorded: 'This refund has already been recorded',
+    saleAlreadyRecorded: 'This sale has already been recorded',
     repairNotRefundable: 'Only a completed and paid repair can be refunded',
     refundAboveLeft: 'The refund cannot be more than {amount} DH (paid and not yet refunded)',
     repairFullyRefunded: 'This repair is already fully refunded',

@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { prisma, Prisma, type Tx } from './prisma.js';
+import { prisma, Prisma, transactionWithRetry, type Tx } from './prisma.js';
 import { HttpError, badRequest, conflict, notFound } from './errors.js';
 import { num, r2 } from './serialize.js';
 import { makeRef } from './refs.js';
 import { moveStock } from './stock.js';
-import { moveCaisse } from './caisse.js';
+import { lockDrawer, moveCaisse } from './caisse.js';
 import { actsAsManager, isManager, type AuthContext } from './auth.js';
 import { resolveStoreId } from './tenant.js';
 import { createUnit } from '../routes/soldUnits.js';
@@ -34,6 +34,9 @@ export const checkoutSchema = z.object({
   discountAmount: z.coerce.number().optional(),
   taxRate: z.coerce.number().min(0).max(100).default(0),
   notes: z.string().optional().nullable(),
+  // One per checkout screen (H-02): the same sale sent again (double click, network retry) is recorded once and the
+  // first answer is given back. It becomes the sale's id.
+  requestId: z.string().uuid().optional(),
 });
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
 
@@ -232,8 +235,21 @@ export async function createSale(
   if (input.type === 'reservation' && input.items.some((i) => !i.soldUnitId)) {
     throw badRequest('Les réservations ne concernent que les appareils');
   }
+  const already = async (db: Tx | typeof prisma) => {
+    if (!input.requestId) return null;
+    const done = await db.transaction.findUnique({ where: { id: input.requestId } });
+    if (done && done.tenantId !== auth.tenantId) throw conflict('Cette vente a déjà été enregistrée');
+    return done && { transaction: done, cashIn: 0 };
+  };
+  const first = await already(prisma);
+  if (first) return first;
 
-  return prisma.$transaction(async (tx) => {
+  // The store's drawer is locked first: two sales of the same shop are recorded one after the other (CP-40), so they
+  // never fail on each other's drawer or stock rows; a conflict with another kind of operation is retried.
+  return transactionWithRetry(async (tx) => {
+    await lockDrawer(tx, storeId);
+    const repeated = await already(tx);
+    if (repeated) return repeated;
     const lines = await priceLines(tx, auth.tenantId, input.items);
     const discount = input.discountAmount ?? 0;
     assertDiscountLimits(auth, lines, discount);
@@ -250,6 +266,7 @@ export async function createSale(
 
     const transaction = await tx.transaction.create({
       data: {
+        ...(input.requestId ? { id: input.requestId } : {}),
         tenantId: auth.tenantId,
         storeId,
         cashierId: auth.userId,
@@ -432,7 +449,7 @@ export async function lockSales(tx: Tx, tenantId: string, ids: string[]) {
  * A reservation that becomes fully paid is completed: the phones are handed over (marked sold).
  */
 export async function addTransactionPayment(auth: AuthContext, transactionId: string, payment: z.infer<typeof paymentSchema>) {
-  return prisma.$transaction(async (tx) => {
+  return transactionWithRetry(async (tx) => {
     await lockSales(tx, auth.tenantId, [transactionId]); // a return may be lowering what is owed at this moment
     const t = await tx.transaction.findFirst({ where: { id: transactionId, tenantId: auth.tenantId }, include: { items: true } });
     if (!t) throw notFound('Transaction', transactionId);
@@ -814,7 +831,7 @@ export async function processReturn(auth: AuthContext, input: z.infer<typeof ret
     }),
   ]);
   const saleIds = [...units, ...saleLines].map((x) => x.transactionId).filter(Boolean) as string[];
-  return prisma.$transaction(async (tx) => {
+  return transactionWithRetry(async (tx) => {
     await lockSales(tx, auth.tenantId, saleIds);
     const taken = await takeBack(tx, auth, input.items, input.reason);
     // A device sold on another sale in the meantime: that sale is not locked, so start again.
