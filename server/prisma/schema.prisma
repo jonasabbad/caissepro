@@ -237,6 +237,9 @@ model SoldUnit {
   @@index([transactionId])
   @@index([tenantId, soldAt])
   @@index([tenantId, imei])
+  // CP-25: the database also has a computed column activeImei (the IMEI while the device is in stock, digits only)
+  // with a unique key (tenantId, activeImei): one IMEI in stock once per business. Prisma cannot describe computed
+  // columns, so they live only in migration 20261212150000_cp25_active_imei; never write activeImei.
 }
 
 model ReservationRefund {

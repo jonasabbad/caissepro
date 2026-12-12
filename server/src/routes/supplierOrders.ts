@@ -12,7 +12,7 @@ import { makeRef } from '../lib/refs.js';
 import { lockProducts, moveStock, receiveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { bulkUpdate } from '../lib/bulkUpdate.js';
-import { assertImeisAddedOnce, createUnits } from './soldUnits.js';
+import { assertImeisAddedOnce, cleanImei, createUnits } from './soldUnits.js';
 import { nameResolver } from '../lib/deviceNames.js';
 import { learnTacs } from '../lib/tac.js';
 import { removeUpload } from '../lib/uploads.js';
@@ -40,6 +40,8 @@ interface OrderPayment {
   userId?: string;
   userName?: string;
   createdAt: string;
+  /** Set on what happened to the money when a paid order was cancelled (CP-23). */
+  kind?: 'cash_back' | 'supplier_credit';
 }
 
 /**
@@ -136,6 +138,15 @@ function detailsText(item: { quantityOrdered: number }, units: UnitDetail[]) {
 const include = { items: true } as const;
 
 /** Device lines: a brand / model already known keeps its spelling (no duplicate model); a new one is added for next time. */
+/** Order lines may only name products of this business (H-10), as invoices already check. */
+async function assertOwnProducts(tenantId: string, items: { productId?: string | null }[]) {
+  const ids = [...new Set(items.map((i) => i.productId).filter((id): id is string => !!id))];
+  if (!ids.length) return;
+  const found = new Set((await prisma.product.findMany({ where: { id: { in: ids }, tenantId }, select: { id: true } })).map((p) => p.id));
+  const missing = ids.find((id) => !found.has(id));
+  if (missing) throw notFound('Product', missing);
+}
+
 async function withKnownNames<T extends { brand?: string | null; model?: string | null }>(tenantId: string, items: T[]) {
   if (!items.some((i) => i.brand?.trim() && i.model?.trim())) return items;
   const nameOf = await nameResolver(prisma, tenantId);
@@ -373,6 +384,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     assertLineCount(req.body);
     const body = orderSchema.parse(req.body);
     assertDeviceTotal(body.items);
+    await assertOwnProducts(req.auth.tenantId, body.items);
     body.items = await withKnownNames(req.auth.tenantId, body.items);
     const supplier = await prisma.supplier.findFirst({ where: { id: body.supplierId, tenantId: req.auth.tenantId } });
     if (!supplier) throw notFound('Supplier', body.supplierId);
@@ -402,6 +414,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     const body = orderSchema.partial().parse(req.body);
     if (body.items) assertDeviceTotal(body.items);
     if (body.supplierId && !(await prisma.supplier.count({ where: { id: body.supplierId, tenantId: req.auth.tenantId } }))) throw notFound('Supplier', body.supplierId);
+    if (body.items) await assertOwnProducts(req.auth.tenantId, body.items);
     if (body.items) body.items = await withKnownNames(req.auth.tenantId, body.items);
     await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => {
       if (body.items) {
@@ -416,6 +429,10 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
             items: { create: body.items.map(lineData) },
           },
         });
+      }
+      // Once sent, the order belongs to its supplier (CP-24): its payments and stock were recorded for that supplier.
+      if (body.supplierId && body.supplierId !== order.supplierId && order.status !== 'draft') {
+        throw badRequest('Le fournisseur ne peut être changé que sur une commande en brouillon');
       }
       if (body.notes !== undefined || body.supplierId) {
         await tx.supplierOrder.update({
@@ -435,11 +452,35 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
     return ok({ order: await present(await loadOrder(req.auth.tenantId, req.params.id)) });
   });
 
-  app.post('/supplier-orders/:id/cancel', async (req: Req<unknown, unknown, { id: string }>) => {
+  /**
+   * Cancels an order not received yet. When it was already paid (CP-23), the manager says what happens to that money:
+   * "cash_back" (the supplier gave it back: it returns to the drawer) or "supplier_credit" (the supplier keeps it: it
+   * stays on the supplier's account as money they owe us). Without a choice a paid order is not cancelled.
+   */
+  app.post('/supplier-orders/:id/cancel', async (req: Req<{ paidMoney?: string }, unknown, { id: string }>) => {
+    const { paidMoney } = z.object({ paidMoney: z.enum(['cash_back', 'supplier_credit']).optional() }).parse(req.body ?? {});
     await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => {
       if (!['draft', 'pending'].includes(order.status)) throw badRequest('Seule une commande non réceptionnée peut être annulée');
       if ((await orderInvoices(req.auth.tenantId, [order.id], tx)).has(order.id)) throw badRequest('Annulez d’abord la facture de cette commande');
-      await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'cancelled' } });
+      const paid = r2(num(order.amountPaid));
+      if (paid <= 0) {
+        await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'cancelled' } });
+        return;
+      }
+      if (!paidMoney) {
+        throw badRequest(`Cette commande a déjà été payée (${paid.toFixed(2)} DH) : indiquez si le fournisseur rend l’argent en espèces ou le garde comme avoir`);
+      }
+      const payments = parseJson<OrderPayment[]>(order.payments, []);
+      const by = { id: randomUUID(), userId: req.auth.userId, userName: userName(req), createdAt: new Date().toISOString() };
+      if (paidMoney === 'cash_back') {
+        payments.push({ ...by, amount: -paid, kind: 'cash_back', note: 'Rendu en espèces à l’annulation' });
+        await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'cancelled', amountPaid: 0, payments: JSON.stringify(payments) } });
+        await moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: order.storeId, delta: paid, type: 'cash_in', reason: `Remboursement fournisseur - annulation ${order.orderNumber}`, userId: req.auth.userId });
+      } else {
+        // amountPaid stays: the supplier's account counts it as money they owe us (see supplierBalances).
+        payments.push({ ...by, amount: 0, kind: 'supplier_credit', note: `${paid.toFixed(2)} DH gardés par le fournisseur comme avoir` });
+        await tx.supplierOrder.update({ where: { id: order.id }, data: { status: 'cancelled', payments: JSON.stringify(payments) } });
+      }
     });
     return ok({ order: await present(await loadOrder(req.auth.tenantId, req.params.id)) });
   });
@@ -549,7 +590,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   const optText = (max: number) => z.string().trim().max(max).optional().nullable().transform((v) => v || undefined);
   const optNum = (schema: z.ZodNumber) => z.union([schema, z.null(), z.literal('')]).optional().transform((v) => (v === '' || v == null ? undefined : v));
   const unitSchema = z.object({
-    imei: optText(20),
+    imei: optText(24).transform((v) => cleanImei(v) ?? undefined),
     serialNumber: optText(60),
     storage: optText(50),
     color: optText(50),
@@ -596,7 +637,8 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       seen.add(imei);
     }
     if (!pending.length) return;
-    const clash = await db.soldUnit.findFirst({ where: { tenantId, imei: { in: pending } }, select: { imei: true, brand: true, model: true } });
+    // Only a device in stock blocks an IMEI (CP-25): a phone sold earlier can be bought again.
+    const clash = await db.soldUnit.findFirst({ where: { tenantId, imei: { in: pending }, soldAt: null, returnedToSupplierAt: null }, select: { imei: true, brand: true, model: true } });
     if (clash) throw conflict(`L’IMEI ${clash.imei} existe déjà (${clash.brand} ${clash.model})`);
   }
 
@@ -625,7 +667,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
         if (seen.has(imei)) throw conflict(`L’IMEI ${imei} est saisi deux fois dans cette commande`);
         seen.add(imei);
       }
-      const taken = imeis.length ? await tx.soldUnit.findFirst({ where: { tenantId, imei: { in: imeis } }, select: { imei: true } }) : null;
+      const taken = imeis.length ? await tx.soldUnit.findFirst({ where: { tenantId, imei: { in: imeis }, soldAt: null, returnedToSupplierAt: null }, select: { imei: true } }) : null;
       if (taken) throw conflict(`L’IMEI ${taken.imei} existe déjà en stock`);
 
       const created = await createUnits(

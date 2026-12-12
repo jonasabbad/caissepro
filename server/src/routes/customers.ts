@@ -241,7 +241,8 @@ export default async function customerRoutes(app: FastifyInstance) {
     if (!customer) throw notFound('Customer', req.params.id);
     const storeId = await resolveStoreId(req.auth.tenantId, req.auth.storeId);
     const owing = await prisma.transaction.findMany({
-      where: { tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
+      // Debts only (CP-11): a reservation is paid on its own page, never by a debt payment.
+      where: { tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { notIn: ['return', 'reservation'] }, amountRemaining: { gt: 0 } },
       select: { id: true },
     });
 
@@ -273,7 +274,7 @@ export default async function customerRoutes(app: FastifyInstance) {
       if (debt <= 0) throw badRequest("Ce client n'a aucune dette");
       let remaining = Math.min(body.amount, debt);
       const open = await tx.transaction.findMany({
-        where: { id: { in: owing.map((t) => t.id) }, tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { not: 'return' }, amountRemaining: { gt: 0 } },
+        where: { id: { in: owing.map((t) => t.id) }, tenantId: req.auth.tenantId, customerId: customer.id, status: { not: 'cancelled' }, type: { notIn: ['return', 'reservation'] }, amountRemaining: { gt: 0 } },
         orderBy: { createdAt: 'asc' },
       });
       const allocations: { transactionId: string; amount: number }[] = [];

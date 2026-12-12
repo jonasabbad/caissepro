@@ -33,6 +33,15 @@ export const startOfToday = () => {
   return d;
 };
 
+/** Cancelled orders whose payment was kept by the supplier as a credit (marked when cancelling, CP-23). */
+async function keptAsCredit(tenantId: string, supplierId: string | { in: string[] }) {
+  const orders = await prisma.supplierOrder.findMany({
+    where: { tenantId, supplierId, status: 'cancelled', amountPaid: { gt: 0 }, payments: { contains: '"supplier_credit"' } },
+    select: { id: true, supplierId: true, orderNumber: true, amountPaid: true, payments: true },
+  });
+  return orders.filter((o) => parseJson<{ kind?: string }[]>(o.payments, []).some((p) => p.kind === 'supplier_credit'));
+}
+
 export function invoiceState(inv: { status: string; total: unknown; amountPaid: unknown; dueDate: Date | null }) {
   const total = num(inv.total);
   const paid = num(inv.amountPaid);
@@ -65,6 +74,7 @@ export async function supplierBalances(tenantId: string, ids: string[]) {
     prisma.supplierOrder.groupBy({ by: ['supplierId'], where: { tenantId, supplierId: { in: ids } }, _count: { _all: true } }),
     prisma.supplierReturn.findMany({ where: { tenantId, supplierId: { in: ids }, status: { not: 'cancelled' } } }),
   ]);
+  const credits = await keptAsCredit(tenantId, { in: ids });
   const out = new Map<string, SupplierBalance>();
   for (const id of ids) out.set(id, { invoiceCount: 0, orderCount: 0, totalPurchases: 0, totalPaid: 0, outstanding: 0, overdue: 0, overdueCount: 0, returnsPending: 0 });
   for (const r of returns) {
@@ -89,6 +99,12 @@ export async function supplierBalances(tenantId: string, ids: string[]) {
     b.totalPurchases += num(o.totalAmount);
     b.totalPaid += num(o.amountPaid);
     b.outstanding += num(o.amountRemaining);
+  }
+  // Cancelled orders whose payment the supplier kept (CP-23): money the supplier owes us.
+  for (const o of credits) {
+    const b = out.get(o.supplierId)!;
+    b.totalPaid += num(o.amountPaid);
+    b.outstanding -= num(o.amountPaid);
   }
   for (const b of out.values()) for (const k of ['totalPurchases', 'totalPaid', 'outstanding', 'overdue', 'returnsPending'] as const) b[k] = r2(b[k]);
   return out;
@@ -124,6 +140,7 @@ export async function supplierStatement(tenantId: string, supplierId: string, fr
     invoicedOrderIds(tenantId),
     prisma.supplierReturn.findMany({ where: { tenantId, supplierId, status: { not: 'cancelled' } } }),
   ]);
+  const credits = await keptAsCredit(tenantId, supplierId);
   const lines: Omit<StatementEntry, 'balance'>[] = [];
   const overdueInvoices = [];
   for (const inv of invoices) {
@@ -150,6 +167,13 @@ export async function supplierStatement(tenantId: string, supplierId: string, fr
     lines.push({ date: o.orderedAt.toISOString(), kind: 'order', reference: o.orderNumber, documentId: o.id, debit: num(o.totalAmount), credit: 0, remaining: num(o.amountRemaining) });
     for (const p of parseJson<{ amount: number; createdAt: string; note?: string }[]>(o.payments, [])) {
       lines.push({ date: p.createdAt, kind: 'order_payment', reference: o.orderNumber, documentId: o.id, method: 'cash', paymentReference: p.note ?? null, debit: 0, credit: num(p.amount) });
+    }
+  }
+  // A cancelled order the supplier kept the payment of (CP-23): its payments stand, with no purchase against them.
+  for (const o of credits) {
+    for (const p of parseJson<{ amount: number; createdAt: string; note?: string; kind?: string }[]>(o.payments, [])) {
+      if (p.kind || !(num(p.amount) > 0)) continue;
+      lines.push({ date: p.createdAt, kind: 'order_payment', reference: o.orderNumber, documentId: o.id, method: 'cash', paymentReference: 'Avoir (commande annulée)', debit: 0, credit: num(p.amount) });
     }
   }
   // Returns: the goods sent back lower the balance; money refunded or goods replaced by the supplier settle that.

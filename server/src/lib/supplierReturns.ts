@@ -8,7 +8,7 @@ import { moveStock } from './stock.js';
 import { moveCaisse } from './caisse.js';
 import { lockInvoice, lockOrder } from './orderMoney.js';
 import { resolveStoreId } from './tenant.js';
-import { createUnit } from '../routes/soldUnits.js';
+import { cleanImei, createUnit } from '../routes/soldUnits.js';
 import type { AuthContext } from './auth.js';
 import { moveDeviceDisposition } from './defective.js';
 
@@ -211,12 +211,17 @@ export async function createSupplierReturn(auth: AuthContext, input: z.infer<typ
     const number = makeRef('RF');
     const items: { orderItemId: string | null; invoiceItemId: string | null; productId: string | null; soldUnitId: string | null; productName: string; imei: string | null; quantity: number; unitCost: number; total: number }[] = [];
 
+    // The same line may be listed twice (CP-26): its quantities are added up, and a device is taken once.
+    const asked = new Map<string, number>();
+    const takenUnits = new Set<string>();
     for (const want of input.items) {
       const line = lines.get(want.key);
       if (!line) throw badRequest('Ligne introuvable dans ce document');
       const keyField = source.order ? { orderItemId: line.key, invoiceItemId: null } : { orderItemId: null, invoiceItemId: line.key };
       if (line.kind === 'device') {
         for (const unitId of new Set(want.soldUnitIds ?? [])) {
+          if (takenUnits.has(unitId)) continue;
+          takenUnits.add(unitId);
           const unit = line.units.find((u) => u.id === unitId);
           if (!unit) throw badRequest(`Appareil introuvable sur « ${line.productName} »`);
           if (unit.state !== 'available') throw badRequest(`${unit.imei ?? line.productName} n'est plus en stock (${unit.state})`);
@@ -226,7 +231,9 @@ export async function createSupplierReturn(auth: AuthContext, input: z.infer<typ
       }
       if (!want.quantity) continue;
       if (!line.productId) throw badRequest(`« ${line.productName} » a été supprimé : il ne peut plus être retourné`);
-      if (want.quantity > line.returnable) {
+      const total = (asked.get(line.key) ?? 0) + want.quantity;
+      asked.set(line.key, total);
+      if (total > line.returnable) {
         throw badRequest(`Quantité retournable pour « ${line.productName} » : ${line.returnable} (reçu ${line.received}, déjà retourné ${line.returned}, en stock ${line.stock ?? 0})`);
       }
       items.push({ ...keyField, productId: line.productId, soldUnitId: null, productName: line.productName, imei: null, quantity: want.quantity, unitCost: line.unitCost, total: r2(line.unitCost * want.quantity) });
@@ -280,7 +287,7 @@ export const settleSchema = z.discriminatedUnion('kind', [
         z.object({
           itemId: z.string(),
           quantity: z.coerce.number().int().min(1).default(1),
-          imei: z.string().trim().max(40).optional().nullable(),
+          imei: z.string().trim().max(40).optional().nullable().transform((v) => cleanImei(v)),
           serialNumber: z.string().trim().max(60).optional().nullable(),
         }),
       )
@@ -331,7 +338,8 @@ export async function settleSupplierReturn(auth: AuthContext, id: string, input:
         } else if (item.soldUnitId) {
           // The replacement is a new device with its own IMEI, bought at the same cost, from the same purchase.
           const old = await tx.soldUnit.findUniqueOrThrow({ where: { id: item.soldUnitId } });
-          if (want.imei && (await tx.soldUnit.count({ where: { tenantId: auth.tenantId, imei: want.imei } }))) throw conflict(`IMEI ${want.imei} déjà enregistré`);
+          // Only a device in stock blocks an IMEI (CP-25); the database key stops two at the same moment.
+          if (want.imei && (await tx.soldUnit.count({ where: { tenantId: auth.tenantId, imei: want.imei, soldAt: null, returnedToSupplierAt: null } }))) throw conflict(`IMEI ${want.imei} déjà enregistré`);
           const unit = await createUnit(
             tx,
             { tenantId: auth.tenantId, userId: auth.userId, storeId: r.storeId },

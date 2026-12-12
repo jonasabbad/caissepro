@@ -293,6 +293,14 @@ export default {
       warning: 'Warning',
     },
     receive: { confirmCancel: 'Cancel this order?' },
+    cancelPaid: {
+      title: 'Cancel an order already paid',
+      intro: '{amount} was already paid to the supplier for this order. What happens to this money?',
+      cash_back: 'The supplier gives the money back in cash',
+      cash_backHint: 'The amount goes back into the cash drawer today.',
+      supplier_credit: 'The supplier keeps it as a credit',
+      supplier_creditHint: 'The amount stays on the supplier’s account, to deduct from a future order.',
+    },
   },
   payment: {
     title: 'Payment',

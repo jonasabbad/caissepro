@@ -235,11 +235,24 @@ const submitMutation = useMutation({
 });
 
 const cancelOpen = ref(false);
+// A paid order: the manager says what happens to the money already paid (given back in cash, or kept as a credit).
+const cancelPaid = computed(() => Number(order.value?.amountPaid ?? 0) > 0 && order.value?.paidOn !== 'invoice');
+const paidMoney = ref('');
+const cancelError = ref('');
+const openCancel = () => {
+  paidMoney.value = '';
+  cancelError.value = '';
+  cancelOpen.value = true;
+};
 const cancelMutation = useMutation({
-  mutationFn: () => supplierOrdersApi.cancel(orderId.value),
+  mutationFn: () => supplierOrdersApi.cancel(orderId.value, cancelPaid.value ? paidMoney.value : undefined),
   onSuccess: () => {
+    cancelOpen.value = false;
     refresh();
     notify(t('supplierOrders.toast.cancelled'));
+  },
+  onError: (e) => {
+    cancelError.value = e?.response?.data?.message || t('common.error');
   },
 });
 
@@ -411,7 +424,7 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
           <button v-else-if="order.status !== 'draft' && order.status !== 'cancelled'" class="btn-secondary inline-flex items-center gap-2" :disabled="invoicing" @click="createInvoice">
             <DocumentTextIcon class="h-5 w-5" /> {{ t('supplierInvoices.createFromOrder') }}
           </button>
-          <button v-if="(order.status === 'draft' || order.status === 'pending') && !order.invoice" class="btn-secondary text-danger-600" @click="cancelOpen = true">
+          <button v-if="(order.status === 'draft' || order.status === 'pending') && !order.invoice" class="btn-secondary text-danger-600" @click="openCancel">
             {{ t('supplierOrders.cancelOrder') }}
           </button>
           <RouterLink v-if="canReturn" :to="`/app/refunds/supplier/new?orderId=${order.id}`" class="btn-secondary inline-flex items-center gap-2">
@@ -898,18 +911,42 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
     </Teleport>
 
     <ConfirmModal
-      :show="cancelOpen"
+      :show="cancelOpen && !cancelPaid"
       :title="t('common.confirm')"
       :message="t('supplierOrders.receive.confirmCancel')"
       :confirm-text="t('common.confirm')"
       :cancel-text="t('common.cancel')"
       type="danger"
-      @confirm="
-        cancelMutation.mutate();
-        cancelOpen = false;
-      "
+      @confirm="cancelMutation.mutate()"
       @cancel="cancelOpen = false"
     />
+    <Teleport to="body">
+      <div v-if="cancelOpen && cancelPaid && order" class="modal-overlay" @click.self="cancelOpen = false">
+        <div class="modal-content max-w-md">
+          <div class="modal-header"><h3 class="text-lg font-bold text-gray-900">{{ t('supplierOrders.cancelPaid.title') }}</h3></div>
+          <form @submit.prevent="cancelMutation.mutate()">
+            <div class="modal-body space-y-4">
+              <p class="text-sm text-gray-700">{{ t('supplierOrders.cancelPaid.intro', { amount: formatCurrency(order.amountPaid) }) }}</p>
+              <fieldset class="space-y-2">
+                <legend class="sr-only">{{ t('supplierOrders.cancelPaid.title') }}</legend>
+                <label v-for="opt in ['cash_back', 'supplier_credit']" :key="opt" :class="['flex cursor-pointer items-start gap-3 rounded-lg border p-3', paidMoney === opt ? 'border-primary-500 bg-primary-50' : 'border-gray-200']">
+                  <input v-model="paidMoney" type="radio" name="paidMoney" :value="opt" class="mt-1" required />
+                  <span>
+                    <span class="block text-sm font-medium text-gray-900">{{ t(`supplierOrders.cancelPaid.${opt}`) }}</span>
+                    <span class="block text-xs text-gray-500">{{ t(`supplierOrders.cancelPaid.${opt}Hint`) }}</span>
+                  </span>
+                </label>
+              </fieldset>
+              <p v-if="cancelError" class="rounded-lg border border-danger-200 bg-danger-50 px-3 py-2 text-sm text-danger-700" role="alert">{{ cancelError }}</p>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn-secondary" @click="cancelOpen = false">{{ t('common.cancel') }}</button>
+              <button type="submit" class="btn-danger" :disabled="!paidMoney || cancelMutation.isPending.value">{{ t('supplierOrders.cancelOrder') }}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </Teleport>
     <ConfirmModal
       v-if="order"
       :show="deleteOpen"

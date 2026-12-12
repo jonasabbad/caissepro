@@ -49,6 +49,9 @@ export async function lookupCode(tenantId: string, code: string) {
     }),
     prisma.modelBarcode.findUnique({ where: { tenantId_code: { tenantId, code } } }),
   ]);
+  // A phone bought back has several records (CP-25): the one in stock first, then its history, newest first.
+  const inStock = (u: { soldAt: Date | null; returnedToSupplierAt: Date | null }) => (!u.soldAt && !u.returnedToSupplierAt ? 1 : 0);
+  units.sort((a, b) => inStock(b) - inStock(a));
   const validImei = /^\d{15}$/.test(code) && isValidImei(code);
   // IMEI identification only for a valid IMEI that is not a stored device: a model, never a price.
   const imei = validImei && !units.length ? { tac: tacOf(code), device: await lookupTac(tenantId, tacOf(code)) } : null;

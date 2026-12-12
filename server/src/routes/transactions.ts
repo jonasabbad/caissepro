@@ -5,7 +5,7 @@ import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { actsAsManager, isManager } from '../lib/auth.js';
 import { changeHistory, logChange } from '../lib/changeLog.js';
 import { seesMoney } from '../lib/moneyVisibility.js';
-import { num, r2, serialize } from '../lib/serialize.js';
+import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { dateRange, pageMeta, pageParams, qStr } from '../lib/pagination.js';
 import { addTransactionPayment, lockSales, paymentSchema } from '../lib/sales.js';
@@ -240,7 +240,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
    */
   app.post('/transactions/:id/cancel', async (req: Req<{ reason?: string }, unknown, { id: string }>) => {
     if (!isManager(req.auth.roles)) throw forbidden('Seul un responsable peut annuler une vente');
-    await transactionWithRetry(async (tx) => {
+    const refund = await transactionWithRetry(async (tx) => {
       await lockSales(tx, req.auth.tenantId, [req.params.id]);
       const t = await tx.transaction.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId }, include: { items: true, payments: true } });
       if (!t) throw notFound('Transaction', req.params.id);
@@ -275,7 +275,19 @@ export default async function transactionRoutes(app: FastifyInstance) {
           }
         }
       }
-      const cash = r2(t.payments.filter((p) => p.method === 'cash').reduce((s, p) => s + num(p.amount), 0));
+      // Everything paid on the sale is given back (CP-19): at the till and on the sale's page, and also the debt
+      // payments made from the customer's page that went to this sale. The cash leaves the drawer; the other methods
+      // are listed for the manager to give back (card, transfer, cheque).
+      const byMethod: Record<string, number> = {};
+      const add = (method: string, amount: number) => (byMethod[method] = r2((byMethod[method] ?? 0) + amount));
+      for (const p of t.payments) if (num(p.amount) > 0) add(p.method, num(p.amount));
+      if (t.customerId) {
+        const debtPayments = await tx.customerPayment.findMany({ where: { tenantId: req.auth.tenantId, customerId: t.customerId, amount: { gt: 0 }, allocations: { contains: t.id } } });
+        for (const cp of debtPayments) {
+          for (const a of parseJson<{ transactionId: string; amount: number }[]>(cp.allocations, [])) if (a.transactionId === t.id && num(a.amount) > 0) add(cp.method, num(a.amount));
+        }
+      }
+      const cash = byMethod.cash ?? 0;
       if (cash > 0) {
         await moveCaisse(tx, { tenantId: req.auth.tenantId, storeId: t.storeId, delta: -cash, type: 'return_refund', reason: `Annulation - ${t.transactionNumber}`, transactionId: t.id, transactionNumber: t.transactionNumber, userId: req.auth.userId });
       }
@@ -283,8 +295,9 @@ export default async function transactionRoutes(app: FastifyInstance) {
         where: { id: t.id },
         data: { status: 'cancelled', cancelReason: req.body?.reason ?? null, cancelledAt: new Date(), amountRemaining: 0 },
       });
+      return { total: r2(Object.values(byMethod).reduce((s, v) => s + v, 0)), byMethod };
     });
-    return ok({ transaction: await loadTransaction(req.auth.tenantId, req.params.id) });
+    return ok({ transaction: await loadTransaction(req.auth.tenantId, req.params.id), refund });
   });
 
   /** Corrections limited to notes and the seller/customer attribution (amounts are never rewritten). */

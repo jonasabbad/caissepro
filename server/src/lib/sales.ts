@@ -317,8 +317,10 @@ export async function createSale(
       const unitLines = lines.filter((l) => l.soldUnitId);
       const sum = unitLines.reduce((s, l) => s + l.totalPrice, 0) || 1;
       for (const l of unitLines) {
-        await tx.soldUnit.update({
-          where: { id: l.soldUnitId! },
+        // Only a phone nobody has reserved (CP-12): the second of two reservations, even at the same moment, is refused
+        // instead of taking the phone and the first customer's deposit with it.
+        const done = await tx.soldUnit.updateMany({
+          where: { id: l.soldUnitId!, tenantId: auth.tenantId, reservedAt: null, soldAt: null },
           data: {
             reservedAt: new Date(),
             reservedByCustomerId: input.customerId,
@@ -326,6 +328,7 @@ export async function createSale(
             reservationTransactionId: transaction.id,
           },
         });
+        if (done.count !== 1) throw conflict(`${l.productName} est déjà réservé`);
       }
     } else {
       for (const l of lines) {
@@ -392,11 +395,26 @@ export async function createSale(
   });
 }
 
-/** Marks a phone sold; if someone else had reserved it, their deposit becomes a refund to pay back. */
+/**
+ * What the customer really paid on a reservation for this phone (CP-10): every payment made on the reservation, not
+ * only the first deposit, shared between its phones by their price. Older reservations without their sale fall back
+ * to the deposit stored on the phone.
+ */
+async function paidOnReservation(tx: Tx, unit: { id: string; reservationDeposit: unknown; reservationTransactionId: string | null }) {
+  const res = unit.reservationTransactionId ? await tx.transaction.findUnique({ where: { id: unit.reservationTransactionId }, include: { items: true } }) : null;
+  if (!res || res.status === 'cancelled') return num(unit.reservationDeposit);
+  const phones = res.items.filter((i) => i.soldUnitId);
+  const mine = phones.find((i) => i.soldUnitId === unit.id);
+  const total = phones.reduce((s, i) => s + num(i.totalPrice), 0);
+  if (!mine || total <= 0) return num(unit.reservationDeposit);
+  return r2((num(res.amountPaid) * num(mine.totalPrice)) / total);
+}
+
+/** Marks a phone sold; if someone else had reserved it, what they paid on the reservation becomes a refund to pay back. */
 export async function sellUnit(tx: Tx, auth: AuthContext, unitId: string, transactionId: string, customerId: string | null) {
   const unit = await tx.soldUnit.findUniqueOrThrow({ where: { id: unitId } });
   if (unit.reservedAt && unit.reservedByCustomerId && unit.reservedByCustomerId !== customerId) {
-    const deposit = num(unit.reservationDeposit);
+    const deposit = await paidOnReservation(tx, unit);
     if (deposit > 0) {
       await tx.reservationRefund.create({
         data: {
@@ -583,6 +601,10 @@ export async function takeBack(tx: Tx, auth: AuthContext, items: ReturnItemInput
       if (!saleLine) {
         if (await tx.transaction.count({ where: { id: unit.transactionId, tenantId: auth.tenantId, status: 'cancelled' } })) throw badRequest('Cette vente a été annulée : son argent a déjà été rendu');
         throw badRequest(`${unit.brand} ${unit.model} n'a pas été vendu sur cette vente`);
+      }
+      // The phone cannot be in stock twice (CP-25): bought back or taken in trade meanwhile, it cannot also come back here.
+      if (unit.imei && (await tx.soldUnit.count({ where: { tenantId: auth.tenantId, imei: unit.imei, soldAt: null, returnedToSupplierAt: null, id: { not: unit.id } } }))) {
+        throw conflict(`${unit.brand} ${unit.model} (IMEI ${unit.imei}) est déjà de nouveau en stock : ce retour est impossible`);
       }
       const damaged = item.condition === 'damaged';
       const note = damaged ? `Retour client défectueux${reason ? ` : ${reason}` : ''}` : null;

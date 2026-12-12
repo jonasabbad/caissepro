@@ -312,6 +312,14 @@ export default {
     receive: {
       confirmCancel: "إلغاء هذه الطلبية؟",
     },
+    cancelPaid: {
+      title: "إلغاء طلبية تم دفع ثمنها",
+      intro: "تم دفع {amount} للمورد مقابل هذه الطلبية. ماذا يحدث لهذا المبلغ؟",
+      cash_back: "المورد يرجع المبلغ نقدًا",
+      cash_backHint: "يعود المبلغ إلى الصندوق اليوم.",
+      supplier_credit: "المورد يحتفظ به كرصيد لصالحنا",
+      supplier_creditHint: "يبقى المبلغ في حساب المورد، ويُخصم من طلبية قادمة.",
+    },
   },
   payment: {
     title: "الدفع",

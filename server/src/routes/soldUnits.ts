@@ -83,7 +83,7 @@ const unitSchema = z.object({
   ram: z.string().trim().optional().nullable(),
   color: z.string().trim().optional().nullable(),
   condition: z.string().default('new'),
-  imei: z.string().trim().optional().nullable(),
+  imei: z.string().trim().optional().nullable().transform((v) => (v === undefined ? undefined : cleanImei(v))),
   serialNumber: z.string().trim().optional().nullable(),
   batteryHealth: z.coerce.number().int().min(0).max(100).optional().nullable(),
   chargeCycles: z.coerce.number().int().min(0).optional().nullable(),
@@ -106,9 +106,25 @@ function checkImage(tenantId: string, url: string | null | undefined) {
   if (url && !isAllowedImageUrl(tenantId, url)) throw badRequest('URL d’image invalide');
 }
 
+/**
+ * An IMEI as saved: without the spaces, dashes, dots or slashes it was typed or scanned with (CP-25). The database
+ * compares IMEIs by their digits as well (SoldUnit.activeImei, migration 20261212150000_cp25_active_imei).
+ */
+export function cleanImei(v: string | null | undefined) {
+  return (v ?? '').replace(/[\s.\-/]/g, '') || null;
+}
+
+/**
+ * CP-25: one IMEI may be in stock only once per business. "In stock" = not sold and not sent back to the supplier
+ * (reserved and defective phones are in stock). Sold and returned devices are history: the same phone bought back
+ * gets a new device record, and its earlier records keep their sales, costs and invoices.
+ */
+const IN_STOCK = { soldAt: null, returnedToSupplierAt: null } as const;
+
 async function assertUniqueImei(tenantId: string, imei: string | null | undefined, exceptId?: string, db: Prisma.TransactionClient = prisma) {
+  imei = cleanImei(imei);
   if (!imei) return;
-  const clash = await db.soldUnit.findFirst({ where: { tenantId, imei, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+  const clash = await db.soldUnit.findFirst({ where: { tenantId, imei, ...IN_STOCK, ...(exceptId ? { id: { not: exceptId } } : {}) } });
   if (clash) throw conflict(`Device with IMEI ${imei} already exists`);
 }
 
@@ -120,7 +136,7 @@ async function assertUniqueImei(tenantId: string, imei: string | null | undefine
 export async function assertImeisAddedOnce(tx: Prisma.TransactionClient, tenantId: string, imeis: string[]) {
   const seen = new Set<string>();
   for (let i = 0; i < imeis.length; i += 500) {
-    const rows = await tx.$queryRaw<{ imei: string }[]>`SELECT imei FROM \`SoldUnit\` WHERE tenantId = ${tenantId} AND imei IN (${Prisma.join(imeis.slice(i, i + 500))}) LOCK IN SHARE MODE`;
+    const rows = await tx.$queryRaw<{ imei: string }[]>`SELECT imei FROM \`SoldUnit\` WHERE tenantId = ${tenantId} AND imei IN (${Prisma.join(imeis.slice(i, i + 500))}) AND soldAt IS NULL AND returnedToSupplierAt IS NULL LOCK IN SHARE MODE`;
     for (const { imei } of rows) {
       if (seen.has(imei)) throw conflict(`Device with IMEI ${imei} already exists`);
       seen.add(imei);
@@ -165,7 +181,7 @@ const unitRow = (ctx: UnitContext, input: UnitInput, names: { brand: string; mod
   ram: input.ram || null,
   color: input.color || null,
   condition: input.condition,
-  imei: input.imei || null,
+  imei: cleanImei(input.imei),
   serialNumber: input.serialNumber || null,
   batteryHealth: input.batteryHealth ?? null,
   chargeCycles: input.chargeCycles ?? null,
@@ -205,6 +221,8 @@ export async function createUnit(tx: Prisma.TransactionClient, ctx: UnitContext,
   const names = await canonicalName(tx, ctx.tenantId, input.brand, input.model);
   const [ref] = await newUnitRefs(prisma, ctx.tenantId, 1);
   const unit = await tx.soldUnit.create({ data: { ...unitRow(ctx, input, names, ref), ...extra } });
+  // Every way a device enters stock one by one (Add device, trade-in at the till): its IMEI not already in stock.
+  if (unit.imei) await assertImeisAddedOnce(tx, ctx.tenantId, [unit.imei]);
   // Remembers this TAC → brand / model for the next device with the same model (see lib/tac.ts).
   await learnTac(tx, ctx.tenantId, unit);
   return unit;
@@ -428,7 +446,6 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       // Supplier: recorded as a real purchase (supplier order line, total, left to pay).
       if (record) created = await recordSupplierPurchase(tx, ctx, created, record);
       await learnModelBarcode(tx, req.auth.tenantId, boxBarcode, created);
-      if (created.imei) await assertImeisAddedOnce(tx, req.auth.tenantId, [created.imei]);
       return created;
     });
     reply.status(201);
@@ -445,7 +462,9 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       for (const k of ['purchasePrice', 'purchaseSource', 'purchaseNote', 'purchasedAt', 'supplierId', 'supplierOrderId'] as const) delete input[k];
     }
     checkImage(req.auth.tenantId, input.imageUrl);
-    await assertUniqueImei(req.auth.tenantId, input.imei, existing.id);
+    // A sold or returned device is history: its IMEI may be the same as the phone's current device (CP-25).
+    const existingInStock = !existing.soldAt && !existing.returnedToSupplierAt;
+    if (existingInStock) await assertUniqueImei(req.auth.tenantId, input.imei, existing.id);
     const { data: resolved, record } = await resolvePurchase(req.auth.tenantId, input, existing);
     const { purchasePrice: forcedPrice, ...purchaseData } = resolved;
     const purchase = forcedPrice !== undefined ? Number(forcedPrice) : (input.purchasePrice ?? num(existing.purchasePrice));
@@ -482,7 +501,7 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
       // Changed to a supplier purchase: recorded like one bought from the Add device form.
       if (record) u = await recordSupplierPurchase(tx, { tenantId: req.auth.tenantId, userId: req.auth.userId, storeId: existing.storeId }, u, record);
       if (input.imei !== undefined || input.brand !== undefined || input.model !== undefined) await learnTac(tx, req.auth.tenantId, u);
-      if (u.imei && u.imei !== existing.imei) await assertImeisAddedOnce(tx, req.auth.tenantId, [u.imei]);
+      if (u.imei && u.imei !== existing.imei && existingInStock) await assertImeisAddedOnce(tx, req.auth.tenantId, [u.imei]);
       return u;
     });
     // A replaced or removed photo is deleted from storage.
@@ -495,6 +514,8 @@ export default async function soldUnitRoutes(app: FastifyInstance) {
     const existing = await prisma.soldUnit.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } });
     if (!existing) throw notFound('Sold unit', req.params.id);
     if (existing.soldAt) throw badRequest('Impossible de supprimer un appareil déjà vendu');
+    // The customer's deposit is tied to it (CP-27): cancel the reservation first.
+    if (existing.reservedAt) throw badRequest('Cet appareil est réservé : annulez la réservation avant de le supprimer');
     if (existing.returnedToSupplierAt) throw badRequest('Cet appareil a été retourné au fournisseur : il reste dans l’historique du retour');
     await prisma.$transaction(async (tx) => {
       // Bought from the Add device form (its own line in a supplier purchase): the purchase line goes with it.

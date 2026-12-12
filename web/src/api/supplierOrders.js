@@ -95,8 +95,9 @@ export const supplierOrdersApi = {
   async remove(id) {
     await http.delete(`/supplier-orders/${id}`);
   },
-  async cancel(id) {
-    await http.post(`/supplier-orders/${id}/cancel`);
+  /** paidMoney, for an order already paid: 'cash_back' (back into the drawer) or 'supplier_credit' (kept by the supplier). */
+  async cancel(id, paidMoney) {
+    await http.post(`/supplier-orders/${id}/cancel`, paidMoney ? { paidMoney } : {});
   },
   async convertItemUnits(id, itemId, unitIndexes) {
     const { data } = await http.post(`/supplier-orders/${id}/items/${itemId}/convert-units`, { unitIndexes });

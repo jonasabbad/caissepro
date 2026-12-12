@@ -293,6 +293,14 @@ export default {
       warning: 'Attention',
     },
     receive: { confirmCancel: 'Annuler cette commande ?' },
+    cancelPaid: {
+      title: 'Annuler une commande déjà payée',
+      intro: '{amount} ont déjà été payés au fournisseur pour cette commande. Que devient cet argent ?',
+      cash_back: 'Le fournisseur rend l’argent en espèces',
+      cash_backHint: 'Le montant revient dans la caisse aujourd’hui.',
+      supplier_credit: 'Le fournisseur le garde comme avoir',
+      supplier_creditHint: 'Le montant reste sur le compte du fournisseur, à déduire d’une prochaine commande.',
+    },
   },
   payment: {
     title: 'Paiement',

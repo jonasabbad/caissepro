@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { ZodError } from 'zod';
 import { HttpError } from './lib/errors.js';
+import { Prisma } from './lib/prisma.js';
 import { routes } from './routes/index.js';
 import { UPLOAD_DIR } from './lib/uploads.js';
 import { hideMoney } from './lib/moneyVisibility.js';
@@ -64,6 +65,11 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
         statusCode: 400,
         errors,
       });
+    }
+    // CP-25: the database refused a second device in stock with the same IMEI (key SoldUnit_tenantId_activeImei_key),
+    // e.g. a sale cancelled or a return undone while the same phone was bought back meanwhile.
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002' && String((err.meta as any)?.target ?? '').includes('activeImei')) {
+      return reply.status(409).send({ success: false, message: 'Un appareil avec le même IMEI est déjà en stock', error: 'Conflict', statusCode: 409 });
     }
     const status = (err as any).statusCode ?? 500;
     if (status >= 500) app.log.error(err);
