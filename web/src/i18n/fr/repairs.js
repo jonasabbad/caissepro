@@ -11,7 +11,7 @@ export default {
     activeRepairs: 'réparation(s) en cours',
     totalMargin: 'marge totale',
     noRepairs: 'Aucune réparation',
-    searchPlaceholder: 'Rechercher par nom, téléphone, numéro...',
+    searchPlaceholder: 'Rechercher par nom, téléphone, numéro, IMEI...',
     allStatus: 'Tous les statuts',
     fixedPrice: 'Prix fixé',
     priceNotSet: 'À définir',
@@ -59,7 +59,7 @@ export default {
       activeRepairWarning: 'Cet appareil a déjà une réparation en cours. Vous ne pouvez pas créer une nouvelle réparation.',
       repairHistory: 'Historique des réparations de cet appareil',
       fixedPriceHint: "Laissez vide si le montant n'est pas encore connu — il sera exigé pour terminer la réparation.",
-      estimatedCompletion: "Date prévue de fin",
+      estimatedCompletion: "Date et heure prévues de fin",
       estimatedCompletionHint: "Affichée au client sur son ticket et sur la page de suivi.",
     },
     expenseForm: {
@@ -81,6 +81,7 @@ export default {
     "payment": {"title":"Paiement","collect":"Encaisser","confirm":"Confirmer le paiement","paid":"Encaissé","due":"Reste à payer","none":"Aucun paiement enregistré","recorded":"Paiement enregistré","reference":"Référence","referenceRequired":"Référence requise pour ce mode de paiement","invalidAmount":"Montant invalide","hint":"Les espèces sont ajoutées à la caisse. La réparation compte dans le bénéfice une fois terminée et entièrement payée.","allStatus":"Tous les paiements","status":{"unpaid":"Non payée","partial":"Acompte","paid":"Payée"},"methods":{"cash":"Espèces","card":"Carte","bank_transfer":"Virement","check":"Chèque"}},
     "profit": {"title":"Profit","breakdown":"Rentabilité","formula":"Prix − pièces − main d’œuvre − autres coûts directs","revenue":"Prix facturé","parts":"Pièces (achetées + stock)","gross":"Marge brute","labor":"Technicien / prestataire","other":"Autres coûts directs","net":"Profit de la réparation","realized":"Compté dans le bénéfice","notRealized":"Non réalisé (pas encore terminé et payé)","capitalized":"Réparation antérieure sur un appareil de votre stock : ses coûts ({amount}) sont inclus dans le coût de l’appareil et comptés à sa vente.","capitalizedShort":"dans le coût de l’appareil"},
     tracking: {"title":"Suivi client (QR code)","hint":"Le client scanne ce code (imprimé sur son ticket) pour voir le statut et la date prévue de sa réparation.","open":"Ouvrir la page","copy":"Copier le lien","copied":"Lien copié","printTicket":"Imprimer le ticket"},
-    eta: {"label":"Date prévue","none":"Non définie","updated":"Date prévue mise à jour","late":"En retard"},
+    eta: {"label":"Date prévue","none":"Non définie","updated":"Date prévue mise à jour","late":"En retard","hour":"Heure","minute":"Minutes","noTime":"Sans heure","short":"Prévu : {date}"},
+    priceLocked: 'Réparation terminée et payée : le prix ne change plus (faites un remboursement si nécessaire).',
   },
 };

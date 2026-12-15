@@ -43,6 +43,8 @@ model Tenant {
   soldUnits SoldUnit[]
   employees Employee[]
   repairers Repairer[]
+  repairFaultCategories RepairFaultCategory[]
+  repairFaults          RepairFault[]
 }
 
 model Store {
@@ -606,6 +608,10 @@ model Repair {
   /// Legacy: costs added to the linked stock device's cost instead of the repair (repairs before 2026-10-17 only).
   costsCapitalized      Boolean   @default(false)
   estimatedCompletionAt DateTime?
+  /// The expected completion has a time (hours and minutes); false: only its day counts (all repairs before 2026-12-15).
+  estimatedHasTime      Boolean   @default(false)
+  /// Faults the customer reported at intake (JSON [{id, code, name}], a copy kept as it was even if the catalog changes). Not the diagnosis.
+  reportedFaults        String?   @db.Text
   trackingToken         String?   @unique // public status link encoded in the repair QR code
   // Money given back after payment (RepairRefund rows). The payments above and realizedAt never change with it.
   amountRefunded        Decimal   @default(0)
@@ -1000,4 +1006,44 @@ model SupplierReturnItem {
   total             Decimal
   replacedQuantity  Int            @default(0)
   replacementUnitId String?
+}
+
+/// Repair fault catalog of a business: categories (Screen & Display, Battery & Charging…). Defaults carry a `code`
+/// (translated on screen) and are added once per business (unique tenantId + code); `name` overrides the label.
+model RepairFaultCategory {
+  id         String        @id @default(uuid())
+  tenantId   String
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code       String?
+  name       String?
+  sortOrder  Int           @default(0)
+  archivedAt DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  faults     RepairFault[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+/// One fault of the catalog. Default faults have a `code`; custom ones (added in Settings or from the repair form)
+/// have only a `name` and `isCustom`. Disabled faults stay in Settings but are not offered; archived ones are hidden.
+model RepairFault {
+  id         String              @id @default(uuid())
+  tenantId   String
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  categoryId String
+  category   RepairFaultCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  code       String?
+  name       String?
+  isCustom   Boolean             @default(false)
+  enabled    Boolean             @default(true)
+  sortOrder  Int                 @default(0)
+  archivedAt DateTime?
+  createdBy  String?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId, categoryId])
 }

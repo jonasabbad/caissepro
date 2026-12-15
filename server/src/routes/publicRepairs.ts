@@ -3,6 +3,10 @@ import { prisma } from '../lib/prisma.js';
 import { notFound } from '../lib/errors.js';
 import { ok, type Req } from '../lib/route.js';
 import { publicContact } from '../lib/customerLinks.js';
+import { tenantSettings } from '../lib/tenant.js';
+import { zoneOf } from '../lib/localTime.js';
+import { etaView } from './repairs.js';
+import { reportedFaultsOf } from '../lib/repairFaults.js';
 
 /**
  * Public repair status, reached by scanning the QR code on the repair ticket. No sign-in: the token in the link
@@ -24,6 +28,10 @@ export default async function publicRepairRoutes(app: FastifyInstance) {
         status: r.status,
         receivedAt: r.receivedAt,
         estimatedCompletionAt: r.estimatedCompletionAt,
+        // What the customer reported (fault names only, no diagnosis or prices).
+        reportedFaults: reportedFaultsOf(r.reportedFaults).map(({ code, name }) => ({ code, name })),
+        // Day and time on the business's clock; time is null for a repair given a day only.
+        estimatedCompletion: etaView(r, zoneOf(tenant ? tenantSettings(tenant).timezone : null)),
         completedAt: r.completedAt,
         deliveredAt: r.deliveredAt,
         updatedAt: r.updatedAt,

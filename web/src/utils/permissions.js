@@ -100,3 +100,6 @@ export function seesBank(user) {
   if (isOwner(user)) return true;
   return (user.roles || []).includes('manager') && !!user.permissions?.bank?.view;
 }
+
+/** A manager (or the owner) on their own account, not locked for a seller: as the server's actsAsManager. */
+export const actsAsManager = (user) => !!user && !user.sellerMode && (user.roles || []).some((r) => r === 'admin' || r === 'manager');

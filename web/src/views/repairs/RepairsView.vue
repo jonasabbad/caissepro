@@ -1,5 +1,7 @@
 <script setup>
 import { useMoney } from '@/composables/useMoney';
+import { etaOf, formatEta } from '@/utils/repairEta';
+import { faultsText } from '@/utils/repairFaults';
 const money = useMoney();
 import { intlLocale } from '@/i18n';
 import { computed, ref, watch } from 'vue';
@@ -53,6 +55,8 @@ const meta = computed(() => repairsPage.value?.meta || { total: 0, totalPages: 1
 const REFUND_BADGE = { partially_refunded: 'bg-amber-100 text-amber-700', refunded: 'bg-purple-100 text-purple-700' };
 const PAY_BADGE = { unpaid: 'bg-red-100 text-red-700', partial: 'bg-amber-100 text-amber-700', paid: 'bg-emerald-100 text-emerald-700' };
 
+// Expected completion of open repairs (day, and time when one was given), late in red.
+const openEta = (r) => (['pending', 'in_progress'].includes(r.status) ? etaOf(r) : null);
 const formatDay = (d) => new Date(d).toLocaleDateString(intlLocale(), { day: '2-digit', month: 'short', year: 'numeric' });
 const STATUS = {
   pending: { cls: 'badge-warning', icon: ClockIcon },
@@ -147,7 +151,10 @@ async function printLabel(r) {
                 <p class="text-gray-900">{{ r.customer?.firstName }} {{ r.customer?.lastName || '' }}</p>
                 <p v-if="r.customer?.phone" class="text-sm text-gray-500">{{ r.customer.phone }}</p>
               </td>
-              <td class="px-4 py-3"><p class="text-gray-900 truncate max-w-[200px]">{{ r.deviceDescription }}</p></td>
+              <td class="px-4 py-3">
+                <p class="text-gray-900 truncate max-w-[200px]">{{ r.deviceDescription }}</p>
+                <p v-if="r.reportedFaults?.length" class="text-xs text-gray-500 truncate max-w-[200px]" :title="faultsText(r.reportedFaults)">{{ faultsText(r.reportedFaults) }}</p>
+              </td>
               <td class="px-4 py-3">
                 <p v-if="r.repairer" class="text-gray-900 text-sm">{{ r.repairer.name }}</p>
                 <p v-else class="text-gray-400 text-sm">-</p>
@@ -156,6 +163,9 @@ async function printLabel(r) {
                 <span :class="['badge inline-flex items-center gap-1 whitespace-nowrap', STATUS[r.status]?.cls]">
                   <component :is="STATUS[r.status]?.icon" class="w-3.5 h-3.5" /> {{ t(`repairs.status.${r.status}`) }}
                 </span>
+                <p v-if="openEta(r)" :class="['mt-1 text-xs whitespace-nowrap', openEta(r).late ? 'text-red-700 font-medium' : 'text-gray-500']">
+                  {{ t('repairs.eta.short', { date: formatEta(openEta(r), intlLocale()) }) }}
+                </p>
               </td>
               <td class="px-4 py-3"><span :class="['px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap', PAY_BADGE[r.paymentStatus]]">{{ t(`repairs.payment.status.${r.paymentStatus}`) }}</span><span v-if="r.refundStatus" :class="['ms-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap', REFUND_BADGE[r.refundStatus]]">{{ t(`repairs.refundStatus.${r.refundStatus}`) }}</span></td>
               <td class="px-4 py-3 text-end font-medium text-gray-900 whitespace-nowrap">{{ formatCurrency(r.fixedPrice) }}</td>

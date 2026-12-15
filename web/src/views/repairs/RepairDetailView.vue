@@ -32,6 +32,11 @@ import { productsApi } from '@/api/products';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
 import { printRepairLabel, repairReceiptProps, repairTrackingUrl } from '@/utils/repairPrint';
+import { etaInputValue, etaOf, formatEta } from '@/utils/repairEta';
+import EtaInput from '@/components/repairs/EtaInput.vue';
+import FaultMultiSelect from '@/components/repairs/FaultMultiSelect.vue';
+import { repairFaultsApi } from '@/api/repairFaults';
+import { faultLabel } from '@/utils/repairFaults';
 import { can } from '@/utils/permissions';
 import { apiErrorMessage } from '@/api/http';
 import { canDeleteRepair, canReopenRepair, localDay, refundableAmount, refundReceiptProps } from '@/utils/repairRefund';
@@ -85,7 +90,8 @@ const showPayment = ref(false);
 const payment = ref({ amount: 0, method: 'cash', reference: '' });
 const paymentError = ref('');
 function openPayment() {
-  payment.value = { amount: fin.value?.amountDue || 0, method: 'cash', reference: '' };
+  // One requestId per opened form: sent twice (double click, slow network), the payment is recorded once.
+  payment.value = { amount: fin.value?.amountDue || 0, method: 'cash', reference: '', requestId: crypto.randomUUID() };
   paymentError.value = '';
   showPayment.value = true;
 }
@@ -111,7 +117,10 @@ const statusMut = useMutation({
   onSuccess: () => (refresh(), notify(t('repairs.statusUpdated'))),
   onError: (e) => notify(e?.response?.data?.message || t('repairs.statusUpdateError'), 'error'),
 });
-const actions = computed(() => {
+// An account locked for a seller takes repairs but does not cancel them (the server refuses it too).
+const mayCancel = computed(() => !auth.sellerMode);
+const actions = computed(() => (actionsFor.value || []).filter((a) => a.status !== 'cancelled' || mayCancel.value));
+const actionsFor = computed(() => {
   switch (repair.value?.status) {
     case 'pending':
       return [
@@ -132,7 +141,7 @@ const actions = computed(() => {
 
 // Expenses
 const showExpense = ref(false);
-const blankExpense = () => ({ description: '', amount: 0, type: 'part', productId: '', quantity: 1, repairerId: '', paidFromDrawer: false });
+const blankExpense = () => ({ description: '', amount: 0, type: 'part', productId: '', quantity: 1, repairerId: '', paidFromDrawer: false, requestId: crypto.randomUUID() });
 const expense = ref(blankExpense());
 const expenseError = ref('');
 function openExpense() {
@@ -147,8 +156,8 @@ const addExpense = useMutation({
     const e = expense.value;
     const payload =
       e.type === 'stock_part'
-        ? { type: 'stock_part', productId: e.productId, quantity: e.quantity, description: e.description || undefined }
-        : { type: e.type, description: e.description, amount: e.amount, paidFromDrawer: e.paidFromDrawer, ...(e.type === 'labor' && e.repairerId && { repairerId: e.repairerId }) };
+        ? { type: 'stock_part', productId: e.productId, quantity: e.quantity, description: e.description || undefined, requestId: e.requestId }
+        : { type: e.type, description: e.description, amount: e.amount, paidFromDrawer: e.paidFromDrawer, requestId: e.requestId, ...(e.type === 'labor' && e.repairerId && { repairerId: e.repairerId }) };
     return repairsApi.addExpense(id.value, payload);
   },
   onSuccess: () => {
@@ -177,7 +186,7 @@ const confirmExpense = ref(null);
 const removeExpense = useMutation({
   mutationFn: (expenseId) => repairsApi.removeExpense(id.value, expenseId),
   onSuccess: () => (refresh(), notify(t('repairs.expenseDeleted'))),
-  onError: () => notify(t('repairs.expenseError'), 'error'),
+  onError: (e) => notify(apiErrorMessage(e, t('repairs.expenseError')), 'error'),
 });
 function doRemoveExpense() {
   if (confirmExpense.value) removeExpense.mutate(confirmExpense.value);
@@ -276,7 +285,34 @@ const priceMut = useMutation({
     editingPrice.value = false;
     notify(t('repairs.priceUpdated'));
   },
-  onError: () => notify(t('repairs.expenseError'), 'error'),
+  onError: (e) => notify(apiErrorMessage(e, t('repairs.expenseError')), 'error'),
+});
+// Reported problems (what the customer said), edited in place with the fault picker; apart from the diagnosis.
+const editingFaults = ref(false);
+const faultsDraft = ref([]);
+const { data: faultCatalog, isLoading: faultsLoading } = useQuery({
+  queryKey: ['repair-faults'],
+  queryFn: () => repairFaultsApi.catalog(),
+  enabled: editingFaults,
+  staleTime: 60_000,
+});
+function startFaults() {
+  faultsDraft.value = [...(repair.value?.reportedFaults || [])];
+  editingFaults.value = true;
+}
+async function addCustomFault(name) {
+  const f = await repairFaultsApi.addCustom(name);
+  queryClient.invalidateQueries({ queryKey: ['repair-faults'] });
+  return f;
+}
+const faultsMut = useMutation({
+  mutationFn: () => repairsApi.update(id.value, { reportedFaultIds: faultsDraft.value.map((f) => f.id) }),
+  onSuccess: () => {
+    refresh();
+    editingFaults.value = false;
+    notify(t('repairFaults.settings.saved'));
+  },
+  onError: (e) => notify(apiErrorMessage(e, t('repairs.expenseError')), 'error'),
 });
 const editingDiag = ref(false);
 const diagDraft = ref('');
@@ -298,35 +334,25 @@ async function copyTrackingLink() {
     /* clipboard unavailable */
   }
 }
-const toDateInput = (d) => {
-  if (!d) return '';
-  const x = new Date(d);
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-};
 const editingEta = ref(false);
 const etaDraft = ref('');
 function startEta() {
-  etaDraft.value = toDateInput(repair.value?.estimatedCompletionAt);
+  etaDraft.value = etaInputValue(repair.value);
   editingEta.value = true;
 }
 const etaMut = useMutation({
-  // Midday local time, so the day never shifts with the time zone.
-  mutationFn: () => repairsApi.update(id.value, { estimatedCompletionAt: etaDraft.value ? new Date(`${etaDraft.value}T12:00:00`).toISOString() : null }),
+  // A day, or a day and time, on the business's clock (the server reads it in the business's time zone).
+  mutationFn: () => repairsApi.update(id.value, { estimatedCompletionAt: etaDraft.value || null }),
   onSuccess: () => {
-    queryClient.invalidateQueries({ queryKey: ['repair', id.value] });
+    refresh();
     editingEta.value = false;
     notify(t('repairs.eta.updated'));
   },
   onError: (e) => notify(e?.response?.data?.message || t('repairs.expenseError'), 'error'),
 });
-const etaLabel = computed(() =>
-  repair.value?.estimatedCompletionAt
-    ? new Date(repair.value.estimatedCompletionAt).toLocaleDateString(intlLocale(), { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
-    : '',
-);
-const etaLate = computed(
-  () => !!repair.value?.estimatedCompletionAt && ['pending', 'in_progress'].includes(repair.value.status) && new Date(repair.value.estimatedCompletionAt) < new Date(new Date().toDateString()),
-);
+const etaLabel = computed(() => formatEta(etaOf(repair.value), intlLocale(), { weekday: true }));
+// Late as the server sees it on the business's clock: past the time, or past the day when only a day was given.
+const etaLate = computed(() => !!etaOf(repair.value)?.late);
 
 const diagMut = useMutation({
   mutationFn: () => repairsApi.update(id.value, { diagnosticNotes: diagDraft.value }),
@@ -335,7 +361,7 @@ const diagMut = useMutation({
     editingDiag.value = false;
     notify(t('repairs.diagnosticUpdated'));
   },
-  onError: () => notify(t('repairs.expenseError'), 'error'),
+  onError: (e) => notify(apiErrorMessage(e, t('repairs.expenseError')), 'error'),
 });
 
 const showTicket = ref(false);
@@ -422,7 +448,7 @@ async function printLabel() {
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between gap-2">
                 <p class="text-sm text-gray-500">{{ t('repairs.fixedPrice') }}</p>
-                <button v-if="!editingPrice && !closed" type="button" class="text-xs text-blue-600 hover:text-blue-800" @click="startPrice">
+                <button v-if="!editingPrice && !closed && !repair.realizedAt" type="button" class="text-xs text-blue-600 hover:text-blue-800" @click="startPrice">
                   {{ Number(repair.fixedPrice) > 0 ? t('common.edit') : t('common.add') }}
                 </button>
               </div>
@@ -560,6 +586,27 @@ async function printLabel() {
           </div>
           <div class="sm:col-span-2">
             <div class="flex items-center justify-between">
+              <span class="text-gray-500">{{ t('repairFaults.label') }}</span>
+              <button v-if="!editingFaults && !closed" type="button" class="text-xs text-blue-600 hover:text-blue-800" @click="startFaults">
+                {{ repair.reportedFaults?.length ? t('common.edit') : t('common.add') }}
+              </button>
+            </div>
+            <div v-if="editingFaults" class="mt-1 space-y-2">
+              <FaultMultiSelect id="detail-faults" v-model="faultsDraft" :categories="faultCatalog || []" :loading="faultsLoading" :add-custom="addCustomFault" />
+              <div class="flex justify-end gap-2">
+                <button type="button" class="btn-sm btn-secondary" @click="editingFaults = false">{{ t('common.cancel') }}</button>
+                <button type="button" class="btn-sm btn-primary" :disabled="faultsMut.isPending.value" @click="faultsMut.mutate()">
+                  {{ faultsMut.isPending.value ? t('common.saving') : t('common.save') }}
+                </button>
+              </div>
+            </div>
+            <ul v-else-if="repair.reportedFaults?.length" class="mt-1 flex flex-wrap gap-1.5">
+              <li v-for="f in repair.reportedFaults" :key="f.id" class="rounded-full bg-gray-100 px-3 py-1 text-sm text-gray-800">{{ faultLabel(f) }}</li>
+            </ul>
+            <p v-else class="text-gray-400 mt-0.5 italic">{{ t('repairFaults.none') }}</p>
+          </div>
+          <div class="sm:col-span-2">
+            <div class="flex items-center justify-between">
               <span class="text-gray-500">{{ t('repairs.form.diagnosticNotes') }}</span>
               <button v-if="!editingDiag && !closed" type="button" class="text-xs text-blue-600 hover:text-blue-800" @click="startDiag">
                 {{ repair.diagnosticNotes ? t('common.edit') : t('common.add') }}
@@ -588,8 +635,8 @@ async function printLabel() {
                 {{ repair.estimatedCompletionAt ? t('common.edit') : t('common.add') }}
               </button>
             </div>
-            <div v-if="editingEta" class="mt-1 flex items-center gap-2">
-              <input v-model="etaDraft" type="date" class="input py-1 text-sm" />
+            <div v-if="editingEta" class="mt-1 flex flex-wrap items-center gap-2">
+              <EtaInput v-model="etaDraft" compact />
               <button type="button" class="btn-sm btn-secondary" @click="editingEta = false">{{ t('common.cancel') }}</button>
               <button type="button" class="btn-sm btn-primary" :disabled="etaMut.isPending.value" @click="etaMut.mutate()">{{ t('common.save') }}</button>
             </div>

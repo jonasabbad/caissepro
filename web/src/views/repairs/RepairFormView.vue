@@ -16,6 +16,10 @@ import {
   XMarkIcon,
 } from '@heroicons/vue/24/outline';
 import { repairersApi, repairsApi } from '@/api/repairs';
+import { etaInputValue } from '@/utils/repairEta';
+import EtaInput from '@/components/repairs/EtaInput.vue';
+import FaultMultiSelect from '@/components/repairs/FaultMultiSelect.vue';
+import { repairFaultsApi } from '@/api/repairFaults';
 import { customersApi } from '@/api/customers';
 import { soldUnitsApi } from '@/api/soldUnits';
 
@@ -26,7 +30,14 @@ const queryClient = useQueryClient();
 
 const id = computed(() => route.params.id);
 const isEdit = computed(() => !!id.value);
-const form = ref({ customerId: '', deviceDescription: '', fixedPrice: undefined, soldUnitId: undefined, repairerId: undefined, diagnosticNotes: '', notes: '', estimatedCompletionAt: '' });
+const form = ref({ customerId: '', deviceDescription: '', fixedPrice: undefined, soldUnitId: undefined, repairerId: undefined, diagnosticNotes: '', notes: '', estimatedCompletionAt: '', reportedFaults: [] });
+// Reported problems (what the customer says), picked from the business's fault catalog; the diagnosis is apart.
+const { data: faultCatalog, isLoading: faultsLoading } = useQuery({ queryKey: ['repair-faults'], queryFn: () => repairFaultsApi.catalog(), staleTime: 60_000 });
+async function addCustomFault(name) {
+  const f = await repairFaultsApi.addCustom(name);
+  queryClient.invalidateQueries({ queryKey: ['repair-faults'] });
+  return f;
+}
 const repairCost = ref(0);
 const submitError = ref('');
 
@@ -158,7 +169,8 @@ watch(
       repairerId: r.repairerId || undefined,
       diagnosticNotes: r.diagnosticNotes || '',
       notes: r.notes || '',
-      estimatedCompletionAt: r.estimatedCompletionAt ? new Date(r.estimatedCompletionAt).toLocaleDateString('en-CA') : '',
+      estimatedCompletionAt: etaInputValue(r),
+      reportedFaults: r.reportedFaults || [],
     };
     if (r.customer) customer.value = r.customer;
     if (r.soldUnit) unit.value = r.soldUnit;
@@ -187,17 +199,22 @@ const update = useMutation({
   },
   onError,
 });
+// Done and paid (income counted): the price no longer changes; money given back is a refund.
+const priceLocked = computed(() => isEdit.value && !!existing.value?.realizedAt);
 const saving = computed(() => create.isPending.value || update.isPending.value);
 function submit() {
   submitError.value = '';
   const p = form.value.fixedPrice;
-  const eta = form.value.estimatedCompletionAt;
   const payload = {
     ...form.value,
     fixedPrice: p == null || p === '' || Number.isNaN(p) ? undefined : Number(p),
-    // A day picked in the form, stored at midday local time so it never shifts with the time zone.
-    estimatedCompletionAt: eta ? new Date(`${eta}T12:00:00`).toISOString() : null,
+    // 'YYYY-MM-DD' (a day) or 'YYYY-MM-DDTHH:mm' (a day and time), read by the server on the business's clock.
+    estimatedCompletionAt: form.value.estimatedCompletionAt || null,
+    reportedFaultIds: form.value.reportedFaults.map((f) => f.id),
   };
+  delete payload.reportedFaults;
+  // Done and paid: the price is part of that day's income and is no longer sent (the server keeps it).
+  if (priceLocked.value) delete payload.fixedPrice;
   if (isEdit.value) update.mutate(payload);
   else create.mutate(payload);
 }
@@ -315,17 +332,23 @@ const back = () => router.push(isEdit.value ? `/app/repairs/${id.value}` : '/app
       </div>
 
       <div>
+        <label id="reported-faults-label" class="label" @click="$refs.faultsField?.$el.querySelector('[role=combobox]')?.focus()">{{ t('repairFaults.label') }}</label>
+        <FaultMultiSelect id="reported-faults" ref="faultsField" labelledby="reported-faults-label" v-model="form.reportedFaults" :categories="faultCatalog || []" :loading="faultsLoading" :add-custom="addCustomFault" />
+        <p class="text-xs text-gray-500 mt-1">{{ t('repairFaults.hint') }}</p>
+      </div>
+
+      <div>
         <label class="label">{{ t('repairs.form.fixedPrice') }}</label>
         <div class="relative">
-          <input v-model.number="form.fixedPrice" type="number" step="0.01" min="0" class="input pe-10" :placeholder="t('repairs.priceNotSet')" />
+          <input v-model.number="form.fixedPrice" type="number" step="0.01" min="0" class="input pe-10" :placeholder="t('repairs.priceNotSet')" :disabled="priceLocked" />
           <span class="absolute end-3 top-1/2 -translate-y-1/2 text-gray-500">DH</span>
         </div>
-        <p class="text-xs text-gray-500 mt-1">{{ t('repairs.form.fixedPriceHint') }}</p>
+        <p class="text-xs text-gray-500 mt-1">{{ priceLocked ? t('repairs.priceLocked') : t('repairs.form.fixedPriceHint') }}</p>
       </div>
 
       <div>
         <label class="label" for="repair-eta">{{ t('repairs.form.estimatedCompletion') }}</label>
-        <input id="repair-eta" v-model="form.estimatedCompletionAt" type="date" class="input" />
+        <EtaInput id="repair-eta" v-model="form.estimatedCompletionAt" />
         <p class="text-xs text-gray-500 mt-1">{{ t('repairs.form.estimatedCompletionHint') }}</p>
       </div>
 

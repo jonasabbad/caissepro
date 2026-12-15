@@ -173,6 +173,8 @@ const MODULE_OF: Record<string, Module> = {
   customers: 'customers',
   repairs: 'repairs',
   repairers: 'repairs',
+  // The fault catalog of the repair form; arranging it in Settings is also limited to managers (routes/repairFaults.ts).
+  'repair-faults': 'repairs',
   suppliers: 'supplierOrders',
   'supplier-orders': 'supplierOrders',
   'supplier-invoices': 'supplierOrders',

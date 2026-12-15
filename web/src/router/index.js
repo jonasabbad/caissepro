@@ -93,6 +93,7 @@ const routes = [
       { path: 'settings', name: 'settings', component: page('settings/SettingsView') },
       { path: 'settings/label-templates', name: 'label-templates', component: page('settings/LabelTemplatesView') },
       { path: 'settings/printers', name: 'printers', component: page('settings/PrintersView') },
+      { path: 'settings/repair-faults', name: 'repair-faults', component: page('settings/RepairFaultsView') },
       // Team accounts are managed on the Sellers page (one place for sellers, their logins and permissions).
       { path: 'users', redirect: { name: 'employees' } },
       { path: 'employees', name: 'employees', component: page('employees/EmployeesView') },

@@ -20,6 +20,7 @@ import transactionRoutes from './transactions.js';
 import reservationRoutes from './reservations.js';
 import employeeRoutes from './employees.js';
 import repairRoutes from './repairs.js';
+import repairFaultRoutes from './repairFaults.js';
 import invoiceRoutes from './invoices.js';
 import dashboardRoutes from './dashboard.js';
 import reportRoutes from './reports.js';
@@ -58,6 +59,7 @@ export async function routes(app: FastifyInstance) {
   await app.register(reservationRoutes);
   await app.register(employeeRoutes);
   await app.register(repairRoutes);
+  await app.register(repairFaultRoutes);
   await app.register(invoiceRoutes);
   await app.register(dashboardRoutes);
   await app.register(reportRoutes);

@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n';
 import { ArrowPathIcon, CheckIcon, PhoneIcon, WrenchScrewdriverIcon, XCircleIcon } from '@heroicons/vue/24/outline';
 import { publicHttp } from '@/api/http';
 import { intlLocale } from '@/i18n';
+import { etaOf, formatEta } from '@/utils/repairEta';
+import { faultsText } from '@/utils/repairFaults';
 import BrandLogo from '@/components/brand/BrandLogo.vue';
 import LanguageSwitcher from '@/components/layout/LanguageSwitcher.vue';
 import WhatsAppIcon from '@/components/brand/WhatsAppIcon.vue';
@@ -103,10 +105,14 @@ const tel = computed(() => (store.value?.phone ? `tel:${store.value.phone.replac
 
             <dl class="divide-y text-sm">
               <div class="flex justify-between gap-4 py-2"><dt class="text-gray-500">{{ t('tracking.device') }}</dt><dd class="text-end font-medium text-gray-900">{{ repair.deviceDescription }}</dd></div>
+              <div v-if="repair.reportedFaults?.length" class="flex justify-between gap-4 py-2">
+                <dt class="text-gray-500">{{ t('repairFaults.label') }}</dt>
+                <dd class="text-end text-gray-900">{{ faultsText(repair.reportedFaults) }}</dd>
+              </div>
               <div class="flex justify-between gap-4 py-2"><dt class="text-gray-500">{{ t('tracking.received') }}</dt><dd class="text-end text-gray-900">{{ day(repair.receivedAt) }}</dd></div>
               <div v-if="!cancelled && !repair.completedAt" class="flex justify-between gap-4 py-2">
                 <dt class="text-gray-500">{{ t('tracking.eta') }}</dt>
-                <dd :class="['text-end', repair.estimatedCompletionAt ? 'font-semibold text-gray-900' : 'text-gray-500']">{{ repair.estimatedCompletionAt ? day(repair.estimatedCompletionAt) : t('tracking.etaUnknown') }}</dd>
+                <dd :class="['text-end', repair.estimatedCompletionAt ? 'font-semibold text-gray-900' : 'text-gray-500']">{{ repair.estimatedCompletionAt ? formatEta(etaOf(repair), intlLocale(), { style: 'long' }) : t('tracking.etaUnknown') }}</dd>
               </div>
               <div v-if="repair.completedAt" class="flex justify-between gap-4 py-2"><dt class="text-gray-500">{{ t('tracking.completedOn') }}</dt><dd class="text-end text-gray-900">{{ day(repair.completedAt) }}</dd></div>
               <div v-if="repair.deliveredAt" class="flex justify-between gap-4 py-2"><dt class="text-gray-500">{{ t('tracking.deliveredOn') }}</dt><dd class="text-end text-gray-900">{{ day(repair.deliveredAt) }}</dd></div>

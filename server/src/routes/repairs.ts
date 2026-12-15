@@ -2,17 +2,19 @@ import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma, Prisma, transactionWithRetry, type Tx } from '../lib/prisma.js';
-import { badRequest, conflict, HttpError, notFound } from '../lib/errors.js';
+import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/errors.js';
 import { num, parseJson, r2, serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { makeRef } from '../lib/refs.js';
 import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/pagination.js';
-import { resolveStoreId } from '../lib/tenant.js';
+import { getTenant, resolveStoreId, tenantSettings } from '../lib/tenant.js';
+import { fromLocal, toLocal, zoneOf } from '../lib/localTime.js';
 import { moveStock } from '../lib/stock.js';
 import { lockDrawer, moveCaisse } from '../lib/caisse.js';
 import { assertCashOut } from '../lib/drawerRules.js';
 import { refreshRepairFinancials, repairFinancials } from '../lib/profit.js';
 import { newTrackingToken } from '../lib/codes.js';
+import { reportedFaultsOf, snapshotFaults } from '../lib/repairFaults.js';
 
 const STATUSES = ['pending', 'in_progress', 'completed', 'delivered', 'cancelled'] as const;
 type Status = (typeof STATUSES)[number];
@@ -36,7 +38,10 @@ const repairSchema = z.object({
   repairerId: z.string().optional().nullable(),
   diagnosticNotes: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
-  estimatedCompletionAt: z.coerce.date().optional().nullable(),
+  /** "YYYY-MM-DD" (a day), "YYYY-MM-DDTHH:mm" (a day and time, on the business's clock) or a full ISO moment (older screens: a day). */
+  estimatedCompletionAt: z.string().trim().max(40).optional().nullable(),
+  /** Faults the customer reports (ids from the fault catalog), apart from the technician's diagnosis. */
+  reportedFaultIds: z.array(z.string().min(1)).max(30, 'Trop de pannes (30 au plus)').optional().nullable(),
 });
 const expenseSchema = z.object({
   description: z.string().trim().max(255).optional(),
@@ -46,11 +51,15 @@ const expenseSchema = z.object({
   quantity: z.coerce.number().int().min(1).optional(),
   repairerId: z.string().optional().nullable(),
   paidFromDrawer: z.boolean().optional(),
+  /** One per opened form: the same cost sent twice (double click, slow network) is recorded once. */
+  requestId: z.string().uuid().optional(),
 });
 const paymentSchema = z.object({
   amount: z.coerce.number().positive('Montant invalide'),
   method: z.enum(PAY_METHODS).default('cash'),
   reference: z.string().trim().optional().nullable(),
+  /** One per opened form: the same payment sent twice is recorded once. */
+  requestId: z.string().uuid().optional(),
 });
 
 const refundSchema = z.object({
@@ -62,6 +71,49 @@ const refundSchema = z.object({
   requestId: z.string().uuid().optional(),
 });
 const reopenSchema = z.object({ notes: z.string().trim().max(2000).optional().nullable(), fixedPrice: money });
+/** The business's time zone (Africa/Casablanca unless set otherwise). */
+const zoneOfTenant = async (tenantId: string) => zoneOf(tenantSettings(await getTenant(tenantId)).timezone);
+
+/**
+ * Expected completion as typed: a day alone is kept without a time (its moment is midday on the business's clock,
+ * never shown); a day and time are read on the business's clock. Older screens sent an ISO moment for a day.
+ */
+function readEta(raw: string | null | undefined, zone: string): { estimatedCompletionAt: Date | null; estimatedHasTime: boolean } | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '') return { estimatedCompletionAt: null, estimatedHasTime: false };
+  const valid = (d: string) => {
+    const x = new Date(`${d}T00:00:00Z`);
+    return !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === d;
+  };
+  let m = /^(\d{4}-\d{2}-\d{2})$/.exec(raw);
+  if (m && valid(m[1]!)) return { estimatedCompletionAt: fromLocal(m[1]!, '12:00', zone), estimatedHasTime: false };
+  m = /^(\d{4}-\d{2}-\d{2})[T ]([01]\d|2[0-3]):([0-5]\d)$/.exec(raw);
+  if (m && valid(m[1]!)) return { estimatedCompletionAt: fromLocal(m[1]!, `${m[2]}:${m[3]}`, zone), estimatedHasTime: true };
+  const legacy = new Date(raw);
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(raw) && !Number.isNaN(legacy.getTime())) return { estimatedCompletionAt: legacy, estimatedHasTime: false };
+  throw badRequest('Date prévue de fin invalide');
+}
+
+/** Expected completion on the business's clock: day, time (null when only a day was given) and whether it is late. */
+export function etaView(r: { estimatedCompletionAt: Date | null; estimatedHasTime: boolean; status: string }, zone: string, now = new Date()) {
+  if (!r.estimatedCompletionAt) return null;
+  const at = toLocal(r.estimatedCompletionAt, zone);
+  const open = r.status === 'pending' || r.status === 'in_progress';
+  const late = open && (r.estimatedHasTime ? r.estimatedCompletionAt < now : at.date < toLocal(now, zone).date);
+  return { date: at.date, time: r.estimatedHasTime ? at.time : null, late };
+}
+
+/** First statement of a transaction: everything done to one repair happens one at a time, each seeing the one before. */
+async function lockRepair(tx: Tx, id: string) {
+  await tx.$queryRaw`SELECT id FROM \`Repair\` WHERE id = ${id} FOR UPDATE`;
+  return tx.repair.findUniqueOrThrow({ where: { id }, include: { expenses: true } });
+}
+
+/** An account locked for a seller at the till takes repairs but never cancels one (see permissions.ts, seller mode). */
+function assertMayCancel(req: Req) {
+  if (req.auth.sellerMode) throw forbidden('Compte verrouillé en mode vendeur', 'SELLER_MODE');
+}
+
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 interface RepairPayment {
@@ -90,6 +142,7 @@ async function present(rows: RepairRow[]) {
     prisma.repair.findMany({ where: { id: { in: rows.map((r) => r.reopenedFromId).filter(Boolean) as string[] } }, select: { id: true, repairNumber: true, status: true } }),
     prisma.repair.findMany({ where: { reopenedFromId: { in: repairIds } }, select: { id: true, repairNumber: true, status: true, reopenedFromId: true }, orderBy: { receivedAt: 'asc' } }),
   ]);
+  const zone = rows.length ? await zoneOfTenant(rows[0]!.tenantId) : 'Africa/Casablanca';
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set([...ids('createdBy'), ...(refunds.map((x) => x.createdBy).filter(Boolean) as string[])])] } }, select: userSelect });
   const by = <T extends { id: string }>(list: T[]) => new Map(list.map((x) => [x.id, x]));
   const [c, rp, u, us, pr, rf] = [by(customers), by(repairers), by(units), by(users), by(products), by(reopenedFrom)];
@@ -97,10 +150,12 @@ async function present(rows: RepairRow[]) {
     serialize({
       ...r,
       payments: parseJson<RepairPayment[]>(r.payments, []),
+      reportedFaults: reportedFaultsOf(r.reportedFaults),
       expenses: [...r.expenses]
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
         .map((e) => ({ ...e, product: e.productId ? (pr.get(e.productId) ?? null) : null, repairer: e.repairerId ? (rp.get(e.repairerId) ?? null) : null })),
       financials: repairFinancials(r, r.expenses),
+      estimatedCompletion: etaView(r, zone),
       customer: r.customerId ? (c.get(r.customerId) ?? null) : null,
       repairer: r.repairerId ? (rp.get(r.repairerId) ?? null) : null,
       soldUnit: r.soldUnitId ? (u.get(r.soldUnitId) ?? null) : null,
@@ -193,13 +248,25 @@ export default async function repairRoutes(app: FastifyInstance) {
       ...((from || to) && { receivedAt: { ...(from && { gte: startOfDay(from) }), ...(to && { lte: endOfDay(to) }) } }),
     };
     if (query) {
-      const customers = await prisma.customer.findMany({
-        where: { tenantId: req.auth.tenantId, OR: [{ firstName: { contains: query } }, { lastName: { contains: query } }, { phone: { contains: query } }] },
-        select: { id: true },
-      });
+      // A repair is found by its number, the device, the customer (name, phone) or the linked device's IMEI / serial.
+      const [customers, units] = await Promise.all([
+        prisma.customer.findMany({
+          where: { tenantId: req.auth.tenantId, OR: [{ firstName: { contains: query } }, { lastName: { contains: query } }, { phone: { contains: query } }] },
+          select: { id: true },
+          take: 500,
+        }),
+        query.length >= 4
+          ? prisma.soldUnit.findMany({ where: { tenantId: req.auth.tenantId, OR: [{ imei: { contains: query } }, { serialNumber: { contains: query } }] }, select: { id: true }, take: 500 })
+          : Promise.resolve([]),
+      ]);
       where = {
         ...where,
-        OR: [{ repairNumber: { contains: query } }, { deviceDescription: { contains: query } }, { customerId: { in: customers.map((c) => c.id) } }],
+        OR: [
+          { repairNumber: { contains: query } },
+          { deviceDescription: { contains: query } },
+          { customerId: { in: customers.map((c) => c.id) } },
+          ...(units.length ? [{ soldUnitId: { in: units.map((u) => u.id) } }] : []),
+        ],
       };
     }
     // With ?page=…, one page plus the totals the list shows; without it, every match (kept for older callers).
@@ -235,7 +302,9 @@ export default async function repairRoutes(app: FastifyInstance) {
 
   app.post('/repairs', async (req: Req<z.infer<typeof repairSchema>>, reply) => {
     const body = repairSchema.parse(req.body);
+    const eta = readEta(body.estimatedCompletionAt, await zoneOfTenant(req.auth.tenantId));
     await assertRefs(req.auth.tenantId, body);
+    const reportedFaults = await snapshotFaults(prisma, req.auth.tenantId, body.reportedFaultIds ?? []);
     const r = await prisma.repair.create({
       data: {
         tenantId: req.auth.tenantId,
@@ -249,7 +318,8 @@ export default async function repairRoutes(app: FastifyInstance) {
         diagnosticNotes: body.diagnosticNotes ?? '',
         notes: body.notes ?? '',
         status: 'pending',
-        estimatedCompletionAt: body.estimatedCompletionAt ?? null,
+        ...(eta ?? { estimatedCompletionAt: null, estimatedHasTime: false }),
+        reportedFaults,
         trackingToken: newTrackingToken(),
         createdBy: req.auth.userId,
       },
@@ -263,8 +333,21 @@ export default async function repairRoutes(app: FastifyInstance) {
     const body = repairSchema.partial().parse(req.body);
     if (body.soldUnitId !== undefined && body.soldUnitId !== existing.soldUnitId) await assertRefs(req.auth.tenantId, { soldUnitId: body.soldUnitId }, existing.id);
     await assertRefs(req.auth.tenantId, { customerId: body.customerId, repairerId: body.repairerId });
-    if ('fixedPrice' in body && (body.fixedPrice ?? 0) < num(existing.amountPaid)) throw badRequest('Le prix ne peut pas être inférieur au montant déjà encaissé');
-    await prisma.$transaction(async (tx) => {
+    const eta = readEta(body.estimatedCompletionAt, await zoneOfTenant(req.auth.tenantId));
+    await transactionWithRetry(async (tx) => {
+      const cur = await lockRepair(tx, existing.id);
+      // A delivered or cancelled repair keeps its customer and device: its history (tickets, refunds) points at them.
+      const closed = cur.status === 'cancelled' || cur.status === 'delivered';
+      if (closed && ((body.customerId !== undefined && body.customerId !== cur.customerId) || (body.soldUnitId !== undefined && (body.soldUnitId || null) !== cur.soldUnitId))) {
+        throw badRequest('Réparation clôturée');
+      }
+      if ('fixedPrice' in body && r2(body.fixedPrice ?? 0) !== r2(num(cur.fixedPrice))) {
+        // The price of income already counted (done and paid) or of a cancelled repair no longer changes: the books of
+        // that day would change behind the owner's back. Money given back is a refund.
+        if (cur.status === 'cancelled') throw badRequest('Réparation annulée');
+        if (cur.realizedAt) throw badRequest('Cette réparation est terminée et payée : son prix ne change plus. Faites un remboursement si nécessaire');
+        if ((body.fixedPrice ?? 0) < num(cur.amountPaid)) throw badRequest('Le prix ne peut pas être inférieur au montant déjà encaissé');
+      }
       await tx.repair.update({
         where: { id: existing.id },
         data: {
@@ -275,7 +358,10 @@ export default async function repairRoutes(app: FastifyInstance) {
           ...(body.repairerId !== undefined && { repairerId: body.repairerId || null }),
           ...(body.diagnosticNotes !== undefined && { diagnosticNotes: body.diagnosticNotes ?? '' }),
           ...(body.notes !== undefined && { notes: body.notes ?? '' }),
-          ...(body.estimatedCompletionAt !== undefined && { estimatedCompletionAt: body.estimatedCompletionAt ?? null }),
+          ...eta,
+          ...(body.reportedFaultIds !== undefined && {
+            reportedFaults: await snapshotFaults(tx, req.auth.tenantId, body.reportedFaultIds ?? [], reportedFaultsOf(cur.reportedFaults)),
+          }),
         },
       });
       if (body.soldUnitId !== undefined && body.soldUnitId !== existing.soldUnitId) {
@@ -294,14 +380,19 @@ export default async function repairRoutes(app: FastifyInstance) {
   app.patch('/repairs/:id/status', async (req: Req<{ status: string }, unknown, { id: string }>) => {
     const existing = await load(req.auth.tenantId, req.params.id);
     const { status } = z.object({ status: z.enum(STATUSES) }).parse(req.body);
-    const from = existing.status as Status;
-    if (!NEXT[from]?.includes(status)) throw badRequest(`Transition de statut invalide (${from} → ${status})`);
-    // A reopened repair redone free of charge (the same problem again) is completed at 0.
-    if (status === 'completed' && num(existing.fixedPrice) <= 0 && !existing.reopenedFromId) throw badRequest('Définissez le prix de la réparation avant de la terminer');
-    if (status === 'cancelled' && num(existing.amountPaid) > 0) throw badRequest('Remboursez le client avant d’annuler une réparation déjà payée');
-    await prisma.$transaction(async (tx) => {
+    if (status === 'cancelled') assertMayCancel(req);
+    // Checked on the repair as the previous click or the payment of another screen left it: a double click never
+    // cancels twice (parts put back twice), and a payment never slips into a repair being cancelled.
+    await transactionWithRetry(async (tx) => {
+      const cur = await lockRepair(tx, existing.id);
+      const from = cur.status as Status;
+      if (from === status) return; // the same click, sent again
+      if (!NEXT[from]?.includes(status)) throw badRequest(`Transition de statut invalide (${from} → ${status})`);
+      // A reopened repair redone free of charge (the same problem again) is completed at 0.
+      if (status === 'completed' && num(cur.fixedPrice) <= 0 && !cur.reopenedFromId) throw badRequest('Définissez le prix de la réparation avant de la terminer');
+      if (status === 'cancelled' && num(cur.amountPaid) > 0) throw badRequest('Remboursez le client avant d’annuler une réparation déjà payée');
       if (status === 'cancelled') {
-        for (const e of existing.expenses.filter((x) => x.type === 'stock_part')) {
+        for (const e of cur.expenses.filter((x) => x.type === 'stock_part')) {
           await undoExpense(tx, existing, e.id, req.auth.userId, 'Pièce remise en stock (réparation annulée)');
         }
       }
@@ -326,25 +417,31 @@ export default async function repairRoutes(app: FastifyInstance) {
     if (body.method !== 'cash' && !body.reference?.trim()) throw badRequest('Référence requise pour ce mode de paiement');
     // The repair is locked first, then read again: what is due and the payments already made are the ones the previous
     // click left, so a double click or two screens never record the same payment twice (CP-20).
+    let duplicate = false;
     await transactionWithRetry(async (tx) => {
       await tx.$queryRaw`SELECT id FROM \`Repair\` WHERE id = ${existing.id} FOR UPDATE`;
       if (body.method === 'cash') await lockDrawer(tx, existing.storeId);
       const cur = await tx.repair.findUniqueOrThrow({ where: { id: existing.id } });
+      const payments = parseJson<RepairPayment[]>(cur.payments, []);
+      // Already recorded: the same form sent twice changes nothing and does not open the drawer again.
+      if (body.requestId && payments.some((p) => p.id === body.requestId)) {
+        duplicate = true;
+        return;
+      }
       if (cur.status === 'cancelled') throw badRequest('Réparation annulée');
       const price = num(cur.fixedPrice);
       if (price <= 0) throw badRequest('Définissez le prix de la réparation avant d’encaisser');
       const due = r2(price - num(cur.amountPaid));
       if (due <= 0) throw badRequest('Réparation déjà payée');
       const amount = r2(Math.min(body.amount, due));
-      const payments = parseJson<RepairPayment[]>(cur.payments, []);
-      payments.push({ id: randomUUID(), amount, method: body.method, reference: body.reference ?? null, paidAt: new Date().toISOString(), userId: req.auth.userId });
+      payments.push({ id: body.requestId ?? randomUUID(), amount, method: body.method, reference: body.reference ?? null, paidAt: new Date().toISOString(), userId: req.auth.userId });
       await tx.repair.update({ where: { id: cur.id }, data: { amountPaid: r2(num(cur.amountPaid) + amount), payments: JSON.stringify(payments) } });
       if (body.method === 'cash') {
         await moveCaisse(tx, { tenantId: cur.tenantId, storeId: cur.storeId, delta: amount, type: 'sale', reason: `Paiement réparation - ${cur.repairNumber}`, userId: req.auth.userId });
       }
       await refreshRepairFinancials(tx, cur.id);
     });
-    if (body.method === 'cash') reply.header('x-cash-drawer', 'open');
+    if (body.method === 'cash' && !duplicate) reply.header('x-cash-drawer', 'open');
     return ok({ repair: await one(req.auth.tenantId, existing.id) });
   });
 
@@ -441,31 +538,37 @@ export default async function repairRoutes(app: FastifyInstance) {
     const existing = await load(req.auth.tenantId, req.params.id);
     if (!['completed', 'delivered'].includes(existing.status)) throw new HttpError(400, 'Seule une réparation terminée ou livrée peut être rouverte', 'REPAIR_NOT_DONE');
     const body = reopenSchema.parse(req.body ?? {});
-    const open = await prisma.repair.findFirst({
-      where: {
-        tenantId: req.auth.tenantId,
-        status: { in: ['pending', 'in_progress'] },
-        OR: [{ reopenedFromId: existing.id }, ...(existing.soldUnitId ? [{ soldUnitId: existing.soldUnitId, id: { not: existing.id } }] : [])],
-      },
-    });
-    if (open) throw conflict(`Une réparation est déjà en cours pour cet appareil (${open.repairNumber})`);
-    const r = await prisma.repair.create({
-      data: {
-        tenantId: req.auth.tenantId,
-        storeId: existing.storeId ?? (await resolveStoreId(req.auth.tenantId, req.auth.storeId)),
-        repairNumber: makeRef('REP'),
-        customerId: existing.customerId,
-        deviceDescription: existing.deviceDescription,
-        fixedPrice: body.fixedPrice ?? 0,
-        soldUnitId: existing.soldUnitId,
-        repairerId: existing.repairerId,
-        diagnosticNotes: existing.diagnosticNotes ?? '',
-        notes: body.notes ?? '',
-        status: 'pending',
-        reopenedFromId: existing.id,
-        trackingToken: newTrackingToken(),
-        createdBy: req.auth.userId,
-      },
+    // One reopening at a time for a repair: two clicks never open two new repairs.
+    const r = await transactionWithRetry(async (tx) => {
+      await lockRepair(tx, existing.id);
+      const open = await tx.repair.findFirst({
+        where: {
+          tenantId: req.auth.tenantId,
+          status: { in: ['pending', 'in_progress'] },
+          OR: [{ reopenedFromId: existing.id }, ...(existing.soldUnitId ? [{ soldUnitId: existing.soldUnitId, id: { not: existing.id } }] : [])],
+        },
+      });
+      if (open) throw conflict(`Une réparation est déjà en cours pour cet appareil (${open.repairNumber})`);
+      return tx.repair.create({
+        data: {
+          tenantId: req.auth.tenantId,
+          storeId: existing.storeId ?? (await resolveStoreId(req.auth.tenantId, req.auth.storeId)),
+          repairNumber: makeRef('REP'),
+          customerId: existing.customerId,
+          deviceDescription: existing.deviceDescription,
+          fixedPrice: body.fixedPrice ?? 0,
+          soldUnitId: existing.soldUnitId,
+          repairerId: existing.repairerId,
+          diagnosticNotes: existing.diagnosticNotes ?? '',
+          notes: body.notes ?? '',
+          status: 'pending',
+          reopenedFromId: existing.id,
+          // The same problem again: the faults the customer reported come along.
+          reportedFaults: existing.reportedFaults,
+          trackingToken: newTrackingToken(),
+          createdBy: req.auth.userId,
+        },
+      });
     });
     reply.status(201);
     return ok({ repair: await one(req.auth.tenantId, r.id) });
@@ -473,14 +576,19 @@ export default async function repairRoutes(app: FastifyInstance) {
 
   app.delete('/repairs/:id', async (req: Req<unknown, unknown, { id: string }>) => {
     const existing = await load(req.auth.tenantId, req.params.id);
-    // Money taken or given back stays in the books: a paid repair is refunded, never deleted. A cost paid from the
-    // drawer is money that left it: such a repair is cancelled instead (its history stays).
-    if (num(existing.amountPaid) > 0) throw new HttpError(400, 'Impossible de supprimer une réparation déjà payée : remboursez-la si nécessaire', 'REPAIR_PAID');
-    if (existing.expenses.some((e) => e.paidFromDrawer && num(e.amount) > 0)) {
-      throw new HttpError(400, 'Cette réparation a des dépenses payées par la caisse : annulez-la au lieu de la supprimer', 'REPAIR_HAS_CASH');
-    }
-    await prisma.$transaction(async (tx) => {
-      for (const e of existing.expenses) await undoExpense(tx, existing, e.id, req.auth.userId, 'Pièce remise en stock (réparation supprimée)');
+    await transactionWithRetry(async (tx) => {
+      // Checked on the locked repair: a payment or a cost recorded meanwhile is seen, and parts go back once.
+      const cur = await lockRepair(tx, existing.id);
+      // Money taken or given back stays in the books: a paid repair is refunded, never deleted. A cost paid from the
+      // drawer is money that left it: such a repair is cancelled instead (its history stays).
+      if (num(cur.amountPaid) > 0) throw new HttpError(400, 'Impossible de supprimer une réparation déjà payée : remboursez-la si nécessaire', 'REPAIR_PAID');
+      if (cur.expenses.some((e) => e.paidFromDrawer && num(e.amount) > 0)) {
+        throw new HttpError(400, 'Cette réparation a des dépenses payées par la caisse : annulez-la au lieu de la supprimer', 'REPAIR_HAS_CASH');
+      }
+      if (await tx.repair.findFirst({ where: { reopenedFromId: cur.id }, select: { id: true } })) {
+        throw new HttpError(400, 'Cette réparation a été rouverte : elle reste dans l’historique', 'REPAIR_REOPENED');
+      }
+      for (const e of cur.expenses) await undoExpense(tx, existing, e.id, req.auth.userId, 'Pièce remise en stock (réparation supprimée)');
       await tx.repair.delete({ where: { id: existing.id } });
       await syncUnitRepairCost(tx, existing.soldUnitId);
     });
@@ -498,7 +606,18 @@ export default async function repairRoutes(app: FastifyInstance) {
     const body = expenseSchema.parse(req.body);
     // Cash taken from the drawer for a repair follows the drawer rules (200 DH for a seller, more for a manager).
     if (body.type !== 'stock_part' && body.paidFromDrawer && body.amount) assertCashOut(req, body.amount);
-    await prisma.$transaction(async (tx) => {
+    await transactionWithRetry(async (tx) => {
+      // One cost at a time per repair; the same form sent twice takes the part out of stock (or the cash out of the
+      // drawer) once.
+      const cur = await lockRepair(tx, existing.id);
+      if (body.requestId) {
+        const done = await tx.repairExpense.findUnique({ where: { id: body.requestId } });
+        if (done) {
+          if (done.repairId !== cur.id) throw conflict('Cette dépense a déjà été enregistrée');
+          return;
+        }
+      }
+      if (cur.status === 'cancelled' || cur.status === 'delivered') throw badRequest('Réparation clôturée');
       let data: Prisma.RepairExpenseUncheckedCreateInput;
       if (body.type === 'stock_part') {
         if (!body.productId || !body.quantity) throw badRequest('Choisissez la pièce et la quantité');
@@ -516,6 +635,7 @@ export default async function repairRoutes(app: FastifyInstance) {
         });
         const unitCost = num(product.costPrice);
         data = {
+          ...(body.requestId && { id: body.requestId }),
           repairId: existing.id,
           tenantId: req.auth.tenantId,
           type: 'stock_part',
@@ -530,6 +650,7 @@ export default async function repairRoutes(app: FastifyInstance) {
         if (body.amount === undefined) throw badRequest('Le montant est obligatoire');
         if (body.repairerId && !(await tx.repairer.findFirst({ where: { id: body.repairerId, tenantId: req.auth.tenantId } }))) throw notFound('Repairer', body.repairerId);
         data = {
+          ...(body.requestId && { id: body.requestId }),
           repairId: existing.id,
           tenantId: req.auth.tenantId,
           type: body.type,
@@ -561,7 +682,11 @@ export default async function repairRoutes(app: FastifyInstance) {
     if (existing.status === 'cancelled' || existing.status === 'delivered') throw badRequest('Réparation clôturée');
     const expense = existing.expenses.find((e) => e.id === req.params.expenseId);
     if (!expense) throw notFound('Repair expense', req.params.expenseId);
-    await prisma.$transaction(async (tx) => {
+    await transactionWithRetry(async (tx) => {
+      // Removed once: a second click finds it gone and changes nothing (the part goes back to stock once).
+      const cur = await lockRepair(tx, existing.id);
+      if (!cur.expenses.some((e) => e.id === expense.id)) return;
+      if (cur.status === 'cancelled' || cur.status === 'delivered') throw badRequest('Réparation clôturée');
       await undoExpense(tx, existing, expense.id, req.auth.userId, 'Pièce retirée de la réparation');
       await recomputeTotal(tx, existing.id);
     });

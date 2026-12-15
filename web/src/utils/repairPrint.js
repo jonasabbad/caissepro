@@ -1,15 +1,15 @@
 import { docIntlLocale, docLocale, dt } from '@/i18n';
 import QRCode from 'qrcode';
 import { escapeHtml } from '@/utils/printFrame';
+import { etaOf, formatEta } from '@/utils/repairEta';
+import { faultsText } from '@/utils/repairFaults';
 
 /** Public status page encoded in the repair's QR code (falls back to the repair number for old records). */
 export const repairTrackingUrl = (repair) =>
   repair?.trackingToken ? `${window.location.origin}/track/${repair.trackingToken}` : repair?.repairNumber || '';
 
-const etaText = (repair) =>
-  repair?.estimatedCompletionAt
-    ? new Date(repair.estimatedCompletionAt).toLocaleDateString(docIntlLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' })
-    : '';
+// 20/12/2026 · 17:30 (the time only when one was given), with no bidi marks: tickets print in French or English.
+const etaText = (repair) => formatEta(etaOf(repair), docIntlLocale(), { style: 'numeric', wrap: (s) => s });
 
 /**
  * ReceiptModal props for a repair intake ticket. With a price the ticket shows it as the amount due on pickup;
@@ -22,6 +22,9 @@ export function repairReceiptProps(repair, storeName) {
   if (repair.customer?.phone) extraLines.push(dt('doc.repair.clientPhone', { value: repair.customer.phone }));
   if (price <= 0) extraLines.push(dt('doc.repair.device', { value: repair.deviceDescription }));
   if (repair.soldUnit?.imei) extraLines.push(`IMEI: ${repair.soldUnit.imei}`);
+  // What the customer reported, in the ticket's language (a name typed by the business is printed as typed).
+  const reported = faultsText(repair.reportedFaults, (f) => f.name || (f.code ? dt(`repairFaults.items.${f.code}`) : ''), docLocale());
+  if (reported) extraLines.push(dt('doc.repair.reportedFaults', { value: reported }));
   if (repair.diagnosticNotes) extraLines.push(dt('doc.repair.fault', { value: repair.diagnosticNotes }));
   if (repair.estimatedCompletionAt) extraLines.push(dt('doc.repair.eta', { date: etaText(repair) }));
   if (price > 0) extraLines.push(dt('doc.repair.payOnPickup'));

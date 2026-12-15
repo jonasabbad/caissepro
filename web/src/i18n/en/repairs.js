@@ -11,7 +11,7 @@ export default {
     activeRepairs: 'repair(s) in progress',
     totalMargin: 'total margin',
     noRepairs: 'No repairs',
-    searchPlaceholder: 'Search by name, phone, number...',
+    searchPlaceholder: 'Search by name, phone, number, IMEI...',
     allStatus: 'All statuses',
     fixedPrice: 'Agreed price',
     priceNotSet: 'To be set',
@@ -59,7 +59,7 @@ export default {
       activeRepairWarning: 'This device already has a repair in progress. You cannot create another one yet.',
       repairHistory: 'Repair history for this device',
       fixedPriceHint: 'Leave empty if the amount is not known yet — it will be required to complete the repair.',
-      estimatedCompletion: "Estimated completion date",
+      estimatedCompletion: "Estimated completion date and time",
       estimatedCompletionHint: "Shown to the customer on their ticket and on the tracking page.",
     },
     expenseForm: {
@@ -110,6 +110,7 @@ export default {
       capitalizedShort: 'in the device cost',
     },
     tracking: {"title":"Customer tracking (QR code)","hint":"The customer scans this code (printed on their ticket) to see the repair status and estimated date.","open":"Open the page","copy":"Copy link","copied":"Link copied","printTicket":"Print ticket"},
-    eta: {"label":"Estimated completion","none":"Not set","updated":"Estimated date updated","late":"Overdue"},
+    eta: {"label":"Estimated completion","none":"Not set","updated":"Estimated date updated","late":"Overdue","hour":"Hour","minute":"Minutes","noTime":"No time","short":"Due: {date}"},
+    priceLocked: 'Completed and paid: the price can no longer change (make a refund if needed).',
   },
 };

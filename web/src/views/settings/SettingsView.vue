@@ -11,6 +11,7 @@ import {
   PrinterIcon,
   TagIcon,
   UserCircleIcon,
+  WrenchScrewdriverIcon,
 } from '@heroicons/vue/24/outline';
 import { settingsApi } from '@/api/misc';
 import { authApi } from '@/api/auth';
@@ -392,6 +393,9 @@ async function unpairDrawer() {
         </RouterLink>
         <RouterLink to="/app/settings/printers" class="flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 whitespace-nowrap">
           <PrinterIcon class="w-5 h-5" /> {{ t('printers.title') }}
+        </RouterLink>
+        <RouterLink to="/app/settings/repair-faults" class="flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 whitespace-nowrap">
+          <WrenchScrewdriverIcon class="w-5 h-5" /> {{ t('repairFaults.settings.title') }}
         </RouterLink>
       </nav>
 
