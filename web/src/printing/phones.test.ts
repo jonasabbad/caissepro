@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { defaultPlacement } from './calibration';

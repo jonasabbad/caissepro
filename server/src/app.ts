@@ -107,8 +107,9 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
       root: webDist,
       wildcard: false,
       cacheControl: false,
-      setHeaders: (res, filePath) => {
-        res.setHeader('Cache-Control', /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      // @fastify/static 10+ hands the Fastify reply here (it used to be the raw response).
+      setHeaders: (reply, filePath) => {
+        reply.header('Cache-Control', /[\\/]assets[\\/]/.test(filePath) ? 'public, max-age=31536000, immutable' : 'no-cache');
       },
     });
     app.setNotFoundHandler((req, reply) => {

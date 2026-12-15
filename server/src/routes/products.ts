@@ -29,7 +29,7 @@ const productSchema = z.object({
   packSize: z.union([z.coerce.number().int().min(2), z.null()]).optional(),
   packCostPrice: optMoney,
   packRetailPrice: optMoney,
-  variants: z.record(z.any()).optional().nullable(),
+  variants: z.record(z.string(), z.any()).optional().nullable(),
   imageUrl: z.string().max(500).optional().nullable(),
   isTracked: z.boolean().optional(),
 });

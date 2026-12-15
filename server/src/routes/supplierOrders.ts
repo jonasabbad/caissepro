@@ -588,7 +588,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   });
 
   const optText = (max: number) => z.string().trim().max(max).optional().nullable().transform((v) => v || undefined);
-  const optNum = (schema: z.ZodNumber) => z.union([schema, z.null(), z.literal('')]).optional().transform((v) => (v === '' || v == null ? undefined : v));
+  const optNum = (schema: z.ZodType<number, unknown>) => z.union([schema, z.null(), z.literal('')]).optional().transform((v) => (v === '' || v == null ? undefined : v));
   const unitSchema = z.object({
     imei: optText(24).transform((v) => cleanImei(v) ?? undefined),
     serialNumber: optText(60),
