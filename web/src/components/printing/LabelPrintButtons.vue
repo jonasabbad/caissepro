@@ -1,13 +1,15 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { PrinterIcon } from '@heroicons/vue/24/outline';
-import { printLabels } from '@/utils/labelRenderer';
+import { DocumentArrowDownIcon, PrinterIcon, ShareIcon } from '@heroicons/vue/24/outline';
+import { normalizeLayout, printLabels } from '@/utils/labelRenderer';
 import { usePrinters } from '@/composables/usePrinters';
+import { deliverPdf, labelPdf, printMethods } from '@/printing/labelPdf';
 
 /**
  * Prints stickers on the label printer of this computer when there is one, with the browser's print window always
- * one click away; without a label printer, the print window as before.
+ * one click away; without a label printer, the print window as before. Everywhere, a PDF of the labels at their exact
+ * size: on an iPhone or iPad, the way to a label printer's own app or to AirPrint.
  */
 const props = defineProps({
   /** () => [{ layout, labels }], possibly a promise. */
@@ -40,6 +42,35 @@ async function direct() {
     busy.value = false;
   }
 }
+const methods = printMethods();
+/** The PDF is ready but the browser wants a new tap before showing the share sheet. */
+const pending = ref(null);
+async function pdf() {
+  busy.value = true;
+  error.value = '';
+  pending.value = null;
+  try {
+    const groups = await props.groups();
+    if (!groups.length) return;
+    const blob = await labelPdf(groups.map((g) => ({ ...g, layout: normalizeLayout(g.layout) })), props.title || props.label);
+    const stamp = new Date().toISOString().slice(0, 16).replace(/\D/g, '');
+    const file = new File([blob], `${props.kind}-${stamp}.pdf`, { type: 'application/pdf' });
+    if (!(await deliverPdf(file, methods.share))) pending.value = file;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+async function sharePending() {
+  const file = pending.value;
+  pending.value = null;
+  try {
+    if (!(await deliverPdf(file, true))) pending.value = file;
+  } catch (e) {
+    error.value = errorText(e);
+  }
+}
 async function printWindow() {
   busy.value = true;
   error.value = '';
@@ -66,7 +97,12 @@ async function printWindow() {
         </button>
       </template>
       <button v-else type="button" class="btn-primary" :disabled="disabled || busy" data-testid="print-window" @click="printWindow"><PrinterIcon class="h-5 w-5" /> {{ label }}</button>
+      <button v-if="pending" type="button" class="btn-primary" data-testid="print-pdf-share" @click="sharePending"><ShareIcon class="h-5 w-5" /> {{ t('printers.pdf.share') }}</button>
+      <button v-else type="button" class="btn-secondary" :disabled="disabled || busy" :title="t('printers.pdf.hint')" data-testid="print-pdf" @click="pdf">
+        <component :is="methods.share ? ShareIcon : DocumentArrowDownIcon" class="h-5 w-5" /> {{ t('printers.pdf.button') }}
+      </button>
     </div>
+    <p v-if="methods.ios && !target" class="max-w-xs text-end text-xs text-gray-500" data-testid="pdf-ios">{{ t('printers.pdf.ios') }}</p>
     <p v-if="target && !directBlocked && !error" class="text-xs text-gray-500">{{ t('printers.printsOn', { name: target.name }) }}</p>
     <p v-if="uncalibrated && !directBlocked" class="max-w-xs text-end text-xs text-warning-800" data-testid="uncalibrated">
       {{ t('printers.calibration.never') }} <RouterLink :to="{ name: 'printers' }" class="font-medium underline">{{ t('printers.calibration.open') }}</RouterLink>

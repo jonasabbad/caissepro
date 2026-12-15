@@ -1,10 +1,11 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { AdjustmentsHorizontalIcon, ArrowLeftIcon, Battery50Icon, PencilSquareIcon, PlusIcon, PrinterIcon, StarIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline';
+import { AdjustmentsHorizontalIcon, ArrowLeftIcon, CheckCircleIcon, NoSymbolIcon, Battery50Icon, PencilSquareIcon, PlusIcon, PrinterIcon, StarIcon, TrashIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { StarIcon as StarSolid } from '@heroicons/vue/24/solid';
 import { profileOf, profiles } from '@/printing/registry';
 import { usePrinters } from '@/composables/usePrinters';
+import { printMethods } from '@/printing/labelPdf';
 import { useAuthStore } from '@/stores/auth';
 import { can } from '@/utils/permissions';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
@@ -16,6 +17,13 @@ const { t } = useI18n();
 const auth = useAuthStore();
 const { manager, state, support, errorText, connectionOf } = usePrinters();
 const canEdit = computed(() => can(auth.currentUser, 'settings', 'edit'));
+// What this device can print with. Without Bluetooth the page stays: the other ways are listed, and printers saved here stay visible.
+const methods = printMethods();
+const ways = computed(() => [
+  { key: 'bluetooth', ok: support === 'ok', text: support === 'ok' ? t('printers.methods.bluetoothOk') : methods.ios ? t('printers.methods.bluetoothIos') : errorText(support) },
+  { key: 'window', ok: true, text: methods.ios ? t('printers.methods.windowIos') : t('printers.methods.windowText') },
+  { key: 'pdf', ok: true, text: methods.ios ? t('printers.methods.pdfIos') : t('printers.methods.pdfText') },
+]);
 
 const errors = ref({});
 const busy = ref({});
@@ -73,12 +81,27 @@ const finished = computed(() => state.jobs.some((j) => !['waiting', 'preparing',
       <button v-if="canEdit && support === 'ok'" type="button" class="btn-primary shrink-0 self-start whitespace-nowrap" @click="openForm(null)"><PlusIcon class="h-5 w-5" /> {{ t('printers.add') }}</button>
     </div>
 
-    <p v-if="support !== 'ok'" class="rounded-lg border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" role="alert">{{ errorText(support) }} {{ t('printers.fallback') }}</p>
+    <section class="card space-y-3 p-4 sm:p-5" data-testid="print-methods">
+      <h2 class="font-semibold text-gray-900">{{ t('printers.methods.title') }}</h2>
+      <ul class="space-y-3">
+        <li v-for="w in ways" :key="w.key" class="flex items-start gap-3" :data-testid="`method-${w.key}`">
+          <CheckCircleIcon v-if="w.ok" class="mt-0.5 h-5 w-5 shrink-0 text-success-600" />
+          <NoSymbolIcon v-else class="mt-0.5 h-5 w-5 shrink-0 text-gray-400" />
+          <div class="min-w-0 text-sm">
+            <p class="font-medium text-gray-900">{{ t(`printers.methods.${w.key}`) }} <span class="ms-1 text-xs font-normal" :class="w.ok ? 'text-success-700' : 'text-gray-500'">{{ w.ok ? t('printers.methods.available') : t('printers.methods.unavailable') }}</span></p>
+            <p class="mt-0.5 text-gray-600">{{ w.text }}</p>
+          </div>
+        </li>
+      </ul>
+      <p class="text-sm text-gray-600">
+        {{ t('printers.methods.where') }} <RouterLink :to="{ name: 'label-templates' }" class="font-medium text-primary-700 underline">{{ t('printers.methods.templates') }}</RouterLink>
+      </p>
+    </section>
 
-    <div v-if="!state.printers.length && support === 'ok'" class="card p-10 text-center">
+    <div v-if="!state.printers.length" class="card p-10 text-center" data-testid="no-printers">
       <PrinterIcon class="mx-auto h-10 w-10 text-gray-300" />
       <p class="mt-3 font-medium text-gray-900">{{ t('printers.none') }}</p>
-      <p class="mx-auto mt-1 max-w-md text-sm text-gray-500">{{ t('printers.noneHint') }}</p>
+      <p class="mx-auto mt-1 max-w-md text-sm text-gray-500">{{ support === 'ok' ? t('printers.noneHint') : t('printers.noneElsewhere') }}</p>
     </div>
 
     <article v-for="p in state.printers" :key="p.id" class="card space-y-4 p-4 sm:p-5" data-testid="printer-card">
