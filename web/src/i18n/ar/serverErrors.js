@@ -262,5 +262,7 @@ export default {
     repairFullyRefunded: 'تم استرداد مبلغ هذا الإصلاح بالكامل',
     repairNotDoneForReopen: 'لا يمكن إعادة فتح إلا إصلاح منتهٍ أو مسلَّم',
     repairAlreadyOpenForDevice: 'يوجد إصلاح جارٍ لهذا الجهاز ({number})',
+    invalidWhatsapp: "رقم واتساب غير صالح",
+    invalidReviewUrl: "رابط تقييم Google غير صالح",
   },
 };

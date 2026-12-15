@@ -2,10 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from '../lib/prisma.js';
 import { notFound } from '../lib/errors.js';
 import { ok, type Req } from '../lib/route.js';
+import { publicContact } from '../lib/customerLinks.js';
 
 /**
  * Public repair status, reached by scanning the QR code on the repair ticket. No sign-in: the token in the link
- * is the only key, and the answer holds no customer data and no prices.
+ * is the only key, and the answer holds no customer data and no prices. The business's WhatsApp number and review
+ * link are sent only when it switched them on (the review once the repair is done).
  */
 export default async function publicRepairRoutes(app: FastifyInstance) {
   app.get('/public/repairs/:token', async (req: Req<unknown, unknown, { token: string }>) => {
@@ -27,6 +29,7 @@ export default async function publicRepairRoutes(app: FastifyInstance) {
         updatedAt: r.updatedAt,
       },
       store: { name: store?.name ?? tenant?.name ?? '', phone: store?.phone ?? null, address: store?.address ?? null, city: store?.city ?? null },
+      contact: publicContact(tenant?.settings, r.status),
     });
   });
 }

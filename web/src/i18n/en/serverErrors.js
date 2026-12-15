@@ -262,5 +262,7 @@ export default {
     repairFullyRefunded: 'This repair is already fully refunded',
     repairNotDoneForReopen: 'Only a completed or handed-over repair can be reopened',
     repairAlreadyOpenForDevice: 'A repair is already in progress for this device ({number})',
+    invalidWhatsapp: "Invalid WhatsApp number",
+    invalidReviewUrl: "Invalid Google review link",
   },
 };

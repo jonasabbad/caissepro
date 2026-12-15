@@ -62,6 +62,8 @@ const TABS = [
 const profile = ref({ firstName: auth.currentUser?.firstName || '', lastName: auth.currentUser?.lastName || '' });
 const store = ref({ name: '', address: '', city: '', phone: '', taxRate: 20 });
 const legal = ref({ legalStatus: '', flatTaxRate: 1 });
+// WhatsApp and Google review buttons of the public repair tracking page, set by each business.
+const links = ref({ whatsapp: '', whatsappEnabled: false, reviewUrl: '', reviewEnabled: false });
 const business = ref({
   invoicePrefix: 'FAC',
   invoiceYearFormat: 'YYYY',
@@ -88,6 +90,7 @@ watch(
   settings,
   (s) => {
     if (!s) return;
+    links.value = { whatsapp: '', whatsappEnabled: false, reviewUrl: '', reviewEnabled: false, ...s.settings?.customerLinks };
     store.value = { name: s.storeName || '', address: s.storeAddress || '', city: s.storeCity || '', phone: s.storePhone || '', taxRate: s.settings?.taxRate || 20 };
     const b = s.settings?.businessInfo || {};
     legal.value = { legalStatus: s.legalStatus || '', flatTaxRate: b.flatTaxRate ?? 1 };
@@ -164,6 +167,28 @@ async function saveStore() {
     fail(errMsg(e, t('settings.saveError')));
   } finally {
     savingStore.value = false;
+  }
+}
+const savingLinks = ref(false);
+// Checked here too, so the message says which field is wrong; the server checks again.
+const linksError = computed(() => {
+  const l = links.value;
+  const digits = l.whatsapp.replace(/[\s().+-]/g, '');
+  if (l.whatsapp.trim() && !/^\d{8,15}$/.test(digits)) return 'whatsapp';
+  if (l.reviewUrl.trim() && !/^https:\/\/\S+$/.test(l.reviewUrl.trim())) return 'reviewUrl';
+  return '';
+});
+async function saveLinks() {
+  savingLinks.value = true;
+  try {
+    const d = await settingsApi.updateCustomerLinks({ ...links.value, whatsapp: links.value.whatsapp.trim(), reviewUrl: links.value.reviewUrl.trim() });
+    links.value = { ...d.customerLinks };
+    refreshSettings();
+    ok(t('settings.saved'));
+  } catch (e) {
+    fail(errMsg(e, t('settings.saveError')));
+  } finally {
+    savingLinks.value = false;
   }
 }
 const savingLegal = ref(false);
@@ -389,7 +414,8 @@ async function unpairDrawer() {
         </div>
 
         <!-- Store -->
-        <div v-else-if="tab === 'store'" class="card p-6 space-y-4 max-w-2xl">
+        <div v-else-if="tab === 'store'" class="space-y-6 max-w-2xl">
+        <div class="card p-6 space-y-4">
           <h2 class="text-lg font-semibold text-gray-900">{{ t('settings.store') }}</h2>
           <div><label class="label">{{ t('settings.storeName') }}</label><input v-model="store.name" class="input" /></div>
           <div><label class="label">{{ t('settings.storeAddress') }}</label><input v-model="store.address" class="input" /></div>
@@ -402,6 +428,26 @@ async function unpairDrawer() {
           </div>
           <div class="sm:w-1/2"><label class="label">{{ t('settings.taxRate') }} (%)</label><input v-model.number="store.taxRate" type="number" min="0" max="100" class="input" /></div>
           <button class="btn-primary" :disabled="savingStore" @click="saveStore">{{ t('common.save') }}</button>
+        </div>
+        <div class="card p-6 space-y-4" data-testid="customer-links">
+          <div>
+            <h2 class="text-lg font-semibold text-gray-900">{{ t('settings.customerLinks.title') }}</h2>
+            <p class="mt-1 text-sm text-gray-500">{{ t('settings.customerLinks.hint') }}</p>
+          </div>
+          <div>
+            <label class="label" for="cl-whatsapp">{{ t('settings.customerLinks.whatsapp') }}</label>
+            <input id="cl-whatsapp" v-model="links.whatsapp" class="input" dir="ltr" type="tel" inputmode="tel" autocomplete="off" :aria-invalid="linksError === 'whatsapp'" />
+            <p :class="['text-xs mt-1', linksError === 'whatsapp' ? 'text-danger-700' : 'text-gray-500']">{{ linksError === 'whatsapp' ? t('settings.customerLinks.badWhatsapp') : t('settings.customerLinks.whatsappHint') }}</p>
+            <label class="mt-2 flex items-center gap-2 text-sm text-gray-700"><input v-model="links.whatsappEnabled" type="checkbox" class="rounded" :disabled="!links.whatsapp.trim()" /> {{ t('settings.customerLinks.whatsappEnabled') }}</label>
+          </div>
+          <div>
+            <label class="label" for="cl-review">{{ t('settings.customerLinks.reviewUrl') }}</label>
+            <input id="cl-review" v-model="links.reviewUrl" class="input" dir="ltr" type="url" inputmode="url" autocomplete="off" placeholder="https://g.page/r/…/review" :aria-invalid="linksError === 'reviewUrl'" />
+            <p :class="['text-xs mt-1', linksError === 'reviewUrl' ? 'text-danger-700' : 'text-gray-500']">{{ linksError === 'reviewUrl' ? t('settings.customerLinks.badReviewUrl') : t('settings.customerLinks.reviewHint') }}</p>
+            <label class="mt-2 flex items-center gap-2 text-sm text-gray-700"><input v-model="links.reviewEnabled" type="checkbox" class="rounded" :disabled="!links.reviewUrl.trim()" /> {{ t('settings.customerLinks.reviewEnabled') }}</label>
+          </div>
+          <button class="btn-primary" :disabled="savingLinks || !!linksError" data-testid="save-links" @click="saveLinks">{{ t('common.save') }}</button>
+        </div>
         </div>
 
         <!-- Invoices -->

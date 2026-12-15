@@ -81,3 +81,44 @@ describe('repair tracking', () => {
     expect((await app.inject({ method: 'GET', url: `/api/v1/public/repairs/${r.id}` })).statusCode).toBe(404);
   });
 });
+
+describe('repair tracking: WhatsApp and Google review', () => {
+  it('shows each business its own buttons, only when switched on, and the review once the repair is done', async () => {
+    const { api } = await newTenant();
+    const other = await newTenant();
+    const customer = (await api.post('/customers', { firstName: 'Sara', lastName: 'B', phone: '0611223344' })).body.data.customer;
+    const r = (await api.post('/repairs', { customerId: customer.id, deviceDescription: 'iPhone 12', fixedPrice: 100 })).body.data.repair;
+    const app = await getApp();
+    const contact = async (token = r.trackingToken) => (await app.inject({ method: 'GET', url: `/api/v1/public/repairs/${token}` })).json().data.contact;
+
+    // Nothing set: no button. Existing links get the buttons without a new QR code.
+    expect(await contact()).toEqual({ whatsapp: null, reviewUrl: null });
+    const review = 'https://g.page/r/CQZgIBLEWIJZEAE/review';
+    const saved = await api.patch('/settings/customer-links', { whatsapp: '06 12-34 56 78', whatsappEnabled: true, reviewUrl: review, reviewEnabled: true });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.customerLinks).toEqual({ whatsapp: '212612345678', whatsappEnabled: true, reviewUrl: review, reviewEnabled: true });
+    expect((await api.get('/settings/tenant')).body.data.settings.customerLinks.whatsapp).toBe('212612345678');
+
+    // The review waits for the end of the repair.
+    expect(await contact()).toEqual({ whatsapp: '212612345678', reviewUrl: null });
+    await api.patch(`/repairs/${r.id}/status`, { status: 'in_progress' });
+    expect((await api.patch(`/repairs/${r.id}/status`, { status: 'completed' })).status).toBe(200);
+    expect(await contact()).toEqual({ whatsapp: '212612345678', reviewUrl: review });
+
+    // Switched off: hidden, the values are kept.
+    await api.patch('/settings/customer-links', { whatsapp: '+212612345678', whatsappEnabled: false, reviewUrl: review, reviewEnabled: false });
+    expect(await contact()).toEqual({ whatsapp: null, reviewUrl: null });
+
+    // Another business has its own settings.
+    const r2 = (await other.api.post('/repairs', { customerId: (await other.api.post('/customers', { firstName: 'A', lastName: 'B', phone: '0622334455' })).body.data.customer.id, deviceDescription: 'Galaxy', fixedPrice: 0 })).body.data.repair;
+    expect(await contact(r2.trackingToken)).toEqual({ whatsapp: null, reviewUrl: null });
+
+    // Refused: not a phone number, not a Google page, not https; and only managers change them.
+    for (const bad of [{ whatsapp: '12' }, { whatsapp: 'call me' }, { reviewUrl: 'https://evil.example/review' }, { reviewUrl: 'http://g.page/r/x/review' }, { reviewUrl: 'https://google.com.evil.example/x' }, { reviewUrl: 'javascript:alert(1)' }])
+      expect((await api.patch('/settings/customer-links', bad)).status, JSON.stringify(bad)).toBe(400);
+    for (const good of ['https://www.google.com/maps/place/x', 'https://search.google.com/local/writereview?placeid=x', 'https://maps.app.goo.gl/abc', 'https://www.google.co.ma/x'])
+      expect((await api.patch('/settings/customer-links', { reviewUrl: good })).status, good).toBe(200);
+    const cashier = await newTenant({ roles: ['cashier'] });
+    expect((await cashier.api.patch('/settings/customer-links', { whatsapp: '0612345678' })).status).toBe(403);
+  });
+});

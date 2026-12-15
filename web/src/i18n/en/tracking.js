@@ -22,5 +22,10 @@ export default {
     notFound: 'Repair not found',
     notFoundHint: 'The link may be incomplete. Scan the QR code on your ticket again or contact the store.',
     refresh: 'Refresh',
+    whatsapp: "Message us on WhatsApp",
+    whatsappMessage: "Hello, I am contacting you about my repair {number}.",
+    reviewTitle: "How was your repair?",
+    reviewText: "Your opinion helps us, and helps other customers choose us. Thank you for taking a moment to share it on Google.",
+    review: "Leave a review on Google",
   },
 };

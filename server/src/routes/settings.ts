@@ -10,6 +10,7 @@ import { forbidden } from '../lib/errors.js';
 import { buildProfile } from './auth.js';
 import { guarded } from '../lib/rateLimit.js';
 import { canSeeBank, isOwner } from '../lib/permissions.js';
+import { customerLinksOf, isReviewUrl, whatsappNumber } from '../lib/customerLinks.js';
 
 /** Bank details: in the settings for the owner and the managers he allows (canSeeBank); changed by the owner only. */
 export const BANK_KEYS = ['rib', 'bankName', 'accountHolder', 'accountNumber'] as const;
@@ -63,7 +64,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
     const businessInfo = parseJson<Record<string, unknown>>(tenant.businessInfo, {});
     if (!seesBank(req as Req)) for (const k of BANK_KEYS) delete businessInfo[k];
     return ok({
-      settings: { ...tenantSettings(tenant), businessInfo, printingSettings: parseJson(tenant.printing, {}) },
+      settings: { ...tenantSettings(tenant), businessInfo, printingSettings: parseJson(tenant.printing, {}), customerLinks: customerLinksOf(tenant.settings) },
       tenantName: tenant.name,
       storeName: store?.name ?? tenant.name,
       storeAddress: store?.address ?? null,
@@ -147,6 +148,26 @@ export default async function settingsRoutes(app: FastifyInstance) {
     const tenant = await getTenant(req.auth.tenantId);
     const t = await prisma.tenant.update({ where: { id: tenant.id }, data: { settings: mergeJson(tenant.settings, body) } });
     return ok({ settings: tenantSettings(t) });
+  });
+
+  /** WhatsApp and Google review buttons of the public repair tracking page. */
+  app.patch('/settings/customer-links', async (req: Req<Record<string, unknown>>) => {
+    managersOnly(req);
+    const body = z
+      .object({
+        whatsapp: z.string().trim().max(30).default(''),
+        whatsappEnabled: z.boolean().default(false),
+        reviewUrl: z.string().trim().max(500).default(''),
+        reviewEnabled: z.boolean().default(false),
+      })
+      .parse(req.body ?? {});
+    const whatsapp = body.whatsapp ? whatsappNumber(body.whatsapp) : '';
+    if (whatsapp === null) throw badRequest('Numéro WhatsApp invalide');
+    if (body.reviewUrl && !isReviewUrl(body.reviewUrl)) throw badRequest('Lien d’avis Google invalide');
+    const customerLinks = { ...body, whatsapp };
+    const tenant = await getTenant(req.auth.tenantId);
+    const t = await prisma.tenant.update({ where: { id: tenant.id }, data: { settings: mergeJson(tenant.settings, { customerLinks }) } });
+    return ok({ customerLinks: customerLinksOf(t.settings) });
   });
 
   app.patch('/settings/printing', async (req: Req<Record<string, unknown>>) => {

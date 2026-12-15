@@ -22,5 +22,10 @@ export default {
     notFound: 'Réparation introuvable',
     notFoundHint: 'Le lien est peut-être incomplet. Scannez à nouveau le QR code de votre ticket ou contactez le magasin.',
     refresh: 'Actualiser',
+    whatsapp: "Écrire sur WhatsApp",
+    whatsappMessage: "Bonjour, je vous contacte au sujet de ma réparation {number}.",
+    reviewTitle: "Comment s'est passée votre réparation ?",
+    reviewText: "Votre avis nous aide, et aide d'autres clients à nous choisir. Merci de prendre un instant pour le partager sur Google.",
+    review: "Laisser un avis sur Google",
   },
 };

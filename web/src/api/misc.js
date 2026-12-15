@@ -25,6 +25,10 @@ export const settingsApi = {
     const { data } = await http.patch('/settings/store', payload);
     return data.data;
   },
+  async updateCustomerLinks(payload) {
+    const { data } = await http.patch('/settings/customer-links', payload);
+    return data.data;
+  },
   async updatePreferences(payload) {
     const { data } = await http.patch('/settings/preferences', payload);
     return data.data;

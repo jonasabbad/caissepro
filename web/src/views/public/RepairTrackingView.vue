@@ -7,6 +7,8 @@ import { publicHttp } from '@/api/http';
 import { intlLocale } from '@/i18n';
 import BrandLogo from '@/components/brand/BrandLogo.vue';
 import LanguageSwitcher from '@/components/layout/LanguageSwitcher.vue';
+import WhatsAppIcon from '@/components/brand/WhatsAppIcon.vue';
+import GoogleIcon from '@/components/brand/GoogleIcon.vue';
 
 /** Public page opened by scanning the QR code on a repair ticket: status, estimated date, store contact. */
 const { t } = useI18n();
@@ -47,6 +49,11 @@ const reached = computed(() => {
   return { pending: 0, in_progress: 1, completed: 2, delivered: 3 }[s] ?? 0;
 });
 const cancelled = computed(() => repair.value?.status === 'cancelled');
+const contact = computed(() => data.value?.contact || {});
+// wa.me opens the WhatsApp app on phones and WhatsApp Web (or the desktop app) on computers, the message already written.
+const whatsappLink = computed(() =>
+  contact.value.whatsapp ? `https://wa.me/${contact.value.whatsapp}?text=${encodeURIComponent(t('tracking.whatsappMessage', { number: repair.value.repairNumber }))}` : '',
+);
 const tel = computed(() => (store.value?.phone ? `tel:${store.value.phone.replace(/\s/g, '')}` : ''));
 </script>
 
@@ -105,10 +112,22 @@ const tel = computed(() => (store.value?.phone ? `tel:${store.value.phone.replac
               <div v-if="repair.deliveredAt" class="flex justify-between gap-4 py-2"><dt class="text-gray-500">{{ t('tracking.deliveredOn') }}</dt><dd class="text-end text-gray-900">{{ day(repair.deliveredAt) }}</dd></div>
             </dl>
 
-            <div v-if="store?.phone || store?.address" class="rounded-lg bg-gray-50 p-3 text-sm">
+            <!-- Shown once the repair is done, and only when the business switched it on: no rating asked for. -->
+            <div v-if="contact.reviewUrl" class="rounded-xl border border-gray-200 p-4 text-center" data-testid="review">
+              <p class="font-semibold text-gray-900">{{ t('tracking.reviewTitle') }}</p>
+              <p class="mt-1 text-sm text-gray-600">{{ t('tracking.reviewText') }}</p>
+              <a :href="contact.reviewUrl" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-900 shadow-sm transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900">
+                <GoogleIcon class="h-5 w-5" /> {{ t('tracking.review') }}
+              </a>
+            </div>
+
+            <div v-if="store?.phone || store?.address || whatsappLink" class="rounded-lg bg-gray-50 p-3 text-sm">
               <p class="font-medium text-gray-900">{{ t('tracking.contact') }}</p>
               <p v-if="store.address" class="mt-1 text-gray-600">{{ store.address }}<template v-if="store.city">, {{ store.city }}</template></p>
-              <a v-if="tel" :href="tel" class="btn-primary mt-3 inline-flex w-full items-center justify-center gap-2"><PhoneIcon class="h-4 w-4" /> {{ t('tracking.call') }} {{ store.phone }}</a>
+              <a v-if="whatsappLink" :href="whatsappLink" target="_blank" rel="noopener noreferrer" data-testid="whatsapp" class="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1ebe5b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#128C7E] focus-visible:ring-offset-2">
+                <WhatsAppIcon class="h-5 w-5" /> {{ t('tracking.whatsapp') }}
+              </a>
+              <a v-if="tel" :href="tel" :class="[whatsappLink ? 'btn-secondary mt-2' : 'btn-primary mt-3', 'inline-flex w-full items-center justify-center gap-2']"><PhoneIcon class="h-4 w-4" /> {{ t('tracking.call') }} <bdi dir="ltr">{{ store.phone }}</bdi></a>
             </div>
           </div>
         </div>

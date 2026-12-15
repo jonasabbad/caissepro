@@ -264,5 +264,7 @@ export default {
     repairFullyRefunded: 'Cette réparation est déjà entièrement remboursée',
     repairNotDoneForReopen: 'Seule une réparation terminée ou livrée peut être rouverte',
     repairAlreadyOpenForDevice: 'Une réparation est déjà en cours pour cet appareil ({number})',
+    invalidWhatsapp: "Numéro WhatsApp invalide",
+    invalidReviewUrl: "Lien d’avis Google invalide",
   },
 };
