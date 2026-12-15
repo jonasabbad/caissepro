@@ -114,7 +114,7 @@ async function copy() {
             <input id="unit-copies" v-model.number="copies" type="number" min="1" max="200" class="input w-20 py-1.5 text-center text-sm" />
           </div>
         </div>
-        <div class="flex items-center justify-between gap-3 border-t bg-gray-50 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t bg-gray-50 p-4">
           <button class="btn-secondary inline-flex items-center gap-2" @click="copy">
             <ClipboardDocumentIcon class="h-5 w-5" /> {{ copied ? t('common.copied') : t('soldUnits.copyImei') }}
           </button>

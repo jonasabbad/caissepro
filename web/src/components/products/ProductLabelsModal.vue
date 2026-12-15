@@ -152,7 +152,7 @@ async function copyBarcode() {
           <p v-if="missing.length" class="text-xs text-amber-700">{{ t('products.labels.missing', { n: missing.length }) }}</p>
         </div>
 
-        <div class="flex items-center justify-between gap-3 border-t bg-gray-50 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t bg-gray-50 p-4">
           <button v-if="products.length === 1" class="btn-secondary inline-flex items-center gap-2" @click="copyBarcode">
             <ClipboardDocumentIcon class="h-5 w-5" /> {{ copied ? t('common.copied') : t('products.copyBarcode') }}
           </button>

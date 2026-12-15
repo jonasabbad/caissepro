@@ -1,7 +1,9 @@
 export default {
   printers: {
     title: "Label printers",
-    subtitle: "Printers used by this computer for product and phone labels. Other computers have their own.",
+    subtitle: "Choose a template and size, then open a product or phone to preview and print copies.",
+    airPrint: "On iPhone or iPad, choose an AirPrint printer on the same network in the print dialog.",
+    paperHint: "For exact page sizes, download the PDF. Match the paper size and print at 100% without scaling.",
     add: "Add a printer",
     edit: "Edit printer",
     remove: "Remove printer",

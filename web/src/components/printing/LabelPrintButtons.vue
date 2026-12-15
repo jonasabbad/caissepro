@@ -20,7 +20,7 @@ const props = defineProps({
   directBlocked: { type: Boolean, default: false },
 });
 const { t } = useI18n();
-const { manager, target, errorText, connectionOf } = usePrinters();
+const { manager, canPrint, target, errorText, connectionOf } = usePrinters();
 /** The preview shows the label as it should be; only a calibrated printer is known to print it there. */
 const uncalibrated = computed(() => !!target.value && !Object.keys(target.value.calibrations).length);
 const busy = ref(false);
@@ -40,14 +40,18 @@ async function direct() {
     busy.value = false;
   }
 }
-async function printWindow() {
+async function output(asPdf) {
   busy.value = true;
   error.value = '';
   try {
     const groups = await props.groups();
-    if (groups.length) printLabels(groups, { title: props.title || props.label });
-  } catch {
-    error.value = t('common.genericError');
+    if (!groups.length) return;
+    if (!asPdf) return printLabels(groups, { title: props.title || props.label });
+    const { labelPdf } = await import('@/utils/labelPdf');
+    const pdf = await labelPdf(groups);
+    pdf?.save('CaissePro-labels.pdf');
+  } catch (e) {
+    error.value = ['barcode-too-wide', 'no-room'].includes(e.message) ? errorText(e.message) : t('common.genericError');
   } finally {
     busy.value = false;
   }
@@ -57,15 +61,16 @@ async function printWindow() {
 <template>
   <div class="flex flex-col items-end gap-1">
     <div class="flex flex-wrap justify-end gap-2">
+      <button type="button" class="btn-secondary" :disabled="disabled || busy" data-testid="label-pdf" @click="output(true)">PDF</button>
       <template v-if="target && !directBlocked">
-        <button type="button" class="btn-secondary" :disabled="disabled || busy" @click="printWindow">{{ t('printers.window') }}</button>
+        <button v-if="canPrint" type="button" class="btn-secondary" :disabled="disabled || busy" @click="output(false)">{{ t('printers.window') }}</button>
         <button type="button" class="btn-primary" :disabled="disabled || busy" :title="target.name" data-testid="print-direct" @click="direct">
           <span v-if="busy" class="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
           <PrinterIcon v-else class="h-5 w-5" />
           {{ busy && connectionOf(target.id)?.status === 'connecting' ? t('printers.connecting') : label }}
         </button>
       </template>
-      <button v-else type="button" class="btn-primary" :disabled="disabled || busy" data-testid="print-window" @click="printWindow"><PrinterIcon class="h-5 w-5" /> {{ label }}</button>
+      <button v-else-if="canPrint" type="button" class="btn-primary" :disabled="disabled || busy" data-testid="print-window" @click="output(false)"><PrinterIcon class="h-5 w-5" /> {{ label }}</button>
     </div>
     <p v-if="target && !directBlocked && !error" class="text-xs text-gray-500">{{ t('printers.printsOn', { name: target.name }) }}</p>
     <p v-if="uncalibrated && !directBlocked" class="max-w-xs text-end text-xs text-warning-800" data-testid="uncalibrated">

@@ -34,6 +34,7 @@ export function usePrinters() {
     manager: m,
     state: m.state,
     support,
+    canPrint: typeof window !== 'undefined' && typeof window.print === 'function',
     target,
     targetProfile: computed(() => (target.value ? profileOf(target.value.profileId) : null)),
     connectionOf: (id) => m.state.connections[id] || null,

@@ -1,7 +1,9 @@
 export default {
   printers: {
     title: "Imprimantes d’étiquettes",
-    subtitle: "Les imprimantes de cet ordinateur pour les étiquettes de produits et de téléphones. Chaque ordinateur a les siennes.",
+    subtitle: "Choisissez le modèle et les dimensions, puis ouvrez un produit ou un téléphone pour prévisualiser et imprimer les exemplaires.",
+    airPrint: "Sur iPhone ou iPad, sélectionnez une imprimante AirPrint du même réseau dans la fenêtre d’impression.",
+    paperHint: "Pour conserver les dimensions, téléchargez le PDF. Choisissez le même format de papier et imprimez à 100 % sans ajustement.",
     add: "Ajouter une imprimante",
     edit: "Modifier l’imprimante",
     remove: "Retirer l’imprimante",

@@ -14,7 +14,7 @@ import PrintJobCard from '@/components/printing/PrintJobCard.vue';
 /** Label printers of this computer: add, connect, test, choose the one labels go to. Kept in this browser only. */
 const { t } = useI18n();
 const auth = useAuthStore();
-const { manager, state, support, errorText, connectionOf } = usePrinters();
+const { manager, state, support, canPrint, errorText, connectionOf } = usePrinters();
 const canEdit = computed(() => can(auth.currentUser, 'settings', 'edit'));
 
 const errors = ref({});
@@ -73,7 +73,17 @@ const finished = computed(() => state.jobs.some((j) => !['waiting', 'preparing',
       <button v-if="canEdit && support === 'ok'" type="button" class="btn-primary shrink-0 self-start whitespace-nowrap" @click="openForm(null)"><PlusIcon class="h-5 w-5" /> {{ t('printers.add') }}</button>
     </div>
 
-    <p v-if="support !== 'ok'" class="rounded-lg border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" role="alert">{{ errorText(support) }} {{ t('printers.fallback') }}</p>
+    <section class="card space-y-3 p-4 sm:p-5" data-testid="system-print">
+      <h2 class="font-semibold">{{ canPrint ? t('printers.window') + ' · PDF' : 'PDF' }}</h2>
+      <p v-if="canPrint" class="text-sm">{{ t('printers.airPrint') }}</p>
+      <p class="text-sm text-gray-600">{{ t('printers.paperHint') }}</p>
+      <div class="flex flex-wrap gap-2">
+        <RouterLink class="btn-primary" :to="{ name: 'label-templates' }">{{ t('labelTemplates.title') }}</RouterLink>
+        <RouterLink v-if="can(auth.currentUser, 'products')" class="btn-secondary" :to="{ name: 'products' }">{{ t('products.title') }}</RouterLink>
+        <RouterLink v-if="can(auth.currentUser, 'phones')" class="btn-secondary" :to="{ name: 'sold-units' }">{{ t('soldUnits.title') }}</RouterLink>
+      </div>
+      <p v-if="support !== 'ok'" class="text-sm text-gray-500">{{ errorText(support) }}</p>
+    </section>
 
     <div v-if="!state.printers.length && support === 'ok'" class="card p-10 text-center">
       <PrinterIcon class="mx-auto h-10 w-10 text-gray-300" />
@@ -113,7 +123,7 @@ const finished = computed(() => state.jobs.some((j) => !['waiting', 'preparing',
       <div class="flex flex-wrap items-center gap-2">
         <button v-if="connectionOf(p.id)?.status === 'connected'" type="button" class="btn-secondary" :disabled="!!busy[p.id]" @click="disconnect(p)">{{ t('printers.disconnect') }}</button>
         <button v-else type="button" class="btn-primary" :disabled="!!busy[p.id] || support !== 'ok'" @click="connect(p)">{{ busy[p.id] ? t('printers.connecting') : p.deviceName ? t('printers.reconnect') : t('printers.connect') }}</button>
-        <button v-if="canEdit" type="button" class="btn-secondary" :aria-expanded="calibrating === p.id" @click="toggle(p)"><AdjustmentsHorizontalIcon class="h-5 w-5" /> {{ t('printers.calibration.open') }}</button>
+        <button v-if="canEdit && support === 'ok'" type="button" class="btn-secondary" :aria-expanded="calibrating === p.id" @click="toggle(p)"><AdjustmentsHorizontalIcon class="h-5 w-5" /> {{ t('printers.calibration.open') }}</button>
       </div>
       <p v-if="!Object.keys(p.calibrations).length && calibrating !== p.id" class="text-xs text-warning-700">{{ t('printers.calibration.never') }}</p>
       <div v-if="errors[p.id]" class="rounded-lg border border-danger-200 bg-danger-50 p-3 text-sm text-danger-700" role="alert">
