@@ -31,4 +31,25 @@ export const expensesApi = {
     const { data } = await http.post('/uploads/files', { dataUrl });
     return data.data.url;
   },
+  /** CP-31: receipts are not public; they are fetched signed in. */
+  async receiptBlob(url) {
+    const { data } = await http.get('/expenses/receipt-file', { params: { url }, responseType: 'blob' });
+    return data;
+  },
+  /**
+   * Opens a receipt in a new tab. The tab opens at once (a tab opened after waiting for the network is blocked as a
+   * popup), then shows the file once it has arrived.
+   */
+  async openReceipt(url) {
+    const tab = window.open('', '_blank');
+    try {
+      const href = URL.createObjectURL(await expensesApi.receiptBlob(url));
+      if (tab) tab.location.href = href;
+      else window.location.assign(href);
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    } catch (e) {
+      tab?.close();
+      throw e;
+    }
+  },
 };

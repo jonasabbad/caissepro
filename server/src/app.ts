@@ -8,9 +8,31 @@ import { ZodError } from 'zod';
 import { HttpError } from './lib/errors.js';
 import { Prisma } from './lib/prisma.js';
 import { routes } from './routes/index.js';
-import { UPLOAD_DIR } from './lib/uploads.js';
+import { UPLOAD_DIR, isPrivateUpload } from './lib/uploads.js';
 import { hideMoney } from './lib/moneyVisibility.js';
 import { mkdirSync } from 'node:fs';
+
+/**
+ * H-07: the page may load scripts, styles and data only from its own address. Styles allow inline attributes (Vue
+ * and charts set them); images also from https (external product photos), data: and blob: (labels, receipts, PDFs);
+ * QZ Tray, the local print bridge, is reached on localhost (its script now ships with the app, CP-33).
+ */
+export const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  // QZ Tray tries localhost and localhost.qz.io on ports 8181-8485 (secure and plain).
+  "connect-src 'self' wss://localhost:* ws://localhost:* wss://localhost.qz.io:* ws://localhost.qz.io:*",
+  "worker-src 'self' blob:",
+  "frame-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+  'report-uri /api/v1/csp-report',
+].join('; ');
 
 /** H-08: the browser address `origin` may call the API served at `host`. */
 export function allowedOrigin(origin: string, host: string | string[] | undefined, env = process.env) {
@@ -69,6 +91,8 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'SAMEORIGIN');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    // H-07: report-only first; browsers report what the policy would block to /api/v1/csp-report (server log).
+    reply.header('Content-Security-Policy-Report-Only', CSP);
   });
 
   app.setErrorHandler((err, _req, reply) => {
@@ -113,14 +137,22 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
   await app.register(routes, { prefix: '/api/v1' });
 
   // Uploaded product images. File names are random UUIDs, so they can be cached forever.
+  // CP-31: receipts are refused here (they open signed in); anything but /uploads/<business>/<file> too.
   mkdirSync(UPLOAD_DIR, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: UPLOAD_DIR,
-    prefix: '/uploads/',
-    decorateReply: false,
-    index: false,
-    maxAge: '365d',
-    immutable: true,
+  await app.register(async (scope) => {
+    scope.addHook('onRequest', async (req, reply) => {
+      if (await isPrivateUpload(req.url)) return reply.status(404).send({ success: false, message: 'Not found', error: 'Not Found', statusCode: 404 });
+    });
+    await scope.register(fastifyStatic, {
+      root: UPLOAD_DIR,
+      prefix: '/uploads/',
+      decorateReply: false,
+      index: false,
+      list: false,
+      dotfiles: 'deny',
+      maxAge: '365d',
+      immutable: true,
+    });
   });
 
   // Serve the built SPA in production (web/dist), with history-API fallback.

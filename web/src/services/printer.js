@@ -2,6 +2,10 @@
 // QZ Tray must be installed on the till computer; when it is missing every call fails gracefully and
 // the app falls back to the browser print dialog.
 
+// CP-33: QZ Tray's script ships with the app (same version 2.2.4, from the qz-tray package) instead of a CDN, so a
+// third-party server can never change the code that drives the till's printers.
+import qzScriptUrl from 'qz-tray/qz-tray.js?url';
+
 const PRINTER_KEY = 'receipt_printer_name';
 let qzPromise = null;
 
@@ -10,7 +14,7 @@ function loadQz() {
   if (!qzPromise) {
     qzPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/qz-tray@2.2.4/qz-tray.js';
+      s.src = qzScriptUrl;
       s.onload = () => resolve(window.qz);
       s.onerror = () => reject(new Error('QZ Tray script unavailable'));
       document.head.appendChild(s);

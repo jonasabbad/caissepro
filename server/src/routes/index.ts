@@ -38,6 +38,31 @@ import sellerRoutes from './sellers.js';
 /** Every API module, mounted under /api/v1. Each module registers its own auth hook. */
 export async function routes(app: FastifyInstance) {
   app.get('/health', async () => ({ success: true, data: { status: 'ok' } }));
+  // H-07: what the report-only policy would have blocked, written to the server log (at most 60 a minute).
+  await app.register(async (r) => {
+    for (const type of ['application/csp-report', 'application/reports+json'])
+      r.addContentTypeParser(type, { parseAs: 'string', bodyLimit: 16 * 1024 }, (_req, body, done) => {
+        try {
+          done(null, JSON.parse(String(body)));
+        } catch {
+          done(null, {});
+        }
+      });
+    let windowStart = 0;
+    let count = 0;
+    r.post('/csp-report', { bodyLimit: 16 * 1024 }, async (req, reply) => {
+      const now = Date.now();
+      if (now - windowStart > 60_000) (windowStart = now), (count = 0);
+      if (++count <= 60) {
+        const b: any = req.body ?? {};
+        const rep = b['csp-report'] ?? (Array.isArray(b) ? b[0]?.body : b.body) ?? {};
+        const pick = (k: string, k2: string) => String(rep[k] ?? rep[k2] ?? '').slice(0, 200);
+        req.log.warn({ csp: { directive: pick('violated-directive', 'effectiveDirective'), blocked: pick('blocked-uri', 'blockedURL'), page: pick('document-uri', 'documentURL') } }, 'CSP report');
+        console.warn(`[csp] ${pick('violated-directive', 'effectiveDirective')} blocked ${pick('blocked-uri', 'blockedURL')} on ${pick('document-uri', 'documentURL')}`);
+      }
+      return reply.status(204).send();
+    });
+  });
   await app.register(authRoutes);
   await app.register(referenceRoutes);
   await app.register(storesRoutes);

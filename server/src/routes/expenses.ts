@@ -9,7 +9,8 @@ import { pageMeta, pageParams, qStr } from '../lib/pagination.js';
 import { lockDrawer, moveCaisse } from '../lib/caisse.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { EXPENSE_CATEGORIES, EXPENSE_METHODS } from '../lib/expenses.js';
-import { isOwnUpload, removeUpload } from '../lib/uploads.js';
+import { isOwnUpload, receiptFile, removeUpload } from '../lib/uploads.js';
+import { readFile } from 'node:fs/promises';
 
 const expenseSchema = z.object({
   title: z.string().trim().min(1, 'La description est obligatoire').max(200),
@@ -76,6 +77,17 @@ export default async function expenseRoutes(app: FastifyInstance) {
     const u = new Map(users.map((x) => [x.id, x]));
     return serialize({ ...e, creator: e.createdBy ? (u.get(e.createdBy) ?? null) : null, editor: e.updatedBy ? (u.get(e.updatedBy) ?? null) : null });
   };
+
+  /** CP-31: a receipt of this business, for an account that may see expenses (never cached, never public). */
+  app.get('/expenses/receipt-file', async (req: Req<unknown, Record<string, string>>, reply) => {
+    managersOnly(req);
+    const file = receiptFile(req.auth.tenantId, qStr(req.query.url) ?? '');
+    const body = file && (await readFile(file).catch(() => null));
+    if (!body) throw notFound('Receipt');
+    const ext = file.split('.').pop()!.toLowerCase();
+    const type = ({ pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as Record<string, string>)[ext];
+    return reply.header('content-type', type).header('cache-control', 'private, no-store').header('content-disposition', 'inline').send(body);
+  });
 
   app.get('/expenses/categories', async () => ok({ categories: EXPENSE_CATEGORIES, paymentMethods: EXPENSE_METHODS }));
 

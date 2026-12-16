@@ -14,9 +14,9 @@ const newRepair = async (t: T, body: Record<string, unknown> = {}) => {
 };
 async function sellerOf(t: T) {
   const email = `s-${randomUUID().slice(0, 8)}@test.local`;
-  await t.api.post('/sellers', { firstName: 'Vend', account: { email, password: 'motdepasse1' } });
+  await t.api.post('/sellers', { firstName: 'Vend', account: { email, password: 'Vendeur-Pass-01' } });
   const app = await getApp();
-  const r = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { email, password: 'motdepasse1' } });
+  const r = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { email, password: 'Vendeur-Pass-01' } });
   return client(app, r.json().data.tokens.accessToken);
 }
 

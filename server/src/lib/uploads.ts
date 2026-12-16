@@ -108,3 +108,27 @@ export async function listUnusedUploads(tenantId: string): Promise<{ url: string
   }
   return out;
 }
+
+/**
+ * CP-31: expense receipts are private. A PDF (only receipts are PDFs) or a file an expense points to is not served
+ * at its public /uploads/ address; the business opens it signed in (GET /api/v1/expenses/receipt-file).
+ * Product and device photos stay public: the till shows them as plain images.
+ */
+export async function isPrivateUpload(rawUrl: string) {
+  let p: string;
+  try {
+    p = path.posix.normalize(decodeURIComponent(rawUrl.split('?')[0]));
+  } catch {
+    return true;
+  }
+  const m = /^\/uploads\/([^/]+)\/([^/]+)$/.exec(p);
+  if (!m) return true; // only <business>/<file> is ever served
+  if (/\.pdf$/i.test(m[2])) return true;
+  return !!(await prisma.expense.findFirst({ where: { tenantId: m[1], receiptUrl: `${UPLOAD_PREFIX}${m[1]}/${m[2]}` }, select: { id: true } }));
+}
+
+/** The file of a receipt URL of this business, or null. */
+export function receiptFile(tenantId: string, url: string) {
+  if (!isOwnUpload(tenantId, url, ['webp', 'jpg', 'png', 'pdf'])) return null;
+  return path.join(UPLOAD_DIR, tenantId, path.basename(url));
+}

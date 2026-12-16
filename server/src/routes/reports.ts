@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { csvCell } from '../lib/csv.js';
 import { prisma } from '../lib/prisma.js';
 import { badRequest } from '../lib/errors.js';
 import { num, r2, serialize } from '../lib/serialize.js';
@@ -499,10 +500,6 @@ async function expensesReport(tenantId: string, p: Period, q: Record<string, str
 const BUILDERS = { sales: salesReport, inventory: inventoryReport, customers: customersReport, suppliers: suppliersReport, repairs: repairsReport, expenses: expensesReport } as const;
 type ReportType = keyof typeof BUILDERS;
 
-const csvCell = (v: unknown) => {
-  const s = v == null ? '' : String(v);
-  return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 
 export default async function reportRoutes(app: FastifyInstance) {
   authed(app);
@@ -587,6 +584,6 @@ export default async function reportRoutes(app: FastifyInstance) {
     reply
       .header('content-type', 'text/csv; charset=utf-8')
       .header('content-disposition', `attachment; filename="rapport-${type}-${p.fromStr}-${p.toStr}.csv"`);
-    return '﻿' + rows.map((row) => row.map(csvCell).join(';')).join('\n');
+    return '﻿' + rows.map((row) => row.map((c) => csvCell(c)).join(';')).join('\n');
   });
 }

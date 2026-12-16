@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { csvCell } from '../lib/csv.js';
 import { z } from 'zod';
 import { prisma, Prisma, transactionWithRetry } from '../lib/prisma.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
@@ -140,7 +141,7 @@ export default async function transactionRoutes(app: FastifyInstance) {
     const customers = new Map(
       (await prisma.customer.findMany({ where: { id: { in: rows.map((r) => r.customerId).filter(Boolean) as string[] } } })).map((x) => [x.id, x]),
     );
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = (v: unknown) => csvCell(v, true); // CP-29: no formulas from customer or product names
     // The profit column only for accounts allowed to see it.
     const money = seesMoney(req);
     const header = ['Numéro', 'Date', 'Type', 'Statut', 'Client', 'Articles', 'Sous-total', 'TVA', 'Remise', 'Total', 'Payé', 'Reste', ...(money ? ['Profit'] : []), 'Paiement'];

@@ -208,7 +208,7 @@ onMounted(() => {
             <div v-if="viewing.notes" class="py-2"><dt class="text-gray-500">{{ t('expenses.fields.notes') }}</dt><dd class="mt-1 whitespace-pre-line">{{ viewing.notes }}</dd></div>
             <div v-if="viewing.receiptUrl" class="flex justify-between gap-4 py-2">
               <dt class="text-gray-500">{{ t('expenses.fields.receipt') }}</dt>
-              <dd><a :href="viewing.receiptUrl" target="_blank" rel="noopener" class="text-primary-600 underline">{{ viewing.receiptName || t('expenses.fields.receiptView') }}</a></dd>
+              <dd><a :href="viewing.receiptUrl" class="text-primary-600 underline" @click.prevent="expensesApi.openReceipt(viewing.receiptUrl)">{{ viewing.receiptName || t('expenses.fields.receiptView') }}</a></dd>
             </div>
           </dl>
           <div class="modal-footer">

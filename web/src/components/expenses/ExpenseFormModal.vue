@@ -201,7 +201,7 @@ async function submit(confirmDuplicate = false) {
                 <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" class="hidden" :disabled="uploading" @change="onReceipt" />
               </label>
               <template v-if="form.receiptUrl">
-                <a :href="form.receiptUrl" target="_blank" rel="noopener" class="truncate text-sm text-primary-600 underline">{{ form.receiptName || t('expenses.fields.receiptView') }}</a>
+                <a :href="form.receiptUrl" class="truncate text-sm text-primary-600 underline" @click.prevent="expensesApi.openReceipt(form.receiptUrl)">{{ form.receiptName || t('expenses.fields.receiptView') }}</a>
                 <button type="button" class="text-sm text-danger-600 hover:underline" @click="form.receiptUrl = ''; form.receiptName = ''">{{ t('expenses.fields.receiptRemove') }}</button>
               </template>
             </div>
