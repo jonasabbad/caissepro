@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },
     build: {
+      // Same browsers as before Vite 7 (its default moved to Safari 16 / Chrome 107): shop tablets and older iPhones
+      // on Safari 14-15 keep working.
+      target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
       rollupOptions: {
         output: {
           // The framework and the icons are shared by every screen: two files cached for a long time, instead of
