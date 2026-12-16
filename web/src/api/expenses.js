@@ -45,7 +45,13 @@ export const expensesApi = {
     try {
       const href = URL.createObjectURL(await expensesApi.receiptBlob(url));
       if (tab) tab.location.href = href;
-      else window.location.assign(href);
+      else {
+        // New tabs blocked: download it instead, without leaving the page (an open form keeps what was typed).
+        const a = Object.assign(document.createElement('a'), { href, download: url.split('/').pop() || 'recu' });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
       setTimeout(() => URL.revokeObjectURL(href), 60_000);
     } catch (e) {
       tab?.close();
