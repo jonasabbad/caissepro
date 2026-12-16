@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterView, useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import InstallAppBanner from '@/pwa/InstallAppBanner.vue';
 
 const { locale, t } = useI18n();
 const route = useRoute();
@@ -40,5 +41,6 @@ onUnmounted(() => window.removeEventListener('sw-update-available', onUpdate));
       </div>
     </Transition>
     <RouterView />
+    <InstallAppBanner />
   </div>
 </template>

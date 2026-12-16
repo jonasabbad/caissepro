@@ -2,9 +2,16 @@
 <html lang="fr" dir="ltr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#262626" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Installable app (Add to Home Screen / Install): the CaissePro Scanner page swaps these for its own. -->
+    <link rel="manifest" href="/manifest.webmanifest" data-main-app />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" data-main-app />
+    <meta name="apple-mobile-web-app-capable" content="yes" data-main-app />
+    <meta name="mobile-web-app-capable" content="yes" data-main-app />
+    <meta name="apple-mobile-web-app-title" content="CaissePro" data-main-app />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" data-main-app />
     <title>CaissePro</title>
   </head>
   <body>

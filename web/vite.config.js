@@ -13,7 +13,12 @@ export default defineConfig(({ mode }) => {
   const phone = mode === 'phone';
   const cert = process.env.SSL_CERT_FILE && process.env.SSL_KEY_FILE ? { cert: readFileSync(process.env.SSL_CERT_FILE), key: readFileSync(process.env.SSL_KEY_FILE) } : null;
   return {
-    plugins: [vue(), ...(phone && !cert ? [basicSsl({ name: 'caissepro-local' })] : [])],
+    plugins: [
+      vue(),
+      ...(phone && !cert ? [basicSsl({ name: 'caissepro-local' })] : []),
+      // Development only: a local test certificate (public/*.crt, never committed) is offered for install on a phone.
+      { name: 'dev-cert-type', apply: 'serve', configureServer: (s) => void s.middlewares.use((req, res, next) => (req.url?.split('?')[0].endsWith('.crt') && res.setHeader('Content-Type', 'application/x-x509-ca-cert'), next())) },
+    ],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },

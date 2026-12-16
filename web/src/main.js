@@ -11,10 +11,14 @@ import App from './App.vue';
 import { router } from './router';
 import { i18n, initialLocale, ltr } from './i18n';
 import { queryClient } from './queryClient';
-import { captureInstallPrompt } from './composables/useScannerApp';
+import { captureInstallPrompt } from './pwa/install';
 
-// CaissePro Scanner: keep the browser's install prompt for the scanner page (it can fire before that page loads).
+// Keep the browser's install prompt (it can fire before any screen is shown): CaissePro, or CaissePro Scanner.
 captureInstallPrompt();
+// The app's service worker (public/sw.js): needed to install CaissePro as an app; it caches nothing of the app.
+if ('serviceWorker' in navigator && window.isSecureContext && !location.pathname.startsWith('/scanner')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined));
+}
 
 const app = createApp(App);
 app.use(createPinia());

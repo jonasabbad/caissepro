@@ -1,27 +1,18 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { promptFor, promptInstall } from '@/pwa/install';
 
 /**
  * CaissePro Scanner as an installable app (PWA). While the scanner page is open it links the scanner manifest and
  * the iPhone home-screen tags, registers the scanner service worker (scope /scanner only), and offers to install:
  * Android / desktop Chrome through the browser's install prompt, iPhone through Share → Add to Home Screen.
- * The rest of CaissePro keeps no manifest, so installing from another page does not make a scanner app.
+ * The rest of CaissePro links its own manifest (CaissePro); on this page it steps aside, and the browser's prompt is
+ * only used when it was offered for the scanner manifest (src/pwa/install.js).
  */
 const DISMISS_KEY = 'caissepro_scanner_install_dismissed';
 
-// The browser fires this once, possibly before the scanner page is loaded (see main.js).
-let deferredPrompt = null;
-const canInstall = ref(false);
-export function captureInstallPrompt() {
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    canInstall.value = !dismissed() && !standalone();
-  });
-  window.addEventListener('appinstalled', () => {
-    deferredPrompt = null;
-    canInstall.value = false;
-  });
-}
+const MANIFEST = '/scanner.webmanifest';
+const hidden = ref(false);
+const canInstall = computed(() => !!promptFor(MANIFEST) && !hidden.value && !dismissed() && !standalone());
 
 const standalone = () => window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
 const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -47,7 +38,11 @@ export function useScannerApp() {
   let added = [];
   let themeBefore = null;
 
+  let mainTags = [];
   function attach() {
+    // The main app's install tags step aside: a page has one manifest, and the Scanner installs as its own app.
+    mainTags = [...document.head.querySelectorAll('[data-main-app]')];
+    mainTags.forEach((el) => el.remove());
     added = HEAD.map(([tag, attrs]) => {
       const el = document.createElement(tag);
       Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
@@ -59,22 +54,21 @@ export function useScannerApp() {
     if (theme) (themeBefore = theme.content), (theme.content = '#2554eb');
     document.title = 'CaissePro Scanner';
     navigator.serviceWorker?.register('/scanner-sw.js', { scope: '/scanner' }).catch(() => undefined);
-    canInstall.value = !!deferredPrompt && !dismissed() && !standalone();
+    hidden.value = false;
     iosHint.value = isIos() && !standalone() && !dismissed();
   }
   function detach() {
     added.forEach((el) => el.remove());
     added = [];
+    mainTags.forEach((el) => document.head.appendChild(el));
+    mainTags = [];
     const theme = document.querySelector('meta[name="theme-color"]');
     if (theme && themeBefore) theme.content = themeBefore;
   }
   async function install() {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice.catch(() => null);
-    deferredPrompt = null;
-    canInstall.value = false;
-    return choice?.outcome;
+    const outcome = await promptInstall(MANIFEST);
+    hidden.value = true;
+    return outcome;
   }
   function dismiss() {
     try {
@@ -82,7 +76,7 @@ export function useScannerApp() {
     } catch {
       /* shown again next time */
     }
-    canInstall.value = false;
+    hidden.value = true;
     iosHint.value = false;
   }
   return { canInstall, iosHint, attach, detach, install, dismiss };

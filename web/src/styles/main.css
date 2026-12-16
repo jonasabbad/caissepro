@@ -140,12 +140,6 @@
     @apply w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm transition-colors duration-200
       placeholder:text-gray-400 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500;
   }
-  /* iPhone / iPad: Safari zooms the page in on a focused field smaller than 16px, and leaves it zoomed. */
-  @supports (-webkit-touch-callout: none) {
-    .input {
-      font-size: 1rem;
-    }
-  }
   .input-error {
     @apply border-red-500 focus:border-red-500 focus:ring-red-500;
   }
@@ -274,5 +268,58 @@
 @media print {
   body {
     background: #fff !important;
+  }
+}
+
+/*
+ * iPhone and iPad safe areas (viewport-fit=cover in index.html): the installed app reaches the screen edges, so the
+ * bars and the content keep clear of the status bar, the notch and the home bar. env() is 0 everywhere else.
+ */
+@layer utilities {
+  .safe-top {
+    padding-top: env(safe-area-inset-top);
+  }
+  @media screen and (max-width: 1023.98px) {
+    .safe-bottom {
+      padding-bottom: max(1rem, calc(env(safe-area-inset-bottom) + 0.5rem));
+    }
+  }
+}
+@layer base {
+  body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+@media print {
+  body {
+    padding: 0;
+  }
+}
+
+/*
+ * Phones and tablets (touch screen, no mouse): every field is typed in at 16px at least. Safari on iPhone / iPad
+ * zooms the whole page in when a field under 16px is focused, and the installed app (no address bar) stays zoomed:
+ * logo and forms then run off the screen. Many screens set their fields to text-sm / text-xs, hence a global rule
+ * that wins over those utilities. Computers keep their sizes. Pinch-zoom stays allowed (see index.html).
+ */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
+/* The visible screen height on phones (100vh is taller than the screen on iPhone while the browser bars show). */
+@supports (min-height: 100dvh) {
+  @media screen {
+    .min-h-screen {
+      min-height: 100dvh;
+    }
+    .modal-content {
+      max-height: 90dvh;
+    }
   }
 }

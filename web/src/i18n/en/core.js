@@ -205,6 +205,26 @@ export default {
     showShortcuts: 'Show shortcuts',
     closeModals: 'Close windows',
   },
-  pwa: { updateAvailable: 'New version available', refresh: 'Refresh' },
+  pwa: {
+    updateAvailable: 'New version available',
+    refresh: 'Refresh',
+    install: {
+      title: 'Install CaissePro',
+      pitch: 'Open CaissePro from your home screen, full screen.',
+      button: 'Install',
+      later: 'Later',
+      gotIt: 'Got it',
+      ios: {
+        intro: 'Add CaissePro to your home screen in 3 steps.',
+        share: {
+          safari: 'Tap the Share button (a square with an arrow) in the browser bar.',
+          chrome: 'Tap the Share button next to the address (or ⋯ then Share).',
+        },
+        add: 'Scroll down and tap “Add to Home Screen”.',
+        confirm: 'Tap “Add”: the CaissePro icon appears on your home screen.',
+        note: 'Then open CaissePro from its icon: it runs full screen, without the address bar.',
+      },
+    },
+  },
   roles: { admin: 'Manager', manager: 'Manager', cashier: 'Cashier', super_admin: 'Super Admin', viewer: 'Viewer' },
 };

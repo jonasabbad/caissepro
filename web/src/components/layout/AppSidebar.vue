@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { ArrowRightOnRectangleIcon, ChevronDoubleLeftIcon, ChevronDoubleRightIcon, Cog6ToothIcon, XMarkIcon } from '@heroicons/vue/24/outline';
+import { ArrowDownTrayIcon, ArrowRightOnRectangleIcon, ChevronDoubleLeftIcon, ChevronDoubleRightIcon, Cog6ToothIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { useAuthStore } from '@/stores/auth';
 import { useSidebar } from '@/composables/useSidebar';
 import { LOCALES, LOCALE_NAMES } from '@/i18n';
+import { useInstallApp } from '@/pwa/useInstallApp';
 
 /**
  * Application sidebar: brand, grouped navigation, settings / language / account. It only displays what the layout
@@ -23,6 +24,8 @@ const emit = defineEmits(['close', 'logout']);
 const { t, locale } = useI18n();
 const auth = useAuthStore();
 const { collapsed, toggle } = useSidebar();
+// Phones and tablets in a browser tab: installing CaissePro stays reachable after its banner is put away.
+const installApp = useInstallApp();
 
 // The rail exists on computers only; the phone / tablet drawer is always full width.
 const desktopQuery = typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)') : null;
@@ -74,7 +77,7 @@ const hideTip = () => (tip.value = null);
     :class="[
       'app-sidebar print:hidden',
       rail && 'is-rail',
-      open ? 'translate-x-0' : '-translate-x-full rtl:translate-x-full lg:translate-x-0 rtl:lg:translate-x-0',
+      open ? 'translate-x-0' : 'is-closed -translate-x-full rtl:translate-x-full lg:translate-x-0 rtl:lg:translate-x-0',
     ]"
     :aria-label="t('nav.mainMenu')"
   >
@@ -137,6 +140,11 @@ const hideTip = () => (tip.value = null);
         <Cog6ToothIcon class="sidebar-item-icon" aria-hidden="true" />
         <span v-if="!rail">{{ t('nav.settings') }}</span>
       </RouterLink>
+
+      <button v-if="installApp.available.value && !rail" type="button" class="sidebar-item mb-2 w-full" data-testid="install-menu" @click="(installApp.install(), emit('close'))">
+        <ArrowDownTrayIcon class="sidebar-item-icon" aria-hidden="true" />
+        <span>{{ t('pwa.install.title') }}</span>
+      </button>
 
       <div :class="['flex gap-1 rounded-lg bg-white/[0.04] p-1', rail && 'flex-col']" role="group" :aria-label="t('nav.language')">
         <button
@@ -213,9 +221,23 @@ const hideTip = () => (tip.value = null);
     rgb(var(--c-ink));
   border-inline-end: 1px solid rgb(255 255 255 / 0.06);
   color: #fff;
+  /* Installed on an iPhone: clear of the status bar, the notch and the home bar. */
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-inline-start: env(safe-area-inset-left);
   transition:
     transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
     width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* Phones / tablets: the closed drawer is hidden once it has slid away (off-screen, it must not widen the page on an
+   iPhone, nor take keyboard focus). */
+@media (max-width: 1023.98px) {
+  .app-sidebar.is-closed {
+    visibility: hidden;
+    transition:
+      transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+      visibility 0s linear 0.3s;
+  }
 }
 /* Computers: docked at the page's offset (256 px, or the 72 px rail); the phone / tablet drawer is 280 px. */
 @media (min-width: 1024px) {

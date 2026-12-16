@@ -205,6 +205,26 @@ export default {
     showShortcuts: 'Afficher les raccourcis',
     closeModals: 'Fermer les fenêtres',
   },
-  pwa: { updateAvailable: 'Nouvelle version disponible', refresh: 'Actualiser' },
+  pwa: {
+    updateAvailable: 'Nouvelle version disponible',
+    refresh: 'Actualiser',
+    install: {
+      title: 'Installer CaissePro',
+      pitch: 'Ouvrez CaissePro depuis votre écran d’accueil, en plein écran.',
+      button: 'Installer',
+      later: 'Plus tard',
+      gotIt: 'J’ai compris',
+      ios: {
+        intro: 'Ajoutez CaissePro à l’écran d’accueil en 3 étapes.',
+        share: {
+          safari: 'Touchez le bouton Partager (carré avec une flèche) dans la barre du navigateur.',
+          chrome: 'Touchez le bouton Partager à côté de l’adresse (ou ⋯ puis Partager).',
+        },
+        add: 'Faites défiler et touchez « Sur l’écran d’accueil ».',
+        confirm: 'Touchez « Ajouter » : l’icône CaissePro apparaît sur l’écran d’accueil.',
+        note: 'Ouvrez ensuite CaissePro depuis son icône : l’application s’affiche en plein écran, sans barre d’adresse.',
+      },
+    },
+  },
   roles: { admin: 'Manager', manager: 'Manager', cashier: 'Caissier', super_admin: 'Super Admin', viewer: 'Lecteur' },
 };

@@ -192,7 +192,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
 
     <div :class="['print:ps-0 transition-[padding] duration-200', !isCashierOnly && (sidebarCollapsed ? 'lg:ps-[4.5rem]' : 'lg:ps-64')]">
       <!-- Cashier-only header -->
-      <header v-if="isCashierOnly" class="sticky top-0 z-30 bg-white shadow-sm print:hidden">
+      <header v-if="isCashierOnly" class="safe-top sticky top-0 z-30 bg-white shadow-sm print:hidden">
         <div class="flex h-16 items-center justify-between px-4 lg:px-8">
           <div class="text-sm font-medium text-gray-900">{{ auth.currentUser?.firstName }} {{ auth.currentUser?.lastName }}</div>
           <div class="flex items-center gap-2">
@@ -209,7 +209,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
       </header>
 
       <!-- Main header -->
-      <header v-else class="sticky top-0 z-30 bg-white shadow-sm print:hidden">
+      <header v-else class="safe-top sticky top-0 z-30 bg-white shadow-sm print:hidden">
         <div class="flex h-16 items-center justify-between px-4 lg:px-8">
           <button class="rounded-lg p-2 hover:bg-gray-100 lg:hidden" @click="sidebarOpen = !sidebarOpen">
             <XMarkIcon v-if="sidebarOpen" class="h-6 w-6" />
@@ -324,7 +324,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
         </div>
       </div>
 
-      <main v-else class="p-4 print:p-0 lg:p-8">
+      <main v-else class="safe-bottom p-4 print:p-0 lg:p-8">
         <Suspense>
           <RouterView />
           <template #fallback>
