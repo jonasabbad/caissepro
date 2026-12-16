@@ -7,7 +7,7 @@
     "dev": "tsx watch --env-file=.env src/index.ts",
     "build": "prisma generate && tsc -p tsconfig.json && node scripts/copy-data.mjs",
     "start": "node start.mjs",
-    "db:init": "prisma migrate deploy && tsx prisma/seed.ts",
+    "db:init": "prisma migrate deploy && tsx prisma/seed.ts --demo",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset",
     "test": "vitest run",

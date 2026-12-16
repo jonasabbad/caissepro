@@ -10,6 +10,7 @@ export default {
     openApp: "فتح التطبيق",
     rights: "جميع الحقوق محفوظة.",
   },
+  lockedAccounts: { title: "تم حظر تسجيل الدخول بعد محاولات كثيرة بكلمة مرور خاطئة", text: "{names}. يُرفع الحظر تلقائيًا بعد 15 دقيقة. إذا لم تكن أنت أو فريقك، غيّر كلمة المرور." },
   impersonation: {
     banner: "أنت متصل باسم {name}",
     stop: "العودة إلى حساب المشرف العام",
@@ -143,7 +144,7 @@ export default {
     required: "هذا الحقل إلزامي",
     invalidEmail: "بريد إلكتروني غير صالح",
     minLength: "{min} أحرف على الأقل",
-    passwordTooShort: "يجب أن تتكون كلمة المرور من 6 أحرف على الأقل",
+    passwordTooShort: "يجب أن تتكون كلمة المرور من 10 أحرف على الأقل",
     formValidation: "يحتوي النموذج على أخطاء",
     networkError: "مشكلة في الاتصال",
     serverError: "خطأ في الخادم",

@@ -47,7 +47,7 @@ export default {
     "changePassword": "Changer le mot de passe",
     "passwordMismatch": "Les mots de passe ne correspondent pas",
     "passwordChanged": "Mot de passe modifié avec succès",
-    "passwordTooShort": "Le mot de passe doit contenir au moins 6 caractères",
+    "passwordTooShort": "Le mot de passe doit contenir au moins 10 caractères",
     "passwordError": "Erreur lors du changement de mot de passe",
     "emailCannotChange": "L'adresse email ne peut pas être modifiée. Contactez le support si nécessaire.",
     "saved": "Paramètres enregistrés",

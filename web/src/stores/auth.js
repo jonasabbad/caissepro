@@ -183,9 +183,17 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** New tokens for this device (after changing your own password every other session ends: CP-13). */
+  function replaceTokens(next) {
+    if (!next?.accessToken) return;
+    tokens.value = next;
+    localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens.value));
+  }
+
   const getAccessToken = () => tokens.value?.accessToken;
 
   return {
+    replaceTokens,
     user,
     tokens,
     loading,

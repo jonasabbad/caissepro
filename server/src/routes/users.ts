@@ -5,12 +5,13 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { serialize } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { hashPassword, requireRoles, revokeUserTokens } from '../lib/auth.js';
+import { newPassword } from '../lib/passwordPolicy.js';
 import { tenantLimits, tenantUsage } from './subscriptions.js';
 
 const ROLES = ['admin', 'manager', 'cashier'] as const;
 const userSchema = z.object({
   email: z.string().trim().toLowerCase().email('Email invalide'),
-  password: z.string().min(6, 'Le mot de passe doit contenir au moins 6 caractères').optional(),
+  password: newPassword.optional(),
   firstName: z.string().trim().min(1, 'Le prénom est obligatoire'),
   lastName: z.string().trim().min(1, 'Le nom est obligatoire'),
   roles: z.array(z.enum(ROLES)).min(1).default(['cashier']),
@@ -83,7 +84,8 @@ export default async function userRoutes(app: FastifyInstance) {
       },
       select: publicUser,
     });
-    if (body.password || body.isActive === false) await revokeUserTokens(user.id);
+    // A new password, a new role or a disabled account: every open session ends (CP-13).
+    if (body.password || body.isActive === false || (body.roles && JSON.stringify(body.roles) !== existing.roles)) await revokeUserTokens(user.id);
     return ok({ user: serialize(user) });
   });
 

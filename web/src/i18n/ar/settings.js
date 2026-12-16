@@ -47,7 +47,7 @@ export default {
     changePassword: "تغيير كلمة المرور",
     passwordMismatch: "كلمات المرور غير متطابقة",
     passwordChanged: "تم تغيير كلمة المرور بنجاح",
-    passwordTooShort: "يجب أن تحتوي كلمة المرور على 6 أحرف على الأقل",
+    passwordTooShort: "يجب أن تتكون كلمة المرور من 10 أحرف على الأقل",
     passwordError: "خطأ أثناء تغيير كلمة المرور",
     emailCannotChange: "لا يمكن تغيير البريد الإلكتروني. اتصل بالدعم إذا لزم الأمر.",
     saved: "تم حفظ الإعدادات",

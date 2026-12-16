@@ -46,7 +46,7 @@ npm run setup                                    # applies the migrations and cr
 npm run dev                           # web on http://localhost:5173, API on http://localhost:3001
 ```
 
-`npm run setup` creates a development database with a demo account: `admin@caissepro.local` / `demo1234`. Use this account only on your own computer.
+`npm run setup` creates a development database with a demo account `admin@caissepro.local`. Its password is random and shown once in the terminal. The demo set-up refuses to run with `NODE_ENV=production`, and `npm run db:seed` alone adds reference data only (add `-- --demo` for the demo account). Use this account only on your own computer.
 
 ### Using a phone as a scanner on the local network
 

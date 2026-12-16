@@ -39,6 +39,11 @@ export class FailureLimiter {
     if (this.hits.size > 50_000) this.sweep();
   }
 
+  /** True when the key is refused right now. */
+  locked(key: string) {
+    return this.recent(key).length >= this.max;
+  }
+
   reset(key: string) {
     this.hits.delete(key);
   }

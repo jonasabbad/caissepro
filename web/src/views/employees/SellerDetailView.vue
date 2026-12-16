@@ -83,7 +83,7 @@ function open(kind) {
 async function submitDialog() {
   dError.value = '';
   if ((dialog.value === 'email' || dialog.value === 'account') && !/^\S+@\S+\.\S+$/.test(dEmail.value.trim())) return (dError.value = t('sellers.errors.email'));
-  if ((dialog.value === 'password' || dialog.value === 'account') && dPassword.value.length < 8) return (dError.value = t('sellers.errors.password'));
+  if ((dialog.value === 'password' || dialog.value === 'account') && dPassword.value.length < 10) return (dError.value = t('sellers.errors.password'));
   busy.value = true;
   try {
     if (dialog.value === 'email') await sellersApi.changeEmail(s.value.id, dEmail.value.trim());
@@ -331,7 +331,7 @@ const canEditProfile = computed(() => can(auth.currentUser, 'sellers', 'edit') &
           </div>
           <div v-if="dialog !== 'email'">
             <label for="dlg-pw" class="label">{{ t('sellers.password') }}</label>
-            <input id="dlg-pw" v-model="dPassword" type="text" class="input font-mono" autocomplete="new-password" minlength="8" />
+            <input id="dlg-pw" v-model="dPassword" type="text" class="input font-mono" autocomplete="new-password" minlength="10" />
             <button type="button" class="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary-600 hover:underline" @click="dPassword = generatePassword()">
               <KeyIcon class="h-3.5 w-3.5" /> {{ t('sellers.generate') }}
             </button>

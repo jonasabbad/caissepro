@@ -48,7 +48,7 @@ export default {
       "phone": "Numéro de téléphone invalide",
       "commission": "La commission doit être entre 0 et 100 %",
       "email": "Email invalide",
-      "password": "Le mot de passe doit contenir au moins 8 caractères"
+      "password": "Le mot de passe doit contenir au moins 10 caractères"
     },
     "toast": {
       "created": "Vendeur ajouté",

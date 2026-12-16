@@ -21,11 +21,11 @@ describe('sellers: individual accounts managed by the owner', () => {
     const bEmail = mail('sara');
 
     // Two sellers, each with their own account; the email is unique; passwords are hashed.
-    const a = await api.post('/sellers', { firstName: 'Amine', lastName: 'B', phone: '0611 22 33 44', account: { email: aEmail, password: 'motdepasse1', role: 'cashier' } });
+    const a = await api.post('/sellers', { firstName: 'Amine', lastName: 'B', phone: '0611 22 33 44', account: { email: aEmail, password: 'Vendeur-Pass-01', role: 'cashier' } });
     expect(a.status).toBe(201);
-    const b = await api.post('/sellers', { firstName: 'Sara', account: { email: bEmail, password: 'motdepasse2' } });
+    const b = await api.post('/sellers', { firstName: 'Sara', account: { email: bEmail, password: 'Vendeur-Pass-02' } });
     expect(b.status).toBe(201);
-    expect((await api.post('/sellers', { firstName: 'Copie', account: { email: aEmail.toUpperCase(), password: 'motdepasse3' } })).status).toBe(409);
+    expect((await api.post('/sellers', { firstName: 'Copie', account: { email: aEmail.toUpperCase(), password: 'Vendeur-Pass-03' } })).status).toBe(409);
     expect((await api.post('/sellers', { firstName: 'Court', account: { email: mail('x'), password: 'court' } })).status).toBe(400);
     expect((await api.post('/sellers', { firstName: 'Tel', phone: 'abc' })).status).toBe(400);
     const amine = a.body.data.seller;
@@ -38,7 +38,7 @@ describe('sellers: individual accounts managed by the owner', () => {
     const walid = (await api.post('/sellers', { firstName: 'Walid' })).body.data.seller;
     expect(walid.account).toBeNull();
     const wEmail = mail('walid');
-    expect((await api.post(`/sellers/${walid.id}/account`, { email: wEmail, password: 'motdepasse4' })).status).toBe(201);
+    expect((await api.post(`/sellers/${walid.id}/account`, { email: wEmail, password: 'Vendeur-Pass-04' })).status).toBe(201);
 
     // Search and filters; the owner is listed too.
     const list = (await api.get('/sellers?query=sara')).body.data;
@@ -48,7 +48,7 @@ describe('sellers: individual accounts managed by the owner', () => {
     expect(all.sellers.find((s: any) => s.userId === owner.id)).toMatchObject({ isOwner: true, isSelf: true });
 
     // They sign in with their own credentials.
-    const amineSession = await login(aEmail, 'motdepasse1');
+    const amineSession = await login(aEmail, 'Vendeur-Pass-01');
     expect(amineSession.status).toBe(200);
     expect(amineSession.body.data.user.permissions.expenses).toEqual({ view: false, create: false, edit: false, delete: false });
 
@@ -57,8 +57,8 @@ describe('sellers: individual accounts managed by the owner', () => {
     expect((await api.put(`/sellers/${amine.id}/email`, { email: bEmail })).status).toBe(409);
     expect((await api.put(`/sellers/${amine.id}/email`, { email: newEmail })).status).toBe(200);
     expect((await api.put(`/sellers/${amine.id}/password`, { password: 'nouveau-pass1' })).status).toBe(200);
-    expect((await login(aEmail, 'motdepasse1')).status).toBe(401);
-    expect((await login(newEmail, 'motdepasse1')).status).toBe(401);
+    expect((await login(aEmail, 'Vendeur-Pass-01')).status).toBe(401);
+    expect((await login(newEmail, 'Vendeur-Pass-01')).status).toBe(401);
     const fresh = await login(newEmail, 'nouveau-pass1');
     expect(fresh.status).toBe(200);
     const seller = fresh.api!;
@@ -80,9 +80,9 @@ describe('sellers: individual accounts managed by the owner', () => {
   it('permissions are checked on the server for every API request, and a seller cannot change their own', async () => {
     const { api } = await newTenant();
     const email = mail('vendeur');
-    const s = (await api.post('/sellers', { firstName: 'Vendeur', account: { email, password: 'motdepasse1' } })).body.data.seller;
+    const s = (await api.post('/sellers', { firstName: 'Vendeur', account: { email, password: 'Vendeur-Pass-01' } })).body.data.seller;
     const product = (await api.post('/products', { name: 'Coque', costPrice: 10, retailPrice: 50, stockQuantity: 5 })).body.data.product;
-    const seller = (await login(email, 'motdepasse1')).api!;
+    const seller = (await login(email, 'Vendeur-Pass-01')).api!;
 
     // Preset: sells, reads the catalogue, no product editing, no reports, no expenses, no sellers.
     expect((await seller.post('/checkout', { items: [{ productId: product.id, quantity: 1, unitPrice: 50 }], payments: [{ method: 'cash', amount: 50 }] })).status).toBe(200);
@@ -111,7 +111,7 @@ describe('sellers: individual accounts managed by the owner', () => {
 
     // As a manager, expenses open up once ticked; back to the role's defaults with null.
     await api.put(`/sellers/${s.id}`, { role: 'manager' });
-    const manager = (await login(email, 'motdepasse1')).api!;
+    const manager = (await login(email, 'Vendeur-Pass-01')).api!;
     expect((await manager.get('/expenses')).status).toBe(200);
     await api.put(`/sellers/${s.id}/permissions`, { permissions: null });
     expect((await manager.delete(`/products/${product.id}`)).status).not.toBe(403);
@@ -122,8 +122,8 @@ describe('sellers: individual accounts managed by the owner', () => {
     const product = (await api.post('/products', { name: 'Câble', costPrice: 5, retailPrice: 20, stockQuantity: 50 })).body.data.product;
     const make = async (name: string) => {
       const email = mail(name);
-      const s = (await api.post('/sellers', { firstName: name, account: { email, password: 'motdepasse1' } })).body.data.seller;
-      return { s, api: (await login(email, 'motdepasse1')).api! };
+      const s = (await api.post('/sellers', { firstName: name, account: { email, password: 'Vendeur-Pass-01' } })).body.data.seller;
+      return { s, api: (await login(email, 'Vendeur-Pass-01')).api! };
     };
     const one = await make('Un');
     const two = await make('Deux');
@@ -153,13 +153,13 @@ describe('sellers: individual accounts managed by the owner', () => {
     const three = await make('Trois');
     expect((await api.delete(`/sellers/${three.s.id}`)).body.data).toMatchObject({ deleted: true });
     expect((await api.get(`/sellers/${three.s.id}`)).status).toBe(404);
-    expect((await login(three.s.account.email, 'motdepasse1')).status).toBe(401);
+    expect((await login(three.s.account.email, 'Vendeur-Pass-01')).status).toBe(401);
   });
 
   it('a manager manages seller records but not logins; a cashier cannot manage sellers at all', async () => {
     const { api: managerApi } = await newTenant({ roles: ['manager'] });
     expect((await managerApi.post('/sellers', { firstName: 'Sans compte' })).status).toBe(201);
-    expect((await managerApi.post('/sellers', { firstName: 'Avec', account: { email: mail('m'), password: 'motdepasse1' } })).status).toBe(403);
+    expect((await managerApi.post('/sellers', { firstName: 'Avec', account: { email: mail('m'), password: 'Vendeur-Pass-01' } })).status).toBe(403);
     const { api: cashierApi } = await newTenant({ roles: ['cashier'] });
     expect((await cashierApi.post('/sellers', { firstName: 'X' })).status).toBe(403);
     expect((await cashierApi.get('/employees/sellable')).status).toBe(200);

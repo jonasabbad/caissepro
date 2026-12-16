@@ -7,6 +7,7 @@ export default {
     openApp: "Open the app",
     rights: "All rights reserved.",
   },
+  lockedAccounts: { title: "Sign-in locked after too many wrong passwords", text: "{names}. It unlocks by itself after 15 minutes. If it was not you or your team, change that password." },
   impersonation: { banner: 'Signed in as {name}', stop: 'Back to SuperAdmin' },
   nav: {
     mainMenu: "Main menu",
@@ -137,7 +138,7 @@ export default {
     required: 'This field is required',
     invalidEmail: 'Invalid email address',
     minLength: 'At least {min} characters',
-    passwordTooShort: 'The password must be at least 6 characters',
+    passwordTooShort: "The password must be at least 10 characters",
     formValidation: 'The form contains errors',
     networkError: 'Connection problem',
     serverError: 'Server error',

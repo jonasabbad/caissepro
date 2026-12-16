@@ -85,6 +85,10 @@ model User {
   // Per-module access {module: {view, create, edit, delete}} chosen by the owner; null = everything the role allows.
   permissions                String?   @db.Text
   locale                     String? // fr | en | ar — interface language chosen by this user
+  // Raised when every open session must end (password, role, sign out); access tokens carry it (CP-13).
+  sessionVersion             Int       @default(0)
+  // Last time too many wrong passwords locked sign-in; shown to the business admin for a day (H-06).
+  signInLockedAt             DateTime?
   createdAt                  DateTime  @default(now())
   updatedAt                  DateTime  @updatedAt
 

@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { num, parseJson, r2 } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
+import { newPassword } from '../lib/passwordPolicy.js';
 import { hashPassword, revokeUserTokens, type AuthContext, type Role } from '../lib/auth.js';
 import { endOfDay, pageMeta, pageParams, qStr, startOfDay } from '../lib/pagination.js';
 import { ACTIONS, MODULE_ACTIONS, MODULES, SELLER_PRESET, cleanPermissions, effectivePermissions, isOwner, roleCeiling } from '../lib/permissions.js';
@@ -22,7 +23,7 @@ import { tenantLimits, tenantUsage } from './subscriptions.js';
  */
 
 const ROLE = z.enum(['cashier', 'manager']);
-const password = z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères').max(100);
+const password = newPassword;
 const email = z.string().trim().toLowerCase().email('Email invalide');
 const profile = {
   firstName: z.string().trim().min(1, 'Le prénom est obligatoire').max(80),

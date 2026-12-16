@@ -232,13 +232,13 @@ function saveLocalization() {
 }
 const passwordMut = useMutation({
   mutationFn: (p) => settingsApi.changePassword(p),
-  onSuccess: () => ((password.value = { currentPassword: '', newPassword: '', confirmPassword: '' }), ok(t('settings.passwordChanged'))),
+  onSuccess: (res) => (auth.replaceTokens(res?.data?.tokens), (password.value = { currentPassword: '', newPassword: '', confirmPassword: '' }), ok(t('settings.passwordChanged'))),
   onError: (e) => fail(errMsg(e, t('settings.passwordError'))),
 });
 function changePassword() {
   const p = password.value;
   if (p.newPassword !== p.confirmPassword) return fail(t('settings.passwordMismatch'));
-  if (p.newPassword.length < 6) return fail(t('settings.passwordTooShort'));
+  if (p.newPassword.length < 10) return fail(t('settings.passwordTooShort'));
   passwordMut.mutate({ currentPassword: p.currentPassword, newPassword: p.newPassword });
 }
 

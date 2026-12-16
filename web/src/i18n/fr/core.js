@@ -7,6 +7,7 @@ export default {
     openApp: "Ouvrir l’application",
     rights: "Tous droits réservés.",
   },
+  lockedAccounts: { title: "Connexion bloquée après trop de mots de passe faux", text: "{names}. Elle se débloque seule après 15 minutes. Si ce n’était pas vous ou votre équipe, changez ce mot de passe." },
   impersonation: { banner: 'Session ouverte en tant que {name}', stop: 'Retour au SuperAdmin' },
   nav: {
     mainMenu: "Menu principal",
@@ -137,7 +138,7 @@ export default {
     required: 'Ce champ est obligatoire',
     invalidEmail: 'Adresse email invalide',
     minLength: '{min} caractères minimum',
-    passwordTooShort: 'Le mot de passe doit faire au moins 6 caractères',
+    passwordTooShort: "Le mot de passe doit contenir au moins 10 caractères",
     formValidation: 'Le formulaire contient des erreurs',
     networkError: 'Problème de connexion',
     serverError: 'Erreur du serveur',

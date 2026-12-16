@@ -27,9 +27,9 @@ async function cashier(t: T) {
 /** A seller account: the seller preset, or the given permissions. */
 async function seller(t: T, permissions?: unknown) {
   const email = `s-${randomUUID().slice(0, 8)}@test.local`;
-  const r = await t.api.post('/sellers', { firstName: 'Vend', account: { email, password: 'motdepasse1', ...(permissions ? { permissions } : {}) } });
+  const r = await t.api.post('/sellers', { firstName: 'Vend', account: { email, password: 'Vendeur-Pass-01', ...(permissions ? { permissions } : {}) } });
   expect(r.status).toBe(201);
-  return signIn(email, 'motdepasse1');
+  return signIn(email, 'Vendeur-Pass-01');
 }
 async function manager(t: T) {
   const email = `m-${randomUUID().slice(0, 8)}@test.local`;
@@ -207,9 +207,9 @@ describe('team and bank details (CP-28): owner and authorized managers see them,
   /** A manager account created by the owner, with the given permissions (null: the role's defaults). */
   async function managerWith(t: T, permissions: unknown) {
     const email = `mg-${randomUUID().slice(0, 8)}@test.local`;
-    const r = await t.api.post('/sellers', { firstName: 'Resp', account: { email, password: 'motdepasse1', role: 'manager', ...(permissions ? { permissions } : {}) } });
+    const r = await t.api.post('/sellers', { firstName: 'Resp', account: { email, password: 'Vendeur-Pass-01', role: 'manager', ...(permissions ? { permissions } : {}) } });
     expect(r.status).toBe(201);
-    return signIn(email, 'motdepasse1');
+    return signIn(email, 'Vendeur-Pass-01');
   }
   const withBank = async () => {
     const t = await newTenant();

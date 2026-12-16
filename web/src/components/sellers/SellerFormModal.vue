@@ -58,7 +58,7 @@ function validate() {
   if (f.commissionRate !== '' && f.commissionRate !== null && (Number(f.commissionRate) < 0 || Number(f.commissionRate) > 100)) return t('sellers.errors.commission');
   if (!editing.value && withAccount.value) {
     if (!/^\S+@\S+\.\S+$/.test(f.email.trim())) return t('sellers.errors.email');
-    if (f.password.length < 8) return t('sellers.errors.password');
+    if (f.password.length < 10) return t('sellers.errors.password');
   }
   return '';
 }
@@ -152,7 +152,7 @@ function generate() {
               <div>
                 <label for="sf-password" class="label">{{ t('sellers.password') }} *</label>
                 <div class="relative">
-                  <input id="sf-password" v-model="form.password" :type="showPassword ? 'text' : 'password'" class="input pe-10" autocomplete="new-password" minlength="8" />
+                  <input id="sf-password" v-model="form.password" :type="showPassword ? 'text' : 'password'" class="input pe-10" autocomplete="new-password" minlength="10" />
                   <button type="button" class="absolute end-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-gray-700" :aria-label="t('sellers.showPassword')" @click="showPassword = !showPassword">
                     <EyeSlashIcon v-if="showPassword" class="h-4 w-4" /><EyeIcon v-else class="h-4 w-4" />
                   </button>

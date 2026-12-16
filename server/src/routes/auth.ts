@@ -13,7 +13,11 @@ import { parseJson } from '../lib/serialize.js';
 import { ok, type Req } from '../lib/route.js';
 import { effectivePermissions } from '../lib/permissions.js';
 import type { Role } from '../lib/auth.js';
-import { guarded, ipKey, tokenFailures } from '../lib/rateLimit.js';
+import { accountFailures, guarded, ipKey, tokenFailures } from '../lib/rateLimit.js';
+import bcrypt from 'bcryptjs';
+
+/** A bcrypt hash of a random value, same cost as real passwords: compared when the email is unknown. */
+const DUMMY_HASH = bcrypt.hashSync(Math.random().toString(36), 10);
 
 /** The user object returned by /auth/me: user fields merged with tenant/subscription flags. */
 export async function buildProfile(userId: string) {
@@ -38,6 +42,16 @@ export async function buildProfile(userId: string) {
     activityType: t?.activityType ?? 'phone_seller',
     enabledModules: parseJson<string[]>(t?.enabledModules, ['core']),
     legalStatus: t?.legalStatus ?? null,
+    // H-06, owner decision D7: accounts of the business whose sign-in was locked in the last day (admins only).
+    lockedAccounts: parseJson<string[]>(user.roles, []).includes('admin') && user.tenantId
+      ? (
+          await prisma.user.findMany({
+            where: { tenantId: user.tenantId, signInLockedAt: { gt: new Date(Date.now() - 86400_000) } },
+            select: { email: true, firstName: true, lastName: true, signInLockedAt: true },
+            orderBy: { signInLockedAt: 'desc' },
+          })
+        ).map((u) => ({ email: u.email, name: `${u.firstName} ${u.lastName}`.trim(), lockedAt: u.signInLockedAt!.toISOString() }))
+      : undefined,
     tenantStatus: t?.status ?? null,
     subscriptionExpiresAt: t?.subscriptionExpiresAt?.toISOString() ?? null,
     subscriptionPlan: t?.plan ?? '',
@@ -59,9 +73,14 @@ export default async function authRoutes(app: FastifyInstance) {
     // Brute force: wrong passwords are counted per account and per address (lib/rateLimit.ts).
     const { value: user } = await guarded(req, email, async () => {
       const u = await prisma.user.findUnique({ where: { email } });
-      const good = !!u && u.isActive && (await verifyPassword(password, u.passwordHash));
+      // H-06: the same password work for an unknown email, so the answer time does not tell which emails exist.
+      const good = (await verifyPassword(password, u?.passwordHash ?? DUMMY_HASH)) && !!u && u.isActive;
       return { ok: good, value: good ? u : null };
     });
+    // H-06: the account is now locked for a while: the business admin sees it (D7).
+    if (!user && accountFailures.locked(`acct:${email}`)) {
+      await prisma.user.updateMany({ where: { email, OR: [{ signInLockedAt: null }, { signInLockedAt: { lt: new Date(Date.now() - 60_000) } }] }, data: { signInLockedAt: new Date() } });
+    }
     if (!user) throw unauthorized('Adresse email ou mot de passe invalide');
     await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     const tokens = await issueTokens(user.id);

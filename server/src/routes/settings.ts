@@ -5,7 +5,8 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { parseJson, serialize } from '../lib/serialize.js';
 import { getTenant, resolveStoreId, tenantSettings } from '../lib/tenant.js';
-import { hashPassword, isManager, verifyPassword } from '../lib/auth.js';
+import { hashPassword, isManager, issueTokens, revokeUserTokens, verifyPassword } from '../lib/auth.js';
+import { newPassword } from '../lib/passwordPolicy.js';
 import { forbidden } from '../lib/errors.js';
 import { buildProfile } from './auth.js';
 import { guarded } from '../lib/rateLimit.js';
@@ -207,12 +208,14 @@ export default async function settingsRoutes(app: FastifyInstance) {
 
   app.post('/settings/change-password', async (req: Req<{ currentPassword: string; newPassword: string }>) => {
     const body = z
-      .object({ currentPassword: z.string().min(1), newPassword: z.string().min(6, 'Le mot de passe doit contenir au moins 6 caractères') })
+      .object({ currentPassword: z.string().min(1), newPassword })
       .parse(req.body ?? {});
     const user = await prisma.user.findUniqueOrThrow({ where: { id: req.auth.userId } });
     const { ok: good } = await guarded(req, user.email, async () => ({ ok: await verifyPassword(body.currentPassword, user.passwordHash), value: null }));
     if (!good) throw badRequest('Mot de passe actuel incorrect');
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(body.newPassword) } });
-    return ok({ changed: true });
+    // Every session ends, including ones left open elsewhere (CP-13); this device gets new tokens at once.
+    await revokeUserTokens(user.id);
+    return ok({ changed: true, tokens: await issueTokens(user.id) });
   });
 }

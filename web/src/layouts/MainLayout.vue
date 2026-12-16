@@ -43,6 +43,7 @@ import PhoneScannerPair from '@/components/scan/PhoneScannerPair.vue';
 import { useScreenReceiver } from '@/composables/usePhoneScanner';
 import KeyboardShortcuts from '@/components/layout/KeyboardShortcuts.vue';
 import SubscriptionBanner from '@/components/layout/SubscriptionBanner.vue';
+import LockedAccountsBanner from '@/components/layout/LockedAccountsBanner.vue';
 import AnnouncementBanner from '@/components/layout/AnnouncementBanner.vue';
 import PaperOrderModal from '@/components/layout/PaperOrderModal.vue';
 import UnlockModal from '@/components/layout/UnlockModal.vue';
@@ -259,6 +260,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
       </header>
 
       <SubscriptionBanner @show-bank-transfer="showBankTransfer = true" />
+      <LockedAccountsBanner />
       <AnnouncementBanner />
 
       <div v-if="auth.isImpersonating" class="flex items-center justify-between bg-amber-500 px-4 py-2 text-white print:hidden">

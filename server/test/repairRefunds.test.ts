@@ -22,8 +22,8 @@ async function signIn(email: string, password: string) {
 }
 async function seller(t: T, permissions?: unknown) {
   const email = `s-${randomUUID().slice(0, 8)}@test.local`;
-  expect((await t.api.post('/sellers', { firstName: 'Vend', account: { email, password: 'motdepasse1', ...(permissions ? { permissions } : {}) } })).status).toBe(201);
-  return signIn(email, 'motdepasse1');
+  expect((await t.api.post('/sellers', { firstName: 'Vend', account: { email, password: 'Vendeur-Pass-01', ...(permissions ? { permissions } : {}) } })).status).toBe(201);
+  return signIn(email, 'Vendeur-Pass-01');
 }
 const drawer = async (t: T) => Number((await prisma.store.findUniqueOrThrow({ where: { id: t.store.id } })).caisseBalance);
 const pnl = async (t: T, from: string, to = from) => (await t.api.get(`/reports/profit-loss?dateFrom=${from}&dateTo=${to}`)).body.data;

@@ -47,7 +47,7 @@ export default {
     changePassword: 'Change password',
     passwordMismatch: 'The passwords do not match',
     passwordChanged: 'Password changed',
-    passwordTooShort: 'The password must contain at least 6 characters',
+    passwordTooShort: "The password must be at least 10 characters",
     passwordError: 'Error while changing the password',
     emailCannotChange: 'The email address cannot be changed. Contact support if needed.',
     saved: 'Settings saved',

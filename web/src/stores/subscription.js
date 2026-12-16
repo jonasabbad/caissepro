@@ -52,7 +52,7 @@ export const useSubscriptionStore = defineStore('subscription', () => {
       } else if (s?.status === 'suspended' || s?.status === 'cancelled') {
         blocked.value = true;
         blockedReason.value = s.status;
-      } else if (s?.status === 'active' && s?.plan && s?.expiresAt && new Date(s.expiresAt) < new Date()) {
+      } else if (s?.status === 'expired' || (s?.status === 'active' && s?.plan && s?.expiresAt && new Date(s.expiresAt) < new Date())) {
         blocked.value = true;
         blockedReason.value = 'expired';
       } else {
