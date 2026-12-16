@@ -6,7 +6,7 @@ import { authed, ok, type Req } from '../lib/route.js';
 import { checkoutSchema, createSale, previewCart, processReturn, returnSchema, tradeInDeviceSchema, type CheckoutInput } from '../lib/sales.js';
 import { loadTransaction } from './transactions.js';
 
-const tradeInCheckoutSchema = checkoutSchema.extend({ tradeInDevices: z.array(tradeInDeviceSchema).min(1) });
+const tradeInCheckoutSchema = checkoutSchema.extend({ tradeInDevices: z.array(tradeInDeviceSchema).min(1).max(50) });
 
 export default async function checkoutRoutes(app: FastifyInstance) {
   authed(app);

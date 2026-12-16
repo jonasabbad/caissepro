@@ -277,5 +277,12 @@ export default {
     passwordTooCommon: "كلمة المرور هذه شائعة جدًا: اختر كلمة أخرى",
     subscriptionExpired: "انتهى الاشتراك: للاطلاع فقط. جدده للمتابعة",
     subscriptionSuspended: "الاشتراك موقوف: تواصل مع الدعم",
+    requestTooLarge: "الطلب كبير جدًا",
+    uploadQuotaFull: "مساحة الملفات ممتلئة ({size} ميغابايت لكل محل): احذف الصور أو الإيصالات غير الضرورية",
+    tooManyLines: "عدد الأسطر كبير جدًا",
+    tooManyPayments: "عدد الدفعات كبير جدًا",
+    tooManyVariants: "عدد المتغيرات كبير جدًا",
+    tooManyAbbreviations: "عدد الاختصارات كبير جدًا",
+    tooManyPermissions: "عدد الصلاحيات كبير جدًا",
   },
 };

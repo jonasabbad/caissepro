@@ -277,5 +277,12 @@ export default {
     passwordTooCommon: "This password is too common: choose another one",
     subscriptionExpired: "Subscription expired: read only. Renew it to continue",
     subscriptionSuspended: "Subscription suspended: contact support",
+    requestTooLarge: "Request too large",
+    uploadQuotaFull: "File storage full ({size} MB per business): delete photos or receipts you no longer need",
+    tooManyLines: "Too many lines",
+    tooManyPayments: "Too many payments",
+    tooManyVariants: "Too many variants",
+    tooManyAbbreviations: "Too many abbreviations",
+    tooManyPermissions: "Too many permissions",
   },
 };

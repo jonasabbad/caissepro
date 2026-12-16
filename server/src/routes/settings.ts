@@ -142,7 +142,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
         currency: z.string().optional(),
         timezone: z.string().optional(),
         lowStockThreshold: z.coerce.number().int().min(0).optional(),
-        defaultPaymentMethods: z.array(z.string()).optional(),
+        defaultPaymentMethods: z.array(z.string()).max(20).optional(),
         scannerShowCost: z.boolean().optional(),
       })
       .parse(req.body ?? {});
@@ -179,7 +179,7 @@ export default async function settingsRoutes(app: FastifyInstance) {
         showBrand: z.boolean().optional(),
         simplifyBrand: z.boolean().optional(),
         autoPrintReceipt: z.boolean().optional(),
-        brandAbbreviations: z.record(z.string(), z.string()).optional(),
+        brandAbbreviations: z.record(z.string(), z.string()).refine((r) => Object.keys(r).length <= 500, 'Trop d’abréviations').optional(),
       })
       .parse(req.body ?? {});
     const tenant = await getTenant(req.auth.tenantId);

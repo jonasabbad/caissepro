@@ -65,8 +65,11 @@ describe('supplier order limits', () => {
 
   it('too many lines are refused before they are read one by one', async () => {
     const start = Date.now();
+    // CP-37: a million lines is now over the 1 MB request limit, refused before it is read at all.
     const r = await create(Array(1_000_000).fill(0));
-    expect([r.status, r.body.message]).toEqual([400, LINES]);
+    expect(r.status).toBe(413);
+    const r2 = await create(Array(101).fill(0));
+    expect([r2.status, r2.body.message]).toEqual([400, LINES]);
     expect(Date.now() - start).toBeLessThan(1500); // reading a million bad lines took 4 to 5 seconds
   });
 

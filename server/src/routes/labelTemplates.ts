@@ -6,6 +6,8 @@ import { authed, ok, type Req } from '../lib/route.js';
 import { qStr } from '../lib/pagination.js';
 
 export const SOLD_UNITS = '__sold_units__';
+/** Products without a category share this template. */
+export const NO_CATEGORY = '__products__';
 
 /** Layout defaults of a 50 × 25 mm thermal label (observed on the original). */
 const BASE_LAYOUT = {
@@ -93,6 +95,19 @@ function pickConfig(body: Record<string, unknown> | undefined) {
 }
 
 type Row = Awaited<ReturnType<typeof prisma.labelTemplate.findFirstOrThrow>>;
+/** The defaults of a name that is not a category, never saved (H-11). */
+const virtualDefault = (tenantId: string, categoryId: string): Row => ({
+  id: '',
+  tenantId,
+  categoryId: categoryId.slice(0, 64),
+  name: 'Product Template',
+  template: JSON.stringify(defaults(categoryId)),
+  isDefault: true,
+  brand: null,
+  deviceType: null,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+} as Row);
 /**
  * The row with its config both nested under `template` and spread at the top level, as the original returns it.
  * `phones`: the saved phone template, whose label product categories share.
@@ -184,17 +199,38 @@ export default async function labelTemplateRoutes(app: FastifyInstance) {
   });
 
   // ── Per category (and the device default under "__sold_units__") ──
-  app.get('/label-templates/:categoryId', async (req: Req<unknown, unknown, { categoryId: string }>) => ok({ template: present(await getOrCreate(req.auth.tenantId, req.params.categoryId), await savedPhones(req.auth.tenantId)) }));
+  /**
+   * H-11: a template belongs to the phone label, to products without a category, or to a category this business can
+   * use (its own or a built-in one). Any other name is read as the defaults, without creating a row, and not saved.
+   */
+  async function isKnownKey(tenantId: string, key: string) {
+    if (key === SOLD_UNITS || key === NO_CATEGORY) return true;
+    if (key.length > 64) return false;
+    return !!(await prisma.category.findFirst({ where: { id: key, OR: [{ tenantId }, { tenantId: null }] }, select: { id: true } }));
+  }
+  async function getForWrite(tenantId: string, key: string) {
+    if (!(await isKnownKey(tenantId, key))) throw notFound('Category', key.slice(0, 64));
+    return getOrCreate(tenantId, key);
+  }
+
+  app.get('/label-templates/:categoryId', async (req: Req<unknown, unknown, { categoryId: string }>) => {
+    const { tenantId } = req.auth;
+    const key = req.params.categoryId;
+    const row = (await isKnownKey(tenantId, key))
+      ? await getOrCreate(tenantId, key)
+      : ((await findBase(tenantId, key.slice(0, 191))) ?? virtualDefault(tenantId, key));
+    return ok({ template: present(row, await savedPhones(tenantId)) });
+  });
 
   app.put('/label-templates/:categoryId', async (req: Req<Record<string, unknown>, unknown, { categoryId: string }>) => {
-    const row = await getOrCreate(req.auth.tenantId, req.params.categoryId);
+    const row = await getForWrite(req.auth.tenantId, req.params.categoryId);
     const config = { ...parseJson<Record<string, unknown>>(row.template, {}), ...pickConfig(req.body) };
     const updated = await prisma.labelTemplate.update({ where: { id: row.id }, data: { template: JSON.stringify(config), isDefault: false } });
     return ok({ template: present(updated, await savedPhones(req.auth.tenantId)) });
   });
 
   app.post('/label-templates/:categoryId/reset', async (req: Req<unknown, unknown, { categoryId: string }>) => {
-    const row = await getOrCreate(req.auth.tenantId, req.params.categoryId);
+    const row = await getForWrite(req.auth.tenantId, req.params.categoryId);
     const updated = await prisma.labelTemplate.update({ where: { id: row.id }, data: { template: JSON.stringify(defaults(req.params.categoryId)), isDefault: true } });
     return ok({ template: present(updated, await savedPhones(req.auth.tenantId)) });
   });

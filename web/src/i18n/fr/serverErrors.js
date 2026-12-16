@@ -279,5 +279,12 @@ export default {
     passwordTooCommon: "Ce mot de passe est trop courant : choisissez-en un autre",
     subscriptionExpired: "Abonnement expiré : consultation seule. Renouvelez-le pour continuer",
     subscriptionSuspended: "Abonnement suspendu : contactez le support",
+    requestTooLarge: "Requête trop volumineuse",
+    uploadQuotaFull: "Espace de fichiers plein ({size} Mo par commerce) : supprimez des photos ou des reçus inutiles",
+    tooManyLines: "Trop de lignes",
+    tooManyPayments: "Trop de paiements",
+    tooManyVariants: "Trop de variantes",
+    tooManyAbbreviations: "Trop d’abréviations",
+    tooManyPermissions: "Trop de permissions",
   },
 };

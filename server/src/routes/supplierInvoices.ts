@@ -44,7 +44,7 @@ const invoiceSchema = z.object({
   supplierRef: z.string().trim().optional().nullable(),
   invoiceDate: day,
   dueDate: day.optional().nullable(),
-  items: z.array(itemSchema).min(1, 'Ajoutez au moins un article'),
+  items: z.array(itemSchema).min(1, 'Ajoutez au moins un article').max(1000, 'Trop de lignes'),
   discount: z.coerce.number().min(0).default(0),
   taxRate: z.coerce.number().min(0).max(100).default(0),
   extraCharges: z.coerce.number().min(0).default(0),
@@ -404,7 +404,7 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     return ok({ invoice: await present(await load(req.auth.tenantId, inv.id)) });
   });
 
-  const receiveSchema = z.object({ items: z.array(z.object({ itemId: z.string(), quantity: z.coerce.number().int().min(1) })).optional() });
+  const receiveSchema = z.object({ items: z.array(z.object({ itemId: z.string(), quantity: z.coerce.number().int().min(1) })).max(1000).optional() });
 
   /** Adds received quantities to stock (purchase movements), at most what is still open on each line. */
   app.post('/supplier-invoices/:id/receive', async (req: Req<z.infer<typeof receiveSchema>, unknown, { id: string }>) => {

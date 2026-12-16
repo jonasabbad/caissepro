@@ -12,13 +12,29 @@ import { UPLOAD_DIR } from './lib/uploads.js';
 import { hideMoney } from './lib/moneyVisibility.js';
 import { mkdirSync } from 'node:fs';
 
+/** H-08: the browser address `origin` may call the API served at `host`. */
+export function allowedOrigin(origin: string, host: string | string[] | undefined, env = process.env) {
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  const h = Array.isArray(host) ? host[0] : host;
+  if (h && url.host === h.split(',')[0].trim()) return true;
+  const listed = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
+  if (listed.includes(url.origin)) return true;
+  return env.NODE_ENV !== 'production' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+}
+
 export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; cert: Buffer } } = {}): Promise<FastifyInstance> {
   // TRUST_PROXY = number of reverse proxies in front of the API (e.g. 1 on Hostinger), so req.ip is the client's
   // address (used by the sign-in brute-force limits) without trusting addresses a client could make up.
   const proxyHops = Number(process.env.TRUST_PROXY) || 0;
   const app = Fastify({
     logger: opts.logger ?? false,
-    bodyLimit: 10 * 1024 * 1024,
+    // CP-37: 1 MB is plenty for every form; uploads and the product import set a larger limit on their own route.
+    bodyLimit: 1024 * 1024,
     // Fastify accepts a hop count here (it trusts the n nearest proxies); its type definitions omit numbers.
     ...(proxyHops > 0 ? { trustProxy: proxyHops as unknown as boolean } : {}),
     ...(opts.https ? { https: opts.https } : {}),
@@ -38,7 +54,14 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
     }
   });
 
-  await app.register(cors, { origin: true, credentials: true, exposedHeaders: ['x-cash-drawer', 'content-disposition'] });
+  // H-08, owner decision D6: a browser may call the API only from the app's own address (same host as the request),
+  // from addresses listed in ALLOWED_ORIGINS (comma-separated), or from localhost outside production.
+  await app.register(cors, {
+    delegator: (req, cb) => {
+      const origin = req.headers.origin;
+      cb(null, { origin: !!origin && allowedOrigin(origin, req.headers['x-forwarded-host'] ?? req.headers.host), credentials: true, exposedHeaders: ['x-cash-drawer', 'content-disposition'] });
+    },
+  });
 
   // Basic hardening headers on every response (API, uploads, the SPA). Uploaded files are served with their own
   // type only (no sniffing an image into HTML), and pages cannot be framed by another site (clickjacking).
@@ -71,6 +94,9 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002' && String((err.meta as any)?.target ?? '').includes('activeImei')) {
       return reply.status(409).send({ success: false, message: 'Un appareil avec le même IMEI est déjà en stock', error: 'Conflict', statusCode: 409 });
     }
+    // CP-37: a request over the size limit.
+    if ((err as any).code === 'FST_ERR_CTP_BODY_TOO_LARGE')
+      return reply.status(413).send({ success: false, message: 'Requête trop volumineuse', error: 'Payload Too Large', statusCode: 413 });
     const status = (err as any).statusCode ?? 500;
     if (status >= 500) app.log.error(err);
     return reply.status(status).send({

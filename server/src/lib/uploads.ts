@@ -1,8 +1,9 @@
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { badRequest } from './errors.js';
+import { badRequest, HttpError } from './errors.js';
+import { prisma } from './prisma.js';
 
 /** Uploaded files live outside the database, under server/uploads/<tenantId>/, and are served at /uploads/. */
 export const UPLOAD_DIR = process.env.UPLOAD_DIR
@@ -27,6 +28,7 @@ export async function saveImage(tenantId: string, dataUrl: string): Promise<stri
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > MAX_IMAGE_BYTES) throw badRequest('Image trop volumineuse (2 Mo maximum)');
   if (!type.magic(buf)) throw badRequest('Fichier image invalide');
+  await assertQuota(tenantId, buf.length);
   const dir = path.join(UPLOAD_DIR, tenantId);
   await mkdir(dir, { recursive: true });
   const name = `${randomUUID()}.${type.ext}`;
@@ -42,6 +44,7 @@ export async function saveAttachment(tenantId: string, dataUrl: string): Promise
   const buf = Buffer.from(m[1], 'base64');
   if (buf.length > MAX_FILE_BYTES) throw badRequest('Fichier trop volumineux (5 Mo maximum)');
   if (!PDF.magic(buf)) throw badRequest('Fichier PDF invalide');
+  await assertQuota(tenantId, buf.length);
   const dir = path.join(UPLOAD_DIR, tenantId);
   await mkdir(dir, { recursive: true });
   const name = `${randomUUID()}.pdf`;
@@ -63,4 +66,45 @@ export async function removeUpload(tenantId: string, url: string | null | undefi
 /** An image URL a product may point to: one of the tenant's own uploads, or an external https image. */
 export function isAllowedImageUrl(tenantId: string, url: string) {
   return /^https:\/\/\S+$/.test(url) || new RegExp(`^${UPLOAD_PREFIX}${tenantId}/[0-9a-f-]+\\.(webp|jpg|png)$`).test(url);
+}
+
+
+/** CP-18, owner decision D4: 500 MB of files per business (UPLOAD_QUOTA_BYTES changes it). */
+const quotaBytes = () => Number(process.env.UPLOAD_QUOTA_BYTES) || 500 * 1024 * 1024;
+
+/** Bytes this business stores now: the sizes of the files in its folder. */
+export async function tenantUploadBytes(tenantId: string) {
+  const dir = path.join(UPLOAD_DIR, tenantId);
+  const names = await readdir(dir).catch(() => [] as string[]);
+  let total = 0;
+  for (const n of names) total += (await stat(path.join(dir, n)).catch(() => ({ size: 0 }))).size;
+  return total;
+}
+
+async function assertQuota(tenantId: string, incoming: number) {
+  if ((await tenantUploadBytes(tenantId)) + incoming > quotaBytes())
+    throw new HttpError(413, `Espace de fichiers plein (${Math.round(quotaBytes() / 1024 / 1024)} Mo par commerce) : supprimez des photos ou des reçus inutiles`, 'UPLOAD_QUOTA');
+}
+
+/**
+ * CP-18, D4: files of a business that no record points to (product photo, device photo, expense receipt). Listed for
+ * the platform admin (npm run uploads:unused), never deleted automatically.
+ */
+export async function listUnusedUploads(tenantId: string): Promise<{ url: string; bytes: number }[]> {
+  const dir = path.join(UPLOAD_DIR, tenantId);
+  const names = (await readdir(dir).catch(() => [] as string[])).sort();
+  if (!names.length) return [];
+  const prefix = `${UPLOAD_PREFIX}${tenantId}/`;
+  const [products, units, expenses] = await Promise.all([
+    prisma.product.findMany({ where: { tenantId, imageUrl: { startsWith: prefix } }, select: { imageUrl: true } }),
+    prisma.soldUnit.findMany({ where: { tenantId, imageUrl: { startsWith: prefix } }, select: { imageUrl: true } }),
+    prisma.expense.findMany({ where: { tenantId, receiptUrl: { startsWith: prefix } }, select: { receiptUrl: true } }),
+  ]);
+  const used = new Set([...products.map((r) => r.imageUrl), ...units.map((r) => r.imageUrl), ...expenses.map((r) => r.receiptUrl)]);
+  const out: { url: string; bytes: number }[] = [];
+  for (const n of names) {
+    const url = `${prefix}${n}`;
+    if (!used.has(url)) out.push({ url, bytes: (await stat(path.join(dir, n)).catch(() => ({ size: 0 }))).size });
+  }
+  return out;
 }

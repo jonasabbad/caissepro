@@ -486,7 +486,7 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   });
 
   const receiveSchema = z.object({
-    items: z.array(z.object({ itemId: z.string(), quantityReceived: z.coerce.number().int().min(1) })).min(1),
+    items: z.array(z.object({ itemId: z.string(), quantityReceived: z.coerce.number().int().min(1) })).min(1).max(1000),
     paymentAmount: z.coerce.number().min(0).optional(),
   });
 

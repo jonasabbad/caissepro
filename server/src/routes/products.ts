@@ -29,7 +29,7 @@ const productSchema = z.object({
   packSize: z.union([z.coerce.number().int().min(2), z.null()]).optional(),
   packCostPrice: optMoney,
   packRetailPrice: optMoney,
-  variants: z.record(z.string(), z.any()).optional().nullable(),
+  variants: z.record(z.string(), z.any()).refine((r) => Object.keys(r).length <= 200, 'Trop de variantes').optional().nullable(),
   imageUrl: z.string().max(500).optional().nullable(),
   isTracked: z.boolean().optional(),
 });
@@ -183,7 +183,8 @@ export default async function productRoutes(app: FastifyInstance) {
     return ok({ product: serialize(full) });
   });
 
-  app.post('/products/bulk', async (req: Req<{ products: ProductInput[] }>) => {
+  // 500 products with descriptions can pass 1 MB (CP-37: the other routes stay at 1 MB).
+  app.post('/products/bulk', { bodyLimit: 6 * 1024 * 1024 }, async (req: Req<{ products: ProductInput[] }>) => {
     const list = z.array(productSchema).min(1).max(500).parse(req.body?.products);
     const storeId = await resolveStoreId(req.auth.tenantId, req.auth.storeId);
     const created = await prisma.$transaction(async (tx) => {

@@ -27,9 +27,9 @@ const saleItemSchema = z.object({
 export const checkoutSchema = z.object({
   customerId: z.string().optional().nullable(),
   employeeId: z.string().optional().nullable(),
-  items: z.array(saleItemSchema).min(1, 'Le panier est vide'),
+  items: z.array(saleItemSchema).min(1, 'Le panier est vide').max(1000, 'Trop de lignes'),
   type: z.enum(['sale', 'credit', 'reservation', 'exchange']).default('sale'),
-  payments: z.array(paymentSchema).default([]),
+  payments: z.array(paymentSchema).max(50, 'Trop de paiements').default([]),
   // Negative = supplement (customer chose to pay more than the total).
   discountAmount: z.coerce.number().optional(),
   taxRate: z.coerce.number().min(0).max(100).default(0),

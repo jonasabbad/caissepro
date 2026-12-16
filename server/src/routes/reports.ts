@@ -509,7 +509,7 @@ export default async function reportRoutes(app: FastifyInstance) {
 
   app.get('/reports', async (req: Req<unknown, Record<string, string>>) => {
     const type = (qStr(req.query.type) ?? 'sales') as ReportType;
-    if (!BUILDERS[type]) throw badRequest('Type de rapport invalide');
+    if (!Object.hasOwn(BUILDERS, type)) throw badRequest('Type de rapport invalide'); // H-13: own keys only
     assertReportAllowed(req, type);
     return ok({ report: await BUILDERS[type](req.auth.tenantId, period(req.query), req.query) });
   });
@@ -546,7 +546,7 @@ export default async function reportRoutes(app: FastifyInstance) {
 
   app.get('/reports/export', async (req: Req<unknown, Record<string, string>>, reply) => {
     const type = (qStr(req.query.type) ?? 'sales') as ReportType;
-    if (!BUILDERS[type]) throw badRequest('Type de rapport invalide');
+    if (!Object.hasOwn(BUILDERS, type)) throw badRequest('Type de rapport invalide'); // H-13: own keys only
     if (qStr(req.query.format) === 'pdf') throw badRequest("L'export PDF est généré dans le navigateur");
     assertReportAllowed(req, type);
     const p = period(req.query);

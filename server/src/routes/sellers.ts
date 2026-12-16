@@ -38,7 +38,7 @@ const profile = {
   storeId: z.string().optional().nullable(),
   commissionRate: z.coerce.number().min(0).max(100).optional().nullable(),
 };
-const accountSchema = z.object({ email, password, role: ROLE.default('cashier'), permissions: z.record(z.string(), z.any()).optional().nullable() });
+const accountSchema = z.object({ email, password, role: ROLE.default('cashier'), permissions: z.record(z.string(), z.any()).refine((r) => Object.keys(r).length <= 100, 'Trop de permissions').optional().nullable() });
 const createSchema = z.object({ ...profile, account: accountSchema.optional().nullable() });
 const updateSchema = z.object({ ...profile, firstName: profile.firstName.optional(), lastName: z.string().trim().max(80).optional(), role: ROLE.optional() });
 

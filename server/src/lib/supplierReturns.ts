@@ -188,7 +188,7 @@ export const createReturnSchema = z
         z.object({
           key: z.string().min(1),
           quantity: z.coerce.number().int().min(0).default(0),
-          soldUnitIds: z.array(z.string()).optional(),
+          soldUnitIds: z.array(z.string()).max(1000).optional(),
         }),
       )
       .min(1, 'Aucun article à retourner'),

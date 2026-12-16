@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma.js';
 import { newTenant } from './helpers.js';
 
+/** H-11: templates are saved only for real categories; these tests name theirs. */
+const realCategory = (tenantId: string, id: string) =>
+  prisma.category.create({ data: { id, tenantId, activityType: 'phone_seller', name: id, slug: `${id}-${tenantId.slice(0, 8)}` } });
+
 describe('label templates', () => {
   it('creates defaults lazily, saves per category, resolves device variants and resets', async () => {
-    const { api } = await newTenant();
+    const { api, tenant } = await newTenant();
+    await realCategory(tenant.id, 'cat-123');
     const su = (await api.get('/label-templates/__sold_units__')).body.data.template;
     expect([su.categoryId, su.isDefault, su.includeImei, su.template.width, su.template.barcodeType]).toEqual(['__sold_units__', true, true, 50, 'code128']);
     expect((await api.get('/label-templates')).body.data.templates).toHaveLength(0);
@@ -35,6 +40,8 @@ describe('label templates', () => {
     const get = async (id: string) => (await api.get(`/label-templates/${id}`)).body.data.template;
     const put = async (id: string, body: object) => (await api.put(`/label-templates/${id}`, body)).body.data.template;
     const raw = async (id: string) => (await prisma.labelTemplate.findFirstOrThrow({ where: { tenantId: tenant.id, categoryId: id, brand: null, deviceType: null } })).template;
+    await realCategory(tenant.id, 'cat-audio');
+    await realCategory(tenant.id, 'cat-repair');
 
     // Nothing changes for a shop that never set its phone label.
     await get('__sold_units__');

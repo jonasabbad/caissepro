@@ -92,7 +92,7 @@ const unitSchema = z.object({
   hasWarranty: z.boolean().optional(),
   warrantyDays: z.coerce.number().int().min(0).optional().nullable(),
   notes: z.string().optional().nullable(),
-  accessories: z.array(z.string()).optional().nullable(),
+  accessories: z.array(z.string()).max(50).optional().nullable(),
   imageUrl: z.string().max(500).optional().nullable(),
   boxBarcode: z.string().trim().max(64).optional().nullable(), // retail box EAN / UPC: remembered for the model, not stored on the device
   supplierId: z.string().optional().nullable(),

@@ -9,6 +9,7 @@
     "start": "node start.mjs",
     "db:init": "prisma migrate deploy && tsx prisma/seed.ts --demo",
     "db:seed": "tsx prisma/seed.ts",
+    "uploads:unused": "tsx scripts/unused-uploads.ts",
     "db:reset": "prisma migrate reset",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",

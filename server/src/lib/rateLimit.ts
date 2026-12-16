@@ -98,3 +98,10 @@ export async function guarded<T>(req: FastifyRequest, account: string, attempt: 
   }
   return r;
 }
+
+/** Uploads (CP-18): 120 files per 10 minutes per business. */
+export const uploadAttempts = new FailureLimiter(120, 10 * MIN);
+export function uploadLimit(tenantId: string) {
+  uploadAttempts.check(`upload:${tenantId}`);
+  uploadAttempts.fail(`upload:${tenantId}`);
+}

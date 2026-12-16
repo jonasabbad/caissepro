@@ -14,7 +14,7 @@ const userSchema = z.object({
   password: newPassword.optional(),
   firstName: z.string().trim().min(1, 'Le prénom est obligatoire'),
   lastName: z.string().trim().min(1, 'Le nom est obligatoire'),
-  roles: z.array(z.enum(ROLES)).min(1).default(['cashier']),
+  roles: z.array(z.enum(ROLES)).min(1).max(3).default(['cashier']),
   currentStoreId: z.string().optional().nullable(),
   isActive: z.boolean().optional(),
 });
