@@ -2,6 +2,7 @@
 import { useMoney } from '@/composables/useMoney';
 const money = useMoney();
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { closeKeyboard, focusForScan } from '@/utils/scanFocus';
 import { useI18n } from 'vue-i18n';
 import {
   ArrowPathIcon,
@@ -137,6 +138,7 @@ watch(
       query.value = '';
       lastLineId.value = null;
       await nextTick();
+      closeKeyboard();
       start();
     } else stop();
   },
@@ -146,7 +148,7 @@ watch(
 watch(cameraProblem, async (bad) => {
   if (bad && props.open) {
     await nextTick();
-    searchInput.value?.focus();
+    focusForScan(searchInput.value);
   }
 });
 onBeforeUnmount(() => clearTimeout(searchTimer));

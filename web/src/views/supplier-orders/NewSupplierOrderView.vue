@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { focusForScan } from '@/utils/scanFocus';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -58,7 +59,8 @@ const scanInput = ref(null);
 const query = ref('');
 const flash = ref(null); // { lineKey, message }
 const suggestions = computed(() => (query.value.trim() ? searchProducts(productList.value, query.value) : []));
-const focusScan = () => nextTick(() => scanInput.value?.focus());
+const focusScan = () => nextTick(() => focusForScan(scanInput.value));
+onMounted(focusScan);
 const lineKey = (i) => i.productId || `${i.brand}-${i.model}-${items.value.indexOf(i)}`;
 let flashTimer;
 function showAdded(line, merged) {
@@ -233,7 +235,6 @@ function submit() {
             type="text"
             inputmode="search"
             autocomplete="off"
-            autofocus
             class="input ps-10 text-base"
             :placeholder="t('supplierOrders.scan.placeholder')"
             :aria-label="t('supplierOrders.scan.placeholder')"

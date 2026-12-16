@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
+import { focusForScan } from '@/utils/scanFocus';
 import { useI18n } from 'vue-i18n';
 import { useQueryClient } from '@tanstack/vue-query';
 import { ArrowLeftIcon, CheckCircleIcon, MagnifyingGlassIcon, MinusIcon, PlusIcon } from '@heroicons/vue/24/outline';
@@ -72,7 +73,7 @@ async function validate() {
     toast.value = { show: true, message: apiErrorMessage(e, t('products.receiveError')), type: 'error' };
   } finally {
     saving.value = false;
-    inputRef.value?.focus();
+    focusForScan(inputRef.value);
   }
 }
 

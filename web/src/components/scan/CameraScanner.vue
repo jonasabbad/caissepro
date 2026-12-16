@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue';
+import { closeKeyboard, focusForScan } from '@/utils/scanFocus';
 import { useI18n } from 'vue-i18n';
 import { ArrowPathIcon, VideoCameraSlashIcon, XMarkIcon } from '@heroicons/vue/24/outline';
 import { useBarcodeCamera } from '@/composables/useBarcodeCamera';
@@ -33,7 +34,9 @@ watch(
     if (o) {
       manual.value = '';
       await nextTick();
-      manualInput.value?.focus();
+      // Computers: ready to type the code. Phones: the camera, without the keyboard over it (the field opens it).
+      closeKeyboard();
+      focusForScan(manualInput.value);
       start();
     } else stop();
   },

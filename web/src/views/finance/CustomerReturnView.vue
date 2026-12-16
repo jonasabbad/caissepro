@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
+import { focusForScan } from '@/utils/scanFocus';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -109,7 +110,7 @@ async function submit() {
   }
 }
 const searchInput = ref(null);
-onMounted(() => searchInput.value?.focus());
+onMounted(() => focusForScan(searchInput.value));
 </script>
 
 <template>

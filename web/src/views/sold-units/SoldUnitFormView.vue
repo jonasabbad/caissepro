@@ -2,6 +2,7 @@
 import { useMoney } from '@/composables/useMoney';
 const money = useMoney();
 import { computed, onMounted, ref, watch } from 'vue';
+import { focusForScan } from '@/utils/scanFocus';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -222,7 +223,7 @@ function onDeviceScan(code) {
   else lookupBox(c);
 }
 onMounted(() => {
-  if (isPhone.value && !isEdit.value) setTimeout(() => imeiInput.value?.focus(), 50);
+  if (isPhone.value && !isEdit.value) setTimeout(() => focusForScan(imeiInput.value), 50);
   // Handed over by "Scan to identify".
   if (!isEdit.value && typeof route.query.imei === 'string' && /^\d{15}$/.test(route.query.imei)) details.value.imei = route.query.imei;
   if (!isEdit.value && typeof route.query.box === 'string' && route.query.box) lookupBox(route.query.box);
@@ -309,7 +310,7 @@ function addAnotherToPurchase(type = deviceType.value) {
   box.value = { status: 'idle', model: null };
   recorded.value = null;
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (type === 'phone') setTimeout(() => imeiInput.value?.focus(), 50);
+  if (type === 'phone') setTimeout(() => focusForScan(imeiInput.value), 50);
 }
 // Opened from a purchase ("Add a device to this purchase"): supplier source, that supplier and purchase.
 onMounted(() => {

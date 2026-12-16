@@ -2,6 +2,7 @@
 import { useMoney } from '@/composables/useMoney';
 const money = useMoney();
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { focusForScan } from '@/utils/scanFocus';
 import { useI18n } from 'vue-i18n';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
@@ -723,7 +724,7 @@ function setDetailedMode(v) {
     /* private mode: Detailed next time */
   }
   // Ready to type or scan, except on a touch screen, where it would open the keyboard over the cards.
-  if (window.matchMedia('(pointer: fine)').matches) nextTick(() => searchInput.value?.focus());
+  nextTick(() => focusForScan(searchInput.value));
 }
 
 // ── Returns ──
@@ -1053,7 +1054,7 @@ function onKeydown(e) {
 }
 onMounted(() => {
   document.addEventListener('keydown', onKeydown);
-  searchInput.value?.focus();
+  focusForScan(searchInput.value);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown);
