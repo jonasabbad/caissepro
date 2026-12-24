@@ -219,6 +219,7 @@ export default {
       hint: 'Scan or type, then Enter. Scanning the same product again adds 1 to its quantity.',
       added: '{name} added',
       plusOne: '{name}: quantity {n}',
+      finishFirst: "Scan {code} not used: finish the product being entered first",
       unknown: 'Barcode {code} is not in your products yet: create it here.',
       createNamed: 'Create “{name}”',
       barcode: 'Barcode',

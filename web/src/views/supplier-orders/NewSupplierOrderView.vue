@@ -21,6 +21,7 @@ import { supplierOrdersApi } from '@/api/supplierOrders';
 import { formatCurrency } from '@/utils/format';
 import { apiErrorMessage } from '@/api/http';
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner';
+import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
 import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, maxQuantity, orderLimitIssue, searchProducts } from '@/utils/supplierOrderLines';
 import SearchableSelect from '@/components/ui/SearchableSelect.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
@@ -57,7 +58,7 @@ const limitIssue = computed(() => orderLimitIssue(items.value));
 // barcode opens the quick creation with the barcode filled in. Typing a name lists matching products to click.
 const scanInput = ref(null);
 const query = ref('');
-const flash = ref(null); // { lineKey, message }
+const flash = ref(null); // { key, message, warn? }
 const suggestions = computed(() => (query.value.trim() ? searchProducts(productList.value, query.value) : []));
 const focusScan = () => nextTick(() => focusForScan(scanInput.value));
 onMounted(focusScan);
@@ -98,8 +99,22 @@ async function handleCode(raw) {
 function onEnter() {
   handleCode(query.value);
 }
+// Scans one after another (a reader or a phone in continuous mode): each waits for the one before, none is dropped.
+let queue = Promise.resolve();
+const enqueue = (code) => (queue = queue.then(() => handleCode(code)).catch(() => undefined));
 // A hand-held reader works even when the cursor is not in the scan field (not while typing in another field).
-useBarcodeScanner((code) => !quickOpen.value && !deviceOpen.value && handleCode(code));
+useBarcodeScanner((code) => !quickOpen.value && !deviceOpen.value && enqueue(code));
+// A paired phone in Scanner mode: while this page is open its scans come here only (never to the POS cart), added
+// like a reader's scan; nothing to click. While a new product or a device is being entered, the scan is not used.
+usePhoneScanHandler((code) => {
+  if (quickOpen.value || deviceOpen.value) {
+    flash.value = { key: null, message: t('supplierOrders.scan.finishFirst', { code }), warn: true };
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flash.value = null), 4000);
+    return;
+  }
+  enqueue(code);
+});
 
 // ── Quick product creation (unknown barcode, or a new product) ──
 const quickOpen = ref(false);
@@ -265,7 +280,7 @@ function submit() {
           </div>
         </div>
         <p class="-mt-2 text-xs text-gray-500">{{ t('supplierOrders.scan.hint') }}</p>
-        <p v-if="flash" class="-mt-2 text-sm font-medium text-success-700" role="status">{{ flash.message }}</p>
+        <p v-if="flash" :class="['-mt-2 text-sm font-medium', flash.warn ? 'text-warning-700' : 'text-success-700']" role="status" data-testid="order-scan-flash">{{ flash.message }}</p>
 
         <!-- Quick product creation -->
         <div v-if="quickOpen" class="space-y-3 rounded-xl border border-primary-200 bg-primary-50/30 p-4" @keydown.enter.prevent="submitQuick">

@@ -219,6 +219,7 @@ export default {
       hint: 'Scannez ou tapez, puis Entrée. Scanner à nouveau le même produit ajoute 1 à sa quantité.',
       added: '{name} ajouté',
       plusOne: '{name} : quantité {n}',
+      finishFirst: "Scan {code} ignoré : terminez d’abord le produit en cours de saisie",
       unknown: 'Le code-barres {code} n’est pas encore dans vos produits : créez-le ici.',
       createNamed: 'Créer « {name} »',
       barcode: 'Code-barres',
