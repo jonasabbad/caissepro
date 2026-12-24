@@ -9,6 +9,7 @@ import { ok, type Req } from '../lib/route.js';
 import { CODE, lookupCode } from './scan.js';
 import { tenantSettings } from '../lib/tenant.js';
 import { DEVICE_TTL_MS, phoneDevice, sha256, touchDevice as touch } from '../lib/deviceAuth.js';
+import { describeDevice, parseHints } from '../lib/deviceModel.js';
 import { can, canSeeFinance, effectivePermissions, isOwner } from '../lib/permissions.js';
 import { parseJson } from '../lib/serialize.js';
 import type { Role } from '../lib/auth.js';
@@ -127,7 +128,14 @@ function phoneView(r: Awaited<ReturnType<typeof lookupCode>>, showCost: boolean)
   };
 }
 
-const deviceView = (d: { id: string; name: string; screenId: string | null; canSell: boolean; userId: string; scanCount: number; lastSeenAt: Date | null; createdAt: Date; expiresAt: Date; userAgent: string | null }) => ({
+/** Sent by the phone app: its browser's User-Agent Client Hints (Android model and version), as JSON. */
+const HINTS_HEADER = 'x-scanner-hints';
+/** A phone counts as online while its app is open: it checks in every 30 seconds. */
+const DEVICE_ONLINE_MS = 90_000;
+const deviceView = (d: { id: string; name: string; screenId: string | null; canSell: boolean; userId: string; scanCount: number; lastSeenAt: Date | null; createdAt: Date; expiresAt: Date; userAgent: string | null; hints?: string | null }) => ({
+  // Brand, model and system, as far as the phone's browser tells (never guessed).
+  info: describeDevice(d.userAgent, parseHints(d.hints)),
+  online: !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < DEVICE_ONLINE_MS,
   id: d.id,
   name: d.name,
   screenId: d.screenId,
@@ -274,6 +282,9 @@ export default async function scannerRoutes(app: FastifyInstance) {
   /** Exchanges a one-time QR code for this phone's own long-lived secret (returned once). */
   app.post('/scanner/device/claim', async (req: Req<{ code?: string; name?: string; userAgent?: string }>) => {
     const body = z.object({ code: z.string().min(20).max(100), name: z.string().trim().max(40).optional(), userAgent: z.string().max(300).optional() }).parse(req.body ?? {});
+    const ua = body.userAgent ?? (typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null);
+    const hints = parseHints(req.headers[HINTS_HEADER]);
+    const detected = describeDevice(ua, hints).label;
     const p = await prisma.scannerPairing.findUnique({ where: { tokenHash: sha256(body.code) } });
     if (!p) throw new HttpError(400, 'Code d’appairage invalide', 'PAIRING_INVALID');
     if (p.usedAt) throw new HttpError(400, 'Ce QR code a déjà servi : affichez-en un nouveau', 'PAIRING_USED');
@@ -290,12 +301,14 @@ export default async function scannerRoutes(app: FastifyInstance) {
         data: {
           tenantId: p.tenantId,
           userId: p.userId,
-          name: uniqueName(body.name || 'Téléphone', others.map((o) => o.name)),
+          // Named after the detected model ("Samsung Galaxy S24 Ultra", "Apple iPhone"); "iPhone 2" if one has it already.
+          name: uniqueName((detected || body.name || 'Téléphone').slice(0, 40), others.map((o) => o.name)),
           tokenHash: sha256(token),
           screenId: p.screenId,
           canSell: p.canSell,
           storeId: p.storeId,
-          userAgent: body.userAgent ?? (typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null),
+          userAgent: ua,
+          hints: hints ? JSON.stringify(hints) : null,
           lastSeenAt: new Date(),
           expiresAt: new Date(Date.now() + DEVICE_TTL_MS),
         },
@@ -309,7 +322,11 @@ export default async function scannerRoutes(app: FastifyInstance) {
 
   app.get('/scanner/device/session', async (req) => {
     const { device, user } = await phoneDevice(req);
-    const d = await touch(device.id);
+    // What the phone says about itself, refreshed (also for phones paired before it was kept; and after a system update).
+    const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null;
+    const hints = parseHints(req.headers[HINTS_HEADER]);
+    const hintsJson = hints ? JSON.stringify(hints) : device.hints;
+    const d = await touch(device.id, { ...(ua && ua !== device.userAgent ? { userAgent: ua } : {}), ...(hintsJson !== device.hints ? { hints: hintsJson } : {}) });
     const [tenant, store, screens] = await Promise.all([
       prisma.tenant.findUnique({ where: { id: d.tenantId }, select: { name: true } }),
       user.currentStoreId ? prisma.store.findUnique({ where: { id: user.currentStoreId }, select: { name: true } }) : null,

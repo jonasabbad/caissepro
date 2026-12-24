@@ -41,6 +41,27 @@ export const scannerApi = {
   },
 };
 
+let hintsPromise = null;
+/**
+ * What this phone's browser tells about the device beyond its User-Agent, so the computer can show its model: on Android
+ * Chrome / Edge / Samsung Internet the User-Agent Client Hints (model code, real Android version); everywhere, whether
+ * the screen is a touch screen (an iPad's Safari presents itself as a Mac). iPhone browsers give no model: none is sent.
+ */
+export function deviceHints() {
+  hintsPromise ??= (async () => {
+    const hints = { touch: (navigator.maxTouchPoints || 0) > 1 };
+    try {
+      const values = await Promise.race([navigator.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion']), new Promise((r) => setTimeout(r, 1500))]);
+      if (values?.model) hints.model = String(values.model).slice(0, 60);
+      if (values?.platformVersion) hints.platformVersion = String(values.platformVersion).slice(0, 20);
+    } catch {
+      /* not offered by this browser */
+    }
+    return JSON.stringify(hints);
+  })();
+  return hintsPromise;
+}
+
 function phoneClient(headers) {
   const client = axios.create({ baseURL: '/api/v1', headers: { 'Content-Type': 'application/json', ...headers }, timeout: 20_000 });
   client.interceptors.response.use(
@@ -58,7 +79,7 @@ function phoneClient(headers) {
 
 /** Exchanges a one-time QR code for this phone's own secret (returned once, kept by the phone). */
 export async function claimPhone(code, name) {
-  const { data } = await phoneClient({}).post('/scanner/device/claim', { code, name, userAgent: navigator.userAgent.slice(0, 300) });
+  const { data } = await phoneClient({ 'x-scanner-hints': await deviceHints() }).post('/scanner/device/claim', { code, name, userAgent: navigator.userAgent.slice(0, 300) });
   return data.data;
 }
 
@@ -71,7 +92,7 @@ export function phoneScannerApi(token) {
   const client = phoneClient({ 'x-scanner-device': token });
   return {
     async session() {
-      const { data } = await client.get('/scanner/device/session');
+      const { data } = await client.get('/scanner/device/session', { headers: { 'x-scanner-hints': await deviceHints() } });
       return data.data;
     },
     async scan(code, send) {

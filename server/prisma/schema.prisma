@@ -939,6 +939,8 @@ model ScannerDevice {
   canSell    Boolean   @default(false)
   storeId    String? // the store its sales go to (the computer's store when it was paired)
   userAgent  String?   @db.Text
+  /// What the browser says about the device beyond its User-Agent (lib/deviceModel.ts): JSON, refreshed on each connection.
+  hints      String?   @db.VarChar(300)
   scanCount  Int       @default(0)
   lastSeenAt DateTime?
   expiresAt  DateTime // moves forward each time the phone is used

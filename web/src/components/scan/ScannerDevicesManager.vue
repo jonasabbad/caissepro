@@ -85,7 +85,12 @@ onBeforeUnmount(() => {
 });
 
 const screenName = (id) => screens.value.find((s) => s.id === id)?.name;
-const seenRecently = (d) => d.lastSeenAt && Date.now() - new Date(d.lastSeenAt).getTime() < 2 * 60_000;
+const seenRecently = (d) => d.online ?? (d.lastSeenAt && Date.now() - new Date(d.lastSeenAt).getTime() < 2 * 60_000);
+/** "Apple iPhone · iOS 18.2": the device as its browser describes it (the server never guesses a model). */
+const deviceLine = (d) => [d.info?.label, d.info?.os && d.info?.osVersion ? `${d.info.os} ${d.info.osVersion}` : d.info?.label === d.info?.os ? '' : d.info?.os].filter(Boolean).join(' · ');
+/** iPhones and iPads never give their exact model, nor some Android browsers: say so, the name can be changed. */
+const modelHidden = (d) => !!d.info && !(d.info.exact && d.info.model);
+const shortId = (id) => String(id).slice(0, 8).toUpperCase();
 
 // ── This computer ──
 const editingScreen = ref(false);
@@ -294,8 +299,17 @@ async function copy() {
                 <span class="truncate">{{ d.name }}</span>
                 <span class="h-2 w-2 shrink-0 rounded-full" :class="seenRecently(d) ? 'bg-success-500' : 'bg-gray-300'" />
               </p>
+              <p class="mt-0.5 text-xs text-gray-700" :data-testid="`device-model-${d.id}`">
+                {{ deviceLine(d) || t('scan.devices.unidentified') }}
+                <span v-if="modelHidden(d)" class="text-gray-500"> · {{ t('scan.devices.modelHidden') }}</span>
+              </p>
               <p class="mt-0.5 text-xs text-gray-500">
-                {{ d.lastSeenAt ? t('scan.devices.lastSeen', { date: formatDateTime(d.lastSeenAt) }) : '' }} · {{ t('scan.devices.scans', { n: d.scanCount }) }}
+                <span :class="seenRecently(d) ? 'font-medium text-success-700' : ''" :data-testid="`device-status-${d.id}`">{{ seenRecently(d) ? t('scan.devices.online') : t('scan.devices.offline') }}</span>
+                <template v-if="d.lastSeenAt"> · {{ t('scan.devices.lastSeen', { date: formatDateTime(d.lastSeenAt) }) }}</template>
+                · {{ t('scan.devices.pairedOn', { date: formatDateTime(d.createdAt) }) }}
+              </p>
+              <p class="mt-0.5 text-xs text-gray-500">
+                <span dir="ltr" class="font-mono" :title="d.id">{{ t('scan.devices.deviceId', { id: shortId(d.id) }) }}</span> · {{ t('scan.devices.scans', { n: d.scanCount }) }}
                 <template v-if="d.authorizedBy"> · {{ t('scan.devices.authorizedBy', { name: d.authorizedBy }) }}</template>
               </p>
             </div>
