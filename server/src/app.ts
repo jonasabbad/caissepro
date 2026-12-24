@@ -10,6 +10,7 @@ import { Prisma } from './lib/prisma.js';
 import { routes } from './routes/index.js';
 import { UPLOAD_DIR, isPrivateUpload } from './lib/uploads.js';
 import { hideMoney } from './lib/moneyVisibility.js';
+import { CLIENT_HINTS } from './lib/deviceModel.js';
 import { mkdirSync } from 'node:fs';
 
 /**
@@ -91,6 +92,9 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'SAMEORIGIN');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+    // Chromium browsers (Chrome, Edge, Samsung Internet) then send the phone's model and Android version with each
+    // request: the Authorized phones list names them (lib/deviceModel.ts). Safari sends none.
+    reply.header('Accept-CH', CLIENT_HINTS);
     // H-07: report-only first; browsers report what the policy would block to /api/v1/csp-report (server log).
     reply.header('Content-Security-Policy-Report-Only', CSP);
   });
@@ -175,7 +179,11 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
         return reply.status(404).send({ success: false, message: `Cannot ${req.method} ${req.url}`, error: 'Not Found', statusCode: 404 });
       }
       // CaissePro Mobile (the phone app) has its own page: its manifest and iPhone tags are in it from the start.
-      if (/^\/scanner(\/|\?|#|$)/.test(req.url) && existsSync(path.join(webDist, 'scanner.html'))) return reply.sendFile('scanner.html');
+      if (/^\/scanner(\/|\?|#|$)/.test(req.url) && existsSync(path.join(webDist, 'scanner.html'))) {
+        // The phone app's page asks for the hints on its very first load (the browser retries once with them).
+        reply.header('Critical-CH', CLIENT_HINTS);
+        return reply.sendFile('scanner.html');
+      }
       return reply.sendFile('index.html');
     });
   }

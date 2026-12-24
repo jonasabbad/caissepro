@@ -9,7 +9,7 @@ import { ok, type Req } from '../lib/route.js';
 import { CODE, lookupCode } from './scan.js';
 import { tenantSettings } from '../lib/tenant.js';
 import { DEVICE_TTL_MS, phoneDevice, sha256, touchDevice as touch } from '../lib/deviceAuth.js';
-import { describeDevice, parseHints } from '../lib/deviceModel.js';
+import { describeDevice, hintsFromHeaders, mergeHints, parseHints } from '../lib/deviceModel.js';
 import { can, canSeeFinance, effectivePermissions, isOwner } from '../lib/permissions.js';
 import { parseJson } from '../lib/serialize.js';
 import type { Role } from '../lib/auth.js';
@@ -81,6 +81,12 @@ function lanAddresses() {
 }
 
 /** "iPhone", "iPhone 2"…: names stay distinguishable in the lists (they can be renamed). */
+/** A name CaissePro gave by itself (the detected device, or the generic names of earlier versions), maybe numbered. */
+function isAutoName(current: string, detected: string) {
+  const base = current.replace(/ \d+$/, '').toLowerCase();
+  return base === detected.toLowerCase() || ['téléphone', 'iphone', 'ipad', 'android', 'apple iphone', 'apple ipad'].includes(base) || base.startsWith('android · ');
+}
+
 function uniqueName(base: string, taken: string[]) {
   const used = new Set(taken.map((n) => n.toLowerCase()));
   if (!used.has(base.toLowerCase())) return base;
@@ -132,9 +138,11 @@ function phoneView(r: Awaited<ReturnType<typeof lookupCode>>, showCost: boolean)
 const HINTS_HEADER = 'x-scanner-hints';
 /** A phone counts as online while its app is open: it checks in every 30 seconds. */
 const DEVICE_ONLINE_MS = 90_000;
-const deviceView = (d: { id: string; name: string; screenId: string | null; canSell: boolean; userId: string; scanCount: number; lastSeenAt: Date | null; createdAt: Date; expiresAt: Date; userAgent: string | null; hints?: string | null }) => ({
-  // Brand, model and system, as far as the phone's browser tells (never guessed).
-  info: describeDevice(d.userAgent, parseHints(d.hints)),
+const deviceView = (d: { id: string; name: string; screenId: string | null; canSell: boolean; userId: string; scanCount: number; lastSeenAt: Date | null; createdAt: Date; expiresAt: Date; userAgent: string | null; hints?: string | null; model?: string | null }) => ({
+  // Brand, model and system, as far as the phone's browser tells (never guessed), or the model set by hand.
+  info: describeDevice(d.userAgent, parseHints(d.hints), d.model),
+  // What the phone reported, shown on request in the list (to check why a model is or is not recognized).
+  reported: { userAgent: d.userAgent, hints: parseHints(d.hints) },
   online: !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < DEVICE_ONLINE_MS,
   id: d.id,
   name: d.name,
@@ -253,9 +261,19 @@ export default async function scannerRoutes(app: FastifyInstance) {
       return ok({ devices: devices.map((d) => ({ ...deviceView(d), authorizedBy: userName.get(d.userId) || null })), screens });
     });
 
-    screen.patch('/scanner/devices/:id', async (req: Req<{ name?: string; screenId?: string | null; canSell?: boolean }, unknown, { id: string }>) => {
+    // `model`: the exact model typed or picked on the computer, for a phone that does not tell it (null: detect again).
+    screen.patch('/scanner/devices/:id', async (req: Req<{ name?: string; screenId?: string | null; canSell?: boolean; model?: string | null }, unknown, { id: string }>) => {
       const d = await ownDevice(req, req.params.id);
-      const body = z.object({ name: name.optional(), screenId: z.string().uuid().nullable().optional(), canSell: z.boolean().optional() }).parse(req.body ?? {});
+      const body = z
+        .object({ name: name.optional(), screenId: z.string().uuid().nullable().optional(), canSell: z.boolean().optional(), model: z.string().trim().max(60).nullable().optional() })
+        .parse(req.body ?? {});
+      const model = body.model === undefined ? undefined : body.model || null;
+      // A phone still called by its automatic name ("Apple iPhone", "iPhone 2") takes the model as its name.
+      let rename: string | undefined;
+      if (model && !body.name && isAutoName(d.name, describeDevice(d.userAgent, parseHints(d.hints), d.model).label)) {
+        const others = await prisma.scannerDevice.findMany({ where: { tenantId: d.tenantId, revokedAt: null, id: { not: d.id } }, select: { name: true } });
+        rename = uniqueName(describeDevice(d.userAgent, parseHints(d.hints), model).label.slice(0, 40), others.map((o) => o.name));
+      }
       if (body.screenId) await ownScreen(req, body.screenId);
       // Selling is always as the user who authorized the phone: that account must be able to sell.
       if (body.canSell) {
@@ -264,7 +282,12 @@ export default async function scannerRoutes(app: FastifyInstance) {
       }
       const u = await prisma.scannerDevice.update({
         where: { id: d.id },
-        data: { ...(body.name ? { name: body.name } : {}), ...(body.screenId !== undefined ? { screenId: body.screenId } : {}), ...(body.canSell !== undefined ? { canSell: body.canSell } : {}) },
+        data: {
+          ...(body.name || rename ? { name: body.name || rename } : {}),
+          ...(body.screenId !== undefined ? { screenId: body.screenId } : {}),
+          ...(body.canSell !== undefined ? { canSell: body.canSell } : {}),
+          ...(model !== undefined ? { model } : {}),
+        },
       });
       return ok({ device: deviceView(u) });
     });
@@ -283,7 +306,7 @@ export default async function scannerRoutes(app: FastifyInstance) {
   app.post('/scanner/device/claim', async (req: Req<{ code?: string; name?: string; userAgent?: string }>) => {
     const body = z.object({ code: z.string().min(20).max(100), name: z.string().trim().max(40).optional(), userAgent: z.string().max(300).optional() }).parse(req.body ?? {});
     const ua = body.userAgent ?? (typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null);
-    const hints = parseHints(req.headers[HINTS_HEADER]);
+    const hints = mergeHints(parseHints(req.headers[HINTS_HEADER]), hintsFromHeaders(req.headers));
     const detected = describeDevice(ua, hints).label;
     const p = await prisma.scannerPairing.findUnique({ where: { tokenHash: sha256(body.code) } });
     if (!p) throw new HttpError(400, 'Code d’appairage invalide', 'PAIRING_INVALID');
@@ -323,8 +346,14 @@ export default async function scannerRoutes(app: FastifyInstance) {
   app.get('/scanner/device/session', async (req) => {
     const { device, user } = await phoneDevice(req);
     // What the phone says about itself, refreshed (also for phones paired before it was kept; and after a system update).
-    const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null;
-    const hints = parseHints(req.headers[HINTS_HEADER]);
+    // A paired phone stays the same device: what it reports now never erases what it told before (Chrome's "Desktop
+    // site" poses as a computer and hides the model).
+    const mobile = (u: string | null | undefined) => /Android|iPhone|iPad/.test(u ?? '');
+    const sent = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null;
+    const posing = mobile(device.userAgent) && !mobile(sent); // its hints then describe a computer: not used
+    const ua = posing ? device.userAgent : sent;
+    // The app's hints, else the browser's own (Accept-CH): an app page opened before an update still sends those.
+    const hints = posing ? parseHints(device.hints) : mergeHints(parseHints(req.headers[HINTS_HEADER]), hintsFromHeaders(req.headers), parseHints(device.hints));
     const hintsJson = hints ? JSON.stringify(hints) : device.hints;
     const d = await touch(device.id, { ...(ua && ua !== device.userAgent ? { userAgent: ua } : {}), ...(hintsJson !== device.hints ? { hints: hintsJson } : {}) });
     const [tenant, store, screens] = await Promise.all([

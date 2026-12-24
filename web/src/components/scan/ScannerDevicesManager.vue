@@ -92,6 +92,21 @@ const deviceLine = (d) => [d.info?.label, d.info?.os && d.info?.osVersion ? `${d
 const modelHidden = (d) => !!d.info && !(d.info.exact && d.info.model);
 const shortId = (id) => String(id).slice(0, 8).toUpperCase();
 
+// The exact model, typed or picked here when the phone does not tell it (iPhones never do); kept for this phone.
+const IPHONES = ["iPhone 8", "iPhone 8 Plus", "iPhone X", "iPhone XR", "iPhone XS", "iPhone XS Max", "iPhone 11", "iPhone 11 Pro", "iPhone 11 Pro Max", "iPhone SE (2nd generation)", "iPhone 12 mini", "iPhone 12", "iPhone 12 Pro", "iPhone 12 Pro Max", "iPhone 13 mini", "iPhone 13", "iPhone 13 Pro", "iPhone 13 Pro Max", "iPhone SE (3rd generation)", "iPhone 14", "iPhone 14 Plus", "iPhone 14 Pro", "iPhone 14 Pro Max", "iPhone 15", "iPhone 15 Plus", "iPhone 15 Pro", "iPhone 15 Pro Max", "iPhone 16", "iPhone 16 Plus", "iPhone 16 Pro", "iPhone 16 Pro Max", "iPhone 16e", "iPhone 17", "iPhone Air", "iPhone 17 Pro", "iPhone 17 Pro Max"];
+const modelId = ref(null);
+const modelDraft = ref('');
+function editModel(d) {
+  modelId.value = d.id;
+  modelDraft.value = d.info?.manual ? d.info.label.replace(/^Apple /, '') : '';
+}
+async function saveModel(d, value = modelDraft.value) {
+  await scannerApi.updateDevice(d.id, { model: value.trim() || null }).catch((e) => (error.value = apiErrorMessage(e)));
+  modelId.value = null;
+  load();
+}
+const reportedOpen = ref(null);
+
 // ── This computer ──
 const editingScreen = ref(false);
 const screenDraft = ref('');
@@ -299,9 +314,33 @@ async function copy() {
                 <span class="truncate">{{ d.name }}</span>
                 <span class="h-2 w-2 shrink-0 rounded-full" :class="seenRecently(d) ? 'bg-success-500' : 'bg-gray-300'" />
               </p>
-              <p class="mt-0.5 text-xs text-gray-700" :data-testid="`device-model-${d.id}`">
+              <form v-if="modelId === d.id" class="mt-1 flex gap-2" @submit.prevent="saveModel(d)">
+                <input
+                  v-model="modelDraft"
+                  class="input py-1.5 text-sm"
+                  maxlength="60"
+                  :list="`models-${d.id}`"
+                  :placeholder="d.info?.os === 'iOS' ? 'iPhone 11 Pro' : 'Galaxy S24 Ultra'"
+                  :aria-label="t('scan.devices.model')"
+                  :data-testid="`device-model-input-${d.id}`"
+                />
+                <datalist :id="`models-${d.id}`"><option v-for="m in d.info?.os === 'iOS' ? IPHONES : []" :key="m" :value="m" /></datalist>
+                <button type="submit" class="btn-primary btn-sm" :aria-label="t('common.save')"><CheckIcon class="h-4 w-4" /></button>
+                <button type="button" class="btn-secondary btn-sm" @click="modelId = null">{{ t('common.cancel') }}</button>
+              </form>
+              <p v-else class="mt-0.5 text-xs text-gray-700" :data-testid="`device-model-${d.id}`">
                 {{ deviceLine(d) || t('scan.devices.unidentified') }}
-                <span v-if="modelHidden(d)" class="text-gray-500"> · {{ t('scan.devices.modelHidden') }}</span>
+                <span v-if="d.info?.manual" class="text-gray-500"> · {{ t('scan.devices.modelManual') }}</span>
+                <span v-else-if="modelHidden(d)" class="text-gray-500"> · {{ t('scan.devices.modelHidden') }}</span>
+                <template v-if="mayChange(d)">
+                  ·
+                  <button type="button" class="font-medium text-primary-700 hover:underline" :data-testid="`device-model-edit-${d.id}`" @click="editModel(d)">
+                    {{ d.info?.manual || modelHidden(d) ? t('scan.devices.setModel') : t('scan.devices.changeModel') }}
+                  </button>
+                  <template v-if="d.info?.manual">
+                    · <button type="button" class="text-gray-500 hover:underline" @click="saveModel(d, '')">{{ t('scan.devices.detectModel') }}</button>
+                  </template>
+                </template>
               </p>
               <p class="mt-0.5 text-xs text-gray-500">
                 <span :class="seenRecently(d) ? 'font-medium text-success-700' : ''" :data-testid="`device-status-${d.id}`">{{ seenRecently(d) ? t('scan.devices.online') : t('scan.devices.offline') }}</span>
@@ -311,7 +350,12 @@ async function copy() {
               <p class="mt-0.5 text-xs text-gray-500">
                 <span dir="ltr" class="font-mono" :title="d.id">{{ t('scan.devices.deviceId', { id: shortId(d.id) }) }}</span> · {{ t('scan.devices.scans', { n: d.scanCount }) }}
                 <template v-if="d.authorizedBy"> · {{ t('scan.devices.authorizedBy', { name: d.authorizedBy }) }}</template>
+                · <button type="button" class="hover:underline" :aria-expanded="reportedOpen === d.id" @click="reportedOpen = reportedOpen === d.id ? null : d.id">{{ t('scan.devices.reported') }}</button>
               </p>
+              <dl v-if="reportedOpen === d.id" class="mt-1 space-y-0.5 rounded bg-gray-50 p-2 font-mono text-[11px] leading-snug text-gray-600" dir="ltr" :data-testid="`device-reported-${d.id}`">
+                <div><dt class="inline font-semibold">User-Agent: </dt><dd class="inline break-all">{{ d.reported?.userAgent || '—' }}</dd></div>
+                <div><dt class="inline font-semibold">Client hints: </dt><dd class="inline break-all">{{ d.reported?.hints ? JSON.stringify(d.reported.hints) : '—' }}</dd></div>
+              </dl>
             </div>
             <div class="flex shrink-0 gap-1">
               <button type="button" class="rounded p-1 text-gray-500 hover:bg-gray-100" :title="t('scan.devices.rename')" :aria-label="t('scan.devices.rename')" @click="editDevice(d)">

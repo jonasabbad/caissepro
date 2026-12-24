@@ -941,6 +941,7 @@ model ScannerDevice {
   userAgent  String?   @db.Text
   /// What the browser says about the device beyond its User-Agent (lib/deviceModel.ts): JSON, refreshed on each connection.
   hints      String?   @db.VarChar(300)
+  model      String?   @db.VarChar(60) // set by hand on a computer when the phone does not tell it (iPhone)
   scanCount  Int       @default(0)
   lastSeenAt DateTime?
   expiresAt  DateTime // moves forward each time the phone is used

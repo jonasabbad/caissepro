@@ -51,7 +51,8 @@ export function deviceHints() {
   hintsPromise ??= (async () => {
     const hints = { touch: (navigator.maxTouchPoints || 0) > 1 };
     try {
-      const values = await Promise.race([navigator.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion']), new Promise((r) => setTimeout(r, 1500))]);
+      const values = await Promise.race([navigator.userAgentData?.getHighEntropyValues?.(['model', 'platform', 'platformVersion']), new Promise((r) => setTimeout(r, 1500))]);
+      if (values?.platform) hints.platform = String(values.platform).slice(0, 20);
       if (values?.model) hints.model = String(values.model).slice(0, 60);
       if (values?.platformVersion) hints.platformVersion = String(values.platformVersion).slice(0, 20);
     } catch {
