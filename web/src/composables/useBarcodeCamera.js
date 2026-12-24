@@ -8,8 +8,9 @@ import { createScanGate } from '@/utils/posScan';
  * Uses the browser's native BarcodeDetector when it has one, otherwise ZXing (@zxing/browser, MIT, loaded on demand).
  * `start()` opens the camera into `video` and calls `onCode(code)` once, then stops the camera; call `start()` again
  * for the next code. With `{ continuous: true }` the camera stays on and every new read is delivered (the same barcode
- * held in view counts once, see createScanGate). The camera needs a secure page (https or localhost); `error` says
- * why it could not start.
+ * held in view counts once, see createScanGate). With `{ rawQr: true }` a QR code is delivered as it is written (a
+ * pairing link, say) instead of the product code taken from it. The camera needs a secure page (https or localhost);
+ * `error` says why it could not start.
  */
 const FORMATS_NATIVE = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
 const backFirst = (list) => [...list].sort((a, b) => Number(/back|rear|environment|arrière/i.test(b.label)) - Number(/back|rear|environment|arrière/i.test(a.label)));
@@ -40,7 +41,7 @@ export function cameraErrorCode(e) {
   return 'failed';
 }
 
-export function useBarcodeCamera(video, onCode, { continuous = false } = {}) {
+export function useBarcodeCamera(video, onCode, { continuous = false, rawQr = false } = {}) {
   const status = ref('idle'); // idle | starting | scanning | error
   const error = ref(''); // insecure | denied | nocamera | failed
   const cameras = ref([]);
@@ -66,7 +67,7 @@ export function useBarcodeCamera(video, onCode, { continuous = false } = {}) {
   }
 
   function deliver(raw, isQr = false) {
-    const code = isQr ? codeFromScan(raw) : String(raw || '').trim();
+    const code = isQr && !rawQr ? codeFromScan(raw) : String(raw || '').trim();
     if (!code || done) return;
     if (continuous) {
       if (!gate.accept(code)) return;

@@ -1,5 +1,9 @@
 export default {
   serverErrors: {
+    deviceNoSales: "هذا الهاتف غير مسموح له بالبيع: اسمح له بذلك من حاسوب",
+    phoneDirectSaleOnly: "على الهاتف: البيع المباشر فقط",
+    accountCannotSellPhone: "لا يمكن لحسابك البيع: سيتمكن هذا الهاتف من المسح فقط",
+    pairingUserCannotSell: "الحساب الذي رخّص هذا الهاتف لا يمكنه البيع",
     depositAlreadyRefunded: "تم ردّ العربون من قبل",
     invalidCredentials: "البريد الإلكتروني أو كلمة المرور غير صحيحة",
     saleItemNotFound: "سطر البيع غير موجود",

@@ -13,7 +13,7 @@ const routes = [
   // ── Public site ──
   { path: '/', name: 'home', component: page('public/LandingView'), meta: { public: true } },
   { path: '/ar', name: 'home-ar', component: page('public/LandingView'), meta: { public: true, locale: 'ar' } },
-  // CaissePro Scanner, the phone app (installable): signed in on the phone, or paired by a computer's QR code.
+  // CaissePro Mobile, the phone app (installable): Mobile POS and Scanner, paired once by a computer's QR code.
   { path: '/scanner', name: 'phone-scanner', component: page('scan/ScannerView'), meta: { public: true } },
   // Public repair status page, opened by scanning the QR code on a repair ticket.
   { path: '/track/:token', name: 'repair-tracking', component: page('public/RepairTrackingView'), meta: { public: true } },
@@ -130,7 +130,7 @@ export const router = createRouter({
 });
 
 router.afterEach((to) => {
-  document.title = to.meta.title ? `${to.meta.title} — CaissePro` : 'CaissePro';
+  document.title = to.meta.title ? `${to.meta.title} — CaissePro` : to.path.startsWith('/scanner') ? 'CaissePro Mobile' : 'CaissePro';
 });
 
 router.beforeEach(async (to, from) => {

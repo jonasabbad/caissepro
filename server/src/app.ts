@@ -174,6 +174,8 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
       if (req.url.startsWith('/api/') || req.url.startsWith('/uploads/')) {
         return reply.status(404).send({ success: false, message: `Cannot ${req.method} ${req.url}`, error: 'Not Found', statusCode: 404 });
       }
+      // CaissePro Mobile (the phone app) has its own page: its manifest and iPhone tags are in it from the start.
+      if (/^\/scanner(\/|\?|#|$)/.test(req.url) && existsSync(path.join(webDist, 'scanner.html'))) return reply.sendFile('scanner.html');
       return reply.sendFile('index.html');
     });
   }

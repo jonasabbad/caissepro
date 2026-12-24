@@ -17,6 +17,18 @@ export default defineConfig(({ mode }) => {
       vue(),
       ...(phone && !cert ? [basicSsl({ name: 'caissepro-local' })] : []),
       // Development only: a local test certificate (public/*.crt, never committed) is offered for install on a phone.
+      // CaissePro Mobile has its own page (scanner.html: its manifest and iPhone tags built in); the server does the same
+      // in production (server/src/app.ts).
+      {
+        name: 'scanner-page',
+        apply: 'serve',
+        configureServer: (s) =>
+          void s.middlewares.use((req, _res, next) => {
+            const [p, q] = (req.url || '').split('?');
+            if (/^\/scanner(\/.*)?$/.test(p) && req.headers.accept?.includes('text/html')) req.url = `/scanner.html${q ? `?${q}` : ''}`;
+            next();
+          }),
+      },
       { name: 'dev-cert-type', apply: 'serve', configureServer: (s) => void s.middlewares.use((req, res, next) => (req.url?.split('?')[0].endsWith('.crt') && res.setHeader('Content-Type', 'application/x-x509-ca-cert'), next())) },
     ],
     resolve: {
@@ -27,6 +39,7 @@ export default defineConfig(({ mode }) => {
       // on Safari 14-15 keep working.
       target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
       rollupOptions: {
+        input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), scanner: fileURLToPath(new URL('./scanner.html', import.meta.url)) },
         output: {
           // The framework and the icons are shared by every screen: two files cached for a long time, instead of
           // dozens of tiny files fetched (and re-checked) one by one. Heavy libraries (charts, PDF, camera) stay in

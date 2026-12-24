@@ -19,6 +19,7 @@ import { apiErrorMessage } from '@/api/http';
 import { formatDateTime, hasManagerRole } from '@/utils/format';
 import { settingsApi } from '@/api/misc';
 import { useAuthStore } from '@/stores/auth';
+import { can } from '@/utils/permissions';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 
 /**
@@ -32,6 +33,9 @@ const { state, renameScreen, phoneUrl } = usePhoneScanner();
 // "Show cost in CaissePro Scanner" (business setting; managers change it).
 const auth = useAuthStore();
 const canManage = computed(() => hasManagerRole(auth.currentUser?.roles));
+// Mobile POS: a phone may also sell, as the account that authorizes it (so only an account that may sell offers it).
+const maySell = computed(() => can(auth.currentUser, 'pos', 'create'));
+const allowSales = ref(true);
 const showCost = ref(false);
 const savingCost = ref(false);
 settingsApi
@@ -111,6 +115,12 @@ async function saveDevice(d) {
   editingId.value = null;
   load();
 }
+// Selling on the phone, changed or withdrawn here; its pairing (and scanning) stays.
+async function setCanSell(d, value) {
+  await scannerApi.updateDevice(d.id, { canSell: value }).catch((e) => (error.value = apiErrorMessage(e)));
+  load();
+}
+const mayChange = (d) => canManage.value || d.userId === auth.currentUser?.id;
 async function setTarget(d, screenId) {
   await scannerApi.updateDevice(d.id, { screenId: screenId || null }).catch((e) => (error.value = apiErrorMessage(e)));
   load();
@@ -137,10 +147,10 @@ watch(url, async (u) => (qr.value = u ? await QRCode.toDataURL(u, { width: 260, 
 async function addPhone() {
   error.value = '';
   try {
-    const r = await scannerApi.pair(state.screen?.id);
+    const r = await scannerApi.pair(state.screen?.id, maySell.value && allowSales.value);
     host.value = host.value || r.lanAddresses?.[0] || '';
     if (!state.lanAddresses.length) state.lanAddresses = r.lanAddresses || [];
-    pairing.value = { id: r.pairing.id, token: r.token, expiresAt: r.pairing.expiresAt, status: 'waiting', device: null };
+    pairing.value = { id: r.pairing.id, token: r.token, expiresAt: r.pairing.expiresAt, canSell: !!r.pairing.canSell, status: 'waiting', device: null };
     clearInterval(pairPoll);
     pairPoll = setInterval(checkPairing, 2000);
   } catch (e) {
@@ -227,6 +237,9 @@ async function copy() {
       <template v-if="pairing.status === 'waiting'">
         <div class="mt-2 flex justify-center"><img v-if="qr" :src="qr" :alt="t('scan.pair.qrAlt')" class="h-56 w-56 rounded-lg border border-gray-200 bg-white" /></div>
         <p class="mt-2 text-center text-gray-700">{{ t('scan.devices.scanOnce') }}</p>
+        <p class="text-center text-xs font-medium" :class="pairing.canSell ? 'text-primary-700' : 'text-gray-500'" data-testid="pair-grants">
+          {{ pairing.canSell ? t('scan.mobilePos.grantsSales', { name: [auth.currentUser?.firstName, auth.currentUser?.lastName].filter(Boolean).join(' ') }) : t('scan.mobilePos.grantsScanOnly') }}
+        </p>
         <p class="text-center text-xs text-gray-500">{{ t('scan.devices.qrValid', { date: formatDateTime(pairing.expiresAt) }) }}</p>
         <div v-if="onLocalhost && state.lanAddresses.length > 1" class="mt-2">
           <label class="label text-xs" for="pair-host">{{ t('scan.pair.network') }}</label>
@@ -262,6 +275,10 @@ async function copy() {
         <p class="text-xs font-semibold uppercase tracking-wide text-gray-500">{{ t('scan.devices.phones') }}</p>
         <button v-if="!pairing || pairing.status !== 'waiting'" type="button" class="btn-primary btn-sm" @click="addPhone"><PlusIcon class="h-4 w-4" /> {{ t('scan.devices.addPhone') }}</button>
       </div>
+      <label v-if="maySell && (!pairing || pairing.status !== 'waiting')" class="mb-2 flex items-start gap-2 rounded-lg bg-gray-50 p-2 text-xs text-gray-700">
+        <input v-model="allowSales" type="checkbox" class="mt-0.5 rounded border-gray-300" data-testid="pair-allow-sales" />
+        <span><span class="font-medium text-gray-900">{{ t('scan.mobilePos.allow') }}</span> — {{ t('scan.mobilePos.allowHint') }}</span>
+      </label>
       <p v-if="loading" class="text-gray-500">{{ t('common.loading') }}</p>
       <p v-else-if="!devices.length" class="rounded-lg bg-gray-50 p-3 text-gray-600">{{ t('scan.devices.none') }}</p>
       <ul v-else class="divide-y divide-gray-100 rounded-lg border border-gray-200">
@@ -297,6 +314,21 @@ async function copy() {
             </select>
           </label>
           <p v-if="d.screenId && !screenName(d.screenId)" class="text-xs text-warning-700">{{ t('scan.devices.computerGone') }}</p>
+          <label class="flex items-center justify-between gap-2 text-xs text-gray-600">
+            <span>{{ t('scan.mobilePos.canSell') }}<template v-if="d.canSell && d.authorizedBy"> · {{ t('scan.mobilePos.sellsAs', { name: d.authorizedBy }) }}</template></span>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="d.canSell"
+              :aria-label="t('scan.mobilePos.canSell')"
+              :disabled="!mayChange(d)"
+              :class="['relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50', d.canSell ? 'bg-primary-600' : 'bg-gray-300']"
+              :data-testid="`device-can-sell-${d.id}`"
+              @click="setCanSell(d, !d.canSell)"
+            >
+              <span :class="['inline-block h-4 w-4 rounded-full bg-white shadow transition-transform', d.canSell ? 'translate-x-4 rtl:-translate-x-4' : 'translate-x-0.5 rtl:-translate-x-0.5']" />
+            </button>
+          </label>
         </li>
       </ul>
       <p class="mt-2 text-xs text-gray-500">{{ t('scan.devices.security') }}</p>

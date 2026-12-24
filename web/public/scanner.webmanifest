@@ -1,8 +1,8 @@
 {
   "id": "/scanner",
-  "name": "CaissePro Scanner",
-  "short_name": "CaissePro Scanner",
-  "description": "Scan product barcodes with the phone camera and see CaissePro prices and stock.",
+  "name": "CaissePro Mobile",
+  "short_name": "CaissePro",
+  "description": "Mobile POS and barcode scanner for CaissePro, paired with a computer by QR code.",
   "start_url": "/scanner?source=home-screen",
   "scope": "/scanner",
   "display": "standalone",

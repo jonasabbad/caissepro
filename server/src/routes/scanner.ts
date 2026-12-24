@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
@@ -8,6 +8,10 @@ import { authenticate, isManager } from '../lib/auth.js';
 import { ok, type Req } from '../lib/route.js';
 import { CODE, lookupCode } from './scan.js';
 import { tenantSettings } from '../lib/tenant.js';
+import { DEVICE_TTL_MS, phoneDevice, sha256, touchDevice as touch } from '../lib/deviceAuth.js';
+import { can, canSeeFinance, effectivePermissions, isOwner } from '../lib/permissions.js';
+import { parseJson } from '../lib/serialize.js';
+import type { Role } from '../lib/auth.js';
 
 /**
  * Phones as barcode scanners, for several phones and several computers.
@@ -22,16 +26,14 @@ import { tenantSettings } from '../lib/tenant.js';
  */
 
 const PAIRING_TTL_MS = 10 * 60_000;
-const DEVICE_TTL_MS = 180 * 86400_000;
 const WAIT_MS = 25_000;
 const ONLINE_MS = 45_000; // a screen polls at least every 25 s
 const EVENT_MAX_AGE_MS = 60_000; // a scan not picked up within a minute is dropped (no late surprises in a cart)
 const MAX_SCANS_PER_MINUTE = 60;
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 
 // ── Scans waiting for a screen (in memory: a scan is only useful to a screen that is open now) ──
-interface ScanEvent { seq: number; kind: 'scan' | 'devices'; code?: string; deviceId?: string; deviceName?: string; at: number }
+interface ScanEvent { seq: number; kind: 'scan' | 'devices' | 'stock'; code?: string; deviceId?: string; deviceName?: string; at: number }
 interface Channel { events: ScanEvent[]; seq: number; waiters: Set<() => void> }
 const channels = new Map<string, Channel>();
 // Changes when the server restarts (queues start again at 1): a screen sending another value starts from 0.
@@ -48,6 +50,22 @@ function publish(screenId: string, e: Omit<ScanEvent, 'seq' | 'at'>) {
   for (const w of c.waiters) w();
 }
 const recentScans = new Map<string, number[]>();
+
+/**
+ * A sale made on a phone (Mobile POS): the computers of the business that are open now refresh their stock and
+ * product lists at once instead of at their next reload.
+ */
+export async function announceStock(tenantId: string) {
+  const screens = await prisma.scannerScreen.findMany({ where: { tenantId, lastSeenAt: { gt: new Date(Date.now() - ONLINE_MS) } }, select: { id: true } });
+  for (const s of screens) publish(s.id, { kind: 'stock' });
+}
+
+/** May this account sell at the till (the permission a phone needs to be allowed to sell as it)? */
+function maySell(user: { roles: string; permissions: string | null; sellerMode?: boolean }) {
+  const roles = parseJson<Role[]>(user.roles, []);
+  if (isOwner(roles) || user.sellerMode) return true;
+  return can(effectivePermissions({ roles, permissions: user.permissions }), 'pos', 'create');
+}
 
 const rank = (a: string) => (a.startsWith('192.168.') ? 0 : a.startsWith('10.') ? 1 : 2);
 /** This computer's local-network addresses, so the QR code can point the phone at it instead of "localhost". */
@@ -80,23 +98,6 @@ async function screensOf(tenantId: string) {
   return screens.map((s) => ({ id: s.id, name: s.name, userName: userName.get(s.userId) || null, online: online(s), lastSeenAt: s.lastSeenAt.toISOString() }));
 }
 
-// ── Phone authentication ──
-const deviceError = (message: string, code: string) => new HttpError(401, message, code);
-async function phoneDevice(req: FastifyRequest) {
-  const token = req.headers['x-scanner-device'];
-  if (typeof token !== 'string' || token.length < 20) throw deviceError('Téléphone non reconnu', 'DEVICE_UNKNOWN');
-  const device = await prisma.scannerDevice.findUnique({ where: { tokenHash: sha256(token) } });
-  if (!device) throw deviceError('Téléphone non reconnu', 'DEVICE_UNKNOWN');
-  if (device.revokedAt) throw deviceError('L’accès de ce téléphone a été retiré', 'DEVICE_REVOKED');
-  if (device.expiresAt <= new Date()) throw deviceError('L’autorisation de ce téléphone a expiré', 'DEVICE_EXPIRED');
-  const user = await prisma.user.findUnique({ where: { id: device.userId } });
-  if (!user || !user.isActive || user.tenantId !== device.tenantId) throw deviceError('Le compte qui a autorisé ce téléphone est désactivé', 'USER_DISABLED');
-  return { device, user };
-}
-/** Marks the phone as seen and moves its expiry forward. */
-const touch = (id: string, extra: Record<string, unknown> = {}) =>
-  prisma.scannerDevice.update({ where: { id }, data: { lastSeenAt: new Date(), expiresAt: new Date(Date.now() + DEVICE_TTL_MS), ...extra } });
-
 /**
  * What the phone may see: names, selling prices and stock, never customers. Cost (product cost price, device purchase
  * price) only when the business turned on "Show cost in CaissePro Scanner".
@@ -126,10 +127,11 @@ function phoneView(r: Awaited<ReturnType<typeof lookupCode>>, showCost: boolean)
   };
 }
 
-const deviceView = (d: { id: string; name: string; screenId: string | null; userId: string; scanCount: number; lastSeenAt: Date | null; createdAt: Date; expiresAt: Date; userAgent: string | null }) => ({
+const deviceView = (d: { id: string; name: string; screenId: string | null; canSell: boolean; userId: string; scanCount: number; lastSeenAt: Date | null; createdAt: Date; expiresAt: Date; userAgent: string | null }) => ({
   id: d.id,
   name: d.name,
   screenId: d.screenId,
+  canSell: d.canSell,
   userId: d.userId,
   scanCount: d.scanCount,
   lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
@@ -204,14 +206,24 @@ export default async function scannerRoutes(app: FastifyInstance) {
     });
 
     /** One-time QR code to authorize a new phone; its scans will go to `screenId`. The secret is returned once. */
-    screen.post('/scanner/pairings', async (req: Req<{ screenId?: string }>) => {
-      const body = z.object({ screenId: z.string().uuid().optional().nullable() }).parse(req.body ?? {});
+    // `canSell`: the phone may also sell (Mobile POS) as this user; only an account that may sell can give it.
+    screen.post('/scanner/pairings', async (req: Req<{ screenId?: string; canSell?: boolean }>) => {
+      const body = z.object({ screenId: z.string().uuid().optional().nullable(), canSell: z.boolean().optional().default(false) }).parse(req.body ?? {});
       if (body.screenId) await ownScreen(req, body.screenId);
+      if (body.canSell && !maySell((req as any).user)) throw forbidden('Votre compte ne peut pas vendre : ce téléphone ne pourra que scanner', 'PERMISSION');
       const token = secret();
       const p = await prisma.scannerPairing.create({
-        data: { tenantId: req.auth.tenantId, userId: req.auth.userId, screenId: body.screenId || null, tokenHash: sha256(token), expiresAt: new Date(Date.now() + PAIRING_TTL_MS) },
+        data: {
+          tenantId: req.auth.tenantId,
+          userId: req.auth.userId,
+          screenId: body.screenId || null,
+          canSell: body.canSell,
+          storeId: req.auth.storeId,
+          tokenHash: sha256(token),
+          expiresAt: new Date(Date.now() + PAIRING_TTL_MS),
+        },
       });
-      return ok({ pairing: { id: p.id, expiresAt: p.expiresAt.toISOString() }, token, lanAddresses: lanAddresses() });
+      return ok({ pairing: { id: p.id, expiresAt: p.expiresAt.toISOString(), canSell: p.canSell }, token, lanAddresses: lanAddresses() });
     });
 
     screen.get('/scanner/pairings/:id', async (req: Req<unknown, unknown, { id: string }>) => {
@@ -233,11 +245,19 @@ export default async function scannerRoutes(app: FastifyInstance) {
       return ok({ devices: devices.map((d) => ({ ...deviceView(d), authorizedBy: userName.get(d.userId) || null })), screens });
     });
 
-    screen.patch('/scanner/devices/:id', async (req: Req<{ name?: string; screenId?: string | null }, unknown, { id: string }>) => {
+    screen.patch('/scanner/devices/:id', async (req: Req<{ name?: string; screenId?: string | null; canSell?: boolean }, unknown, { id: string }>) => {
       const d = await ownDevice(req, req.params.id);
-      const body = z.object({ name: name.optional(), screenId: z.string().uuid().nullable().optional() }).parse(req.body ?? {});
+      const body = z.object({ name: name.optional(), screenId: z.string().uuid().nullable().optional(), canSell: z.boolean().optional() }).parse(req.body ?? {});
       if (body.screenId) await ownScreen(req, body.screenId);
-      const u = await prisma.scannerDevice.update({ where: { id: d.id }, data: { ...(body.name ? { name: body.name } : {}), ...(body.screenId !== undefined ? { screenId: body.screenId } : {}) } });
+      // Selling is always as the user who authorized the phone: that account must be able to sell.
+      if (body.canSell) {
+        const owner = await prisma.user.findUnique({ where: { id: d.userId } });
+        if (!owner || !maySell(owner)) throw forbidden('Le compte qui a autorisé ce téléphone ne peut pas vendre', 'PERMISSION');
+      }
+      const u = await prisma.scannerDevice.update({
+        where: { id: d.id },
+        data: { ...(body.name ? { name: body.name } : {}), ...(body.screenId !== undefined ? { screenId: body.screenId } : {}), ...(body.canSell !== undefined ? { canSell: body.canSell } : {}) },
+      });
       return ok({ device: deviceView(u) });
     });
 
@@ -273,6 +293,8 @@ export default async function scannerRoutes(app: FastifyInstance) {
           name: uniqueName(body.name || 'Téléphone', others.map((o) => o.name)),
           tokenHash: sha256(token),
           screenId: p.screenId,
+          canSell: p.canSell,
+          storeId: p.storeId,
           userAgent: body.userAgent ?? (typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].slice(0, 300) : null),
           lastSeenAt: new Date(),
           expiresAt: new Date(Date.now() + DEVICE_TTL_MS),
@@ -294,7 +316,24 @@ export default async function scannerRoutes(app: FastifyInstance) {
       screensOf(d.tenantId),
     ]);
     const full = await prisma.tenant.findUnique({ where: { id: d.tenantId } });
-    return ok({ device: deviceView(d), business: tenant?.name ?? '', store: store?.name ?? null, screens, showCost: !!full && tenantSettings(full).scannerShowCost });
+    const roles = parseJson<Role[]>(user.roles, []);
+    const sells = d.canSell && maySell(user);
+    const saleStore = sells && d.storeId ? await prisma.store.findFirst({ where: { id: d.storeId, tenantId: d.tenantId }, select: { name: true } }) : null;
+    return ok({
+      device: deviceView(d),
+      business: tenant?.name ?? '',
+      store: saleStore?.name ?? store?.name ?? null,
+      screens,
+      showCost: !!full && tenantSettings(full).scannerShowCost,
+      // Mobile POS: sells as this user, with that account's own access (costs and profit only with its finance access).
+      pos: sells
+        ? {
+            user: { firstName: user.firstName, lastName: user.lastName },
+            seesMoney: canSeeFinance({ roles, permissions: user.permissions, sellerMode: user.sellerMode }),
+            picksSeller: roles.some((r) => r === 'admin' || r === 'manager'),
+          }
+        : null,
+    });
   });
 
   /** The phone chooses where its scans go (a computer of this business, or none) and may rename itself. */

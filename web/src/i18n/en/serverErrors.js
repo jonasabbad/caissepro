@@ -1,5 +1,9 @@
 export default {
   serverErrors: {
+    deviceNoSales: "This phone is not allowed to sell: allow it from a computer",
+    phoneDirectSaleOnly: "On the phone: direct sales only",
+    accountCannotSellPhone: "Your account cannot sell: this phone will only be able to scan",
+    pairingUserCannotSell: "The account that authorized this phone cannot sell",
     depositAlreadyRefunded: 'Deposit already refunded',
     invalidCredentials: 'Invalid email address or password',
     saleItemNotFound: 'Sale item not found',

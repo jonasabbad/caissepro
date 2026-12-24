@@ -29,7 +29,7 @@ const HEAD = [
   ['link', { rel: 'apple-touch-icon', href: '/scanner-apple-touch-icon.png' }],
   ['meta', { name: 'apple-mobile-web-app-capable', content: 'yes' }],
   ['meta', { name: 'mobile-web-app-capable', content: 'yes' }],
-  ['meta', { name: 'apple-mobile-web-app-title', content: 'CaissePro Scanner' }],
+  ['meta', { name: 'apple-mobile-web-app-title', content: 'CaissePro' }],
   ['meta', { name: 'apple-mobile-web-app-status-bar-style', content: 'default' }],
 ];
 
@@ -43,7 +43,9 @@ export function useScannerApp() {
     // The main app's install tags step aside: a page has one manifest, and the Scanner installs as its own app.
     mainTags = [...document.head.querySelectorAll('[data-main-app]')];
     mainTags.forEach((el) => el.remove());
-    added = HEAD.map(([tag, attrs]) => {
+    // Opened as its own page (scanner.html), the tags are already there.
+    const own = !!document.head.querySelector('[data-scanner-app]');
+    added = (own ? [] : HEAD).map(([tag, attrs]) => {
       const el = document.createElement(tag);
       Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
       el.dataset.scannerApp = '';
@@ -52,7 +54,7 @@ export function useScannerApp() {
     });
     const theme = document.querySelector('meta[name="theme-color"]');
     if (theme) (themeBefore = theme.content), (theme.content = '#2554eb');
-    document.title = 'CaissePro Scanner';
+    document.title = 'CaissePro Mobile';
     navigator.serviceWorker?.register('/scanner-sw.js', { scope: '/scanner' }).catch(() => undefined);
     hidden.value = false;
     iosHint.value = isIos() && !standalone() && !dismissed();

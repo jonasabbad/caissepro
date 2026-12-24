@@ -90,9 +90,12 @@ describe('phone scanners', () => {
     expect([revoked.status, revoked.body.error]).toEqual([401, 'DEVICE_REVOKED']);
     expect((await api.get('/scanner/devices')).body.data.devices.map((d: any) => d.name)).toEqual(['Caisse – iPhone']);
 
-    // The secret opens nothing else.
+    // The secret opens nothing else: a phone not allowed to sell is refused even the Mobile POS routes (403, kept paired),
+    // and every other route answers as if not signed in.
     const app = await getApp();
-    expect((await app.inject({ method: 'GET', url: '/api/v1/products', headers: { 'x-scanner-device': a.token } })).statusCode).toBe(401);
+    const pos = await app.inject({ method: 'GET', url: '/api/v1/products', headers: { 'x-scanner-device': a.token } });
+    expect([pos.statusCode, pos.json().error]).toEqual([403, 'DEVICE_NO_SALES']);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/transactions', headers: { 'x-scanner-device': a.token } })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/api/v1/products', headers: { authorization: `Bearer ${a.token}` } })).statusCode).toBe(401);
     expect((await (await phone('x'.repeat(43))).get('/scanner/device/session')).body.error).toBe('DEVICE_UNKNOWN');
 

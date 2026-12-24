@@ -20,6 +20,9 @@ if ('serviceWorker' in navigator && window.isSecureContext && !location.pathname
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined));
 }
 
+// CaissePro Mobile's own page (scanner.html, the installed phone app) only ever shows the phone app.
+if (document.documentElement.dataset.app === 'scanner' && !location.pathname.startsWith('/scanner')) history.replaceState(null, '', '/scanner');
+
 const app = createApp(App);
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient });

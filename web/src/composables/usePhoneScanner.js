@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, reactive } from 'vue';
 import { scannerApi } from '@/api/scanner';
+import { queryClient } from '@/queryClient';
 
 /**
  * This computer as a receiver of phone scans. The browser registers once as a "computer" (its id is kept in
@@ -42,8 +43,13 @@ function defaultName(firstName) {
   return [os, firstName].filter(Boolean).join(' · ').slice(0, 40);
 }
 
+const STOCK_QUERIES = ['products', 'product', 'pos-products', 'pos-inventory-units', 'pos-sold-units', 'pos-sold-items', 'sold-units', 'inventory', 'dashboard', 'transactions', 'category-counts'];
+const refreshStock = () => queryClient.invalidateQueries({ predicate: (q) => STOCK_QUERIES.includes(String(q.queryKey[0])) });
+
 function dispatch(e) {
   if (e.kind === 'devices') return state.devicesVersion++;
+  // A sale made on a phone (Mobile POS): stock and product lists shown here are refreshed now.
+  if (e.kind === 'stock') return refreshStock();
   if (e.kind !== 'scan' || !isActiveTab()) return;
   state.lastScan = { code: e.code, deviceName: e.deviceName, at: new Date() };
   (handlers.at(-1) || fallback)?.(e.code, e);

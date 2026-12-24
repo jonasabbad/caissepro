@@ -19,9 +19,9 @@ export const scannerApi = {
     const { data } = await http.get(`/scanner/screens/${screenId}/events`, { params: { after, boot }, signal, timeout: 40_000 });
     return data.data;
   },
-  /** One-time QR code (10 minutes) to authorize a new phone that will send to `screenId`. */
-  async pair(screenId) {
-    const { data } = await http.post('/scanner/pairings', { screenId: screenId || null });
+  /** One-time QR code (10 minutes) to authorize a new phone that will send to `screenId` (and sell, with `canSell`). */
+  async pair(screenId, canSell = false) {
+    const { data } = await http.post('/scanner/pairings', { screenId: screenId || null, canSell });
     return data.data;
   },
   async pairing(id) {
@@ -64,7 +64,8 @@ export async function claimPhone(code, name) {
 
 /**
  * An authorized phone: no sign-in, only its device secret (sent in a header). It can look codes up, choose the
- * computer its scans go to and send them there, nothing else.
+ * computer its scans go to and send them there; a phone allowed to sell also reaches the POS routes listed on the
+ * server (server/src/lib/deviceAuth.ts), as the user who paired it.
  */
 export function phoneScannerApi(token) {
   const client = phoneClient({ 'x-scanner-device': token });
@@ -83,6 +84,30 @@ export function phoneScannerApi(token) {
     },
     async disconnect() {
       await client.post('/scanner/device/disconnect');
+    },
+
+    // ── Mobile POS (a phone allowed to sell): the computer's own POS routes, as the user who paired it ──
+    /** What CaissePro knows about a scanned code (products, devices), with that user's cost visibility. */
+    async lookup(code) {
+      const { data } = await client.get(`/scan/${encodeURIComponent(code)}`);
+      return data.data;
+    },
+    async searchProducts(query, limit = 20) {
+      const { data } = await client.get('/products', { params: { query, limit, page: 1, sort: 'pos' } });
+      return data.data.products;
+    },
+    async sellers() {
+      const { data } = await client.get('/employees/sellable');
+      return data.data;
+    },
+    async settings() {
+      const { data } = await client.get('/settings/tenant');
+      return data.data;
+    },
+    /** The POS checkout; `requestId` makes a retry return the first sale instead of selling twice. */
+    async checkout(payload) {
+      const { data } = await client.post('/checkout', payload, { timeout: 30_000 });
+      return data.data.transaction;
     },
   };
 }

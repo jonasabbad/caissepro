@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr" dir="ltr" data-app="scanner">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#2554eb" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- CaissePro Mobile (/scanner), installable on its own: these tags are in the page itself, so Add to Home Screen
+         and every launch see the phone app (start /scanner), never the main CaissePro app, even before scripts run. -->
+    <link rel="manifest" href="/scanner.webmanifest" data-scanner-app />
+    <link rel="apple-touch-icon" href="/scanner-apple-touch-icon.png" data-scanner-app />
+    <meta name="apple-mobile-web-app-capable" content="yes" data-scanner-app />
+    <meta name="mobile-web-app-capable" content="yes" data-scanner-app />
+    <meta name="apple-mobile-web-app-title" content="CaissePro" data-scanner-app />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" data-scanner-app />
+    <title>CaissePro Mobile</title>
+    <style>
+      /* Shown until the app starts: a plain screen in the app's colours, never another CaissePro page. */
+      html, body { margin: 0; background: #f9fafb; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

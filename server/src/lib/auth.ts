@@ -6,6 +6,7 @@ import { prisma } from './prisma.js';
 import { forbidden, unauthorized } from './errors.js';
 import { parseJson } from './serialize.js';
 import { checkPermission } from './permissions.js';
+import { DEVICE_HEADER, deviceFromToken, deviceStoreId, isDevicePosRoute, touchDevice } from './deviceAuth.js';
 
 // No fallback value (CP-38): env.ts stops the start when the secret is missing; tests set their own.
 const ACCESS_SECRET = process.env.JWT_SECRET ?? '';
@@ -22,6 +23,8 @@ export interface AuthContext {
   impersonatorId?: string;
   /** Locked for a seller at the till ("Verrouiller"): treated as a seller, whatever the role. */
   sellerMode?: boolean;
+  /** Set when the request comes from a paired phone selling as its user (CaissePro Mobile, lib/deviceAuth.ts). */
+  deviceId?: string;
 }
 
 declare module 'fastify' {
@@ -75,6 +78,7 @@ export async function revokeUserTokens(userId: string) {
 /** Fastify preHandler: verifies the bearer token and loads the user. */
 export async function authenticate(req: FastifyRequest) {
   const header = req.headers.authorization;
+  if (!header && req.headers[DEVICE_HEADER] && isDevicePosRoute(req.method, req.routeOptions?.url)) return authenticateDevice(req);
   if (!header?.startsWith('Bearer ')) throw unauthorized();
   let payload: { sub: string; sv?: number; impersonatorId?: string };
   try {
@@ -97,6 +101,29 @@ export async function authenticate(req: FastifyRequest) {
   (req as any).user = user;
   // Per-account module permissions (lib/permissions.ts): every API route, checked on the server.
   checkPermission(req, { roles: req.auth.roles, permissions: user.permissions, sellerMode: user.sellerMode });
+}
+
+/**
+ * A paired phone allowed to sell (CaissePro Mobile), on one of the few POS routes it may use: the request runs as the
+ * user who authorized the phone, exactly as if that user were signed in (same subscription check, roles, module
+ * permissions, seller mode and cost visibility), in the store chosen when the phone was paired.
+ */
+async function authenticateDevice(req: FastifyRequest) {
+  const { device, user } = await deviceFromToken(req.headers[DEVICE_HEADER]);
+  if (!device.canSell) throw forbidden('Ce téléphone n’est pas autorisé à vendre : autorisez-le depuis un ordinateur', 'DEVICE_NO_SALES');
+  if (user.tenant) checkSubscription(req, user.tenant);
+  req.auth = {
+    userId: user.id,
+    tenantId: user.tenantId ?? '',
+    storeId: await deviceStoreId(device, user.currentStoreId),
+    roles: parseJson<Role[]>(user.roles, []),
+    sellerMode: user.sellerMode,
+    deviceId: device.id,
+  };
+  (req as any).user = user;
+  checkPermission(req, { roles: req.auth.roles, permissions: user.permissions, sellerMode: user.sellerMode });
+  // Seen now (at most once a minute: the list on the computers shows it; the expiry moves forward).
+  if (!device.lastSeenAt || Date.now() - device.lastSeenAt.getTime() > 60_000) await touchDevice(device.id);
 }
 
 /**

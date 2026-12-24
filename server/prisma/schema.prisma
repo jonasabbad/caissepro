@@ -934,6 +934,10 @@ model ScannerDevice {
   name       String
   tokenHash  String    @unique
   screenId   String? // where its scans go
+  /// Mobile POS: may this phone sell (as the user who authorized it, with that user's permissions)? Set when paired,
+  /// changed or withdrawn from a computer.
+  canSell    Boolean   @default(false)
+  storeId    String? // the store its sales go to (the computer's store when it was paired)
   userAgent  String?   @db.Text
   scanCount  Int       @default(0)
   lastSeenAt DateTime?
@@ -950,6 +954,8 @@ model ScannerPairing {
   tenantId  String
   userId    String
   screenId  String?
+  canSell   Boolean   @default(false)
+  storeId   String?
   tokenHash String    @unique
   expiresAt DateTime
   usedAt    DateTime?

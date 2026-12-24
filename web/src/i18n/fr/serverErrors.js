@@ -2,6 +2,10 @@
 // The client matches incoming messages against these French texts and shows the current language's version.
 export default {
   serverErrors: {
+    deviceNoSales: "Ce téléphone n’est pas autorisé à vendre : autorisez-le depuis un ordinateur",
+    phoneDirectSaleOnly: "Sur le téléphone : vente directe uniquement",
+    accountCannotSellPhone: "Votre compte ne peut pas vendre : ce téléphone ne pourra que scanner",
+    pairingUserCannotSell: "Le compte qui a autorisé ce téléphone ne peut pas vendre",
     depositAlreadyRefunded: 'Acompte déjà remboursé',
     invalidCredentials: 'Adresse email ou mot de passe invalide',
     saleItemNotFound: 'Article de vente introuvable',
