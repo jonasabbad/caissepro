@@ -106,6 +106,11 @@ export default {
     },
     mobile: {
       appName: "CaissePro Mobile",
+      posOffTitle: "Sales are off on this phone",
+      posOffDevice: "To sell from this phone, turn on “Sales” for it on a computer: Settings → {tab}. Then tap “Check again”.",
+      posOffAccount: "The account that authorized this phone cannot sell at the till. Give it that permission, or pair the phone from an account that can sell.",
+      checkAgain: "Check again",
+      cameraSize: "Camera size",
       language: "Language",
       online: "Connected",
       reconnecting: "Reconnecting…",

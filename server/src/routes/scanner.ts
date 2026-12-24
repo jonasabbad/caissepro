@@ -325,6 +325,8 @@ export default async function scannerRoutes(app: FastifyInstance) {
       store: saleStore?.name ?? store?.name ?? null,
       screens,
       showCost: !!full && tenantSettings(full).scannerShowCost,
+      // Why Mobile POS is off, so the phone can say how to turn it on: the phone's Sales switch, or the account.
+      sales: sells ? 'on' : d.canSell ? 'account' : 'off',
       // Mobile POS: sells as this user, with that account's own access (costs and profit only with its finance access).
       pos: sells
         ? {

@@ -106,6 +106,11 @@ export default {
     },
     mobile: {
       appName: "CaissePro Mobile",
+      posOffTitle: "Ventes désactivées sur ce téléphone",
+      posOffDevice: "Pour vendre depuis ce téléphone, activez « Ventes » pour lui sur un ordinateur : Paramètres → {tab}. Puis touchez « Vérifier à nouveau ».",
+      posOffAccount: "Le compte qui a autorisé ce téléphone ne peut pas vendre à la caisse. Donnez-lui ce droit, ou appairez le téléphone depuis un compte qui peut vendre.",
+      checkAgain: "Vérifier à nouveau",
+      cameraSize: "Taille de la caméra",
       language: "Langue",
       online: "Connecté",
       reconnecting: "Reconnexion…",

@@ -59,6 +59,8 @@ export function useDeviceSession() {
 
   const paired = computed(() => state.status === 'online' || state.status === 'offline');
   const canSell = computed(() => !!state.session?.pos);
+  /** Why Mobile POS is off: 'off' (this phone's Sales switch, on a computer) or 'account' (the pairing account cannot sell). */
+  const salesReason = computed(() => (canSell.value ? null : state.session?.sales === 'account' ? 'account' : 'off'));
 
   function schedule() {
     clearTimeout(retryTimer);
@@ -176,5 +178,5 @@ export function useDeviceSession() {
     clearTimeout(retryTimer);
   });
 
-  return { state, paired, canSell, connect, claim, forget, disconnect, handleError, api: () => api };
+  return { state, paired, canSell, salesReason, connect, claim, forget, disconnect, handleError, api: () => api };
 }

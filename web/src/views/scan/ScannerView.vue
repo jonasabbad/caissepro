@@ -29,14 +29,24 @@ const { canInstall, iosHint } = app;
 
 const session = computed(() => state.session);
 const mode = ref(loadMode() || '');
-const activeMode = computed(() => (device.canSell.value ? mode.value || 'pos' : 'scanner'));
+// The tabs are always there: Mobile POS shows why sales are off instead of disappearing.
+const activeMode = computed(() => mode.value || (device.canSell.value ? 'pos' : 'scanner'));
 function setMode(m) {
   mode.value = m;
   saveMode(m);
 }
 const settingsOpen = ref(false);
-/** Mobile POS takes the whole screen, with its own header (as the POS's phone cashier). */
+/** Mobile POS fills the screen under the top bar and tabs: its total and Checkout stay at the bottom. */
 const posFull = computed(() => device.paired.value && !!session.value && activeMode.value === 'pos');
+const checking = ref(false);
+async function checkSales() {
+  checking.value = true;
+  try {
+    await device.connect();
+  } finally {
+    checking.value = false;
+  }
+}
 
 // ── Pairing: the installed app scans the computer's QR code itself (on iPhone the home screen app does not share
 // Safari's storage, so a pairing made in Safari would not reach it) ──
@@ -91,9 +101,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col bg-gray-50">
-    <!-- Top bar (Scanner mode, pairing): business, connection, Mobile POS, settings -->
-    <header v-if="!posFull" class="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-4 py-2.5" style="padding-top: max(0.625rem, env(safe-area-inset-top))">
+  <div :class="['mx-auto flex w-full max-w-lg flex-col bg-gray-50', posFull ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]']">
+    <!-- Top bar: business, connection, language, settings -->
+    <header class="sticky top-0 z-30 shrink-0 flex items-center justify-between gap-2 border-b border-gray-200 bg-white px-4 py-2.5" style="padding-top: max(0.625rem, env(safe-area-inset-top))">
       <div class="min-w-0">
         <p class="font-bold text-gray-900">{{ t('scan.mobile.appName') }}</p>
         <p v-if="device.paired.value && session" class="flex items-center gap-1.5 truncate text-xs text-gray-500" data-testid="mobile-connection">
@@ -103,16 +113,7 @@ onBeforeUnmount(() => {
         <p v-else-if="device.paired.value" class="flex items-center gap-1.5 text-xs text-warning-700"><span class="h-2 w-2 animate-pulse rounded-full bg-warning-500" /> {{ t('scan.mobile.reconnecting') }}</p>
       </div>
       <div class="flex shrink-0 items-center gap-2">
-        <button
-          v-if="device.canSell.value"
-          type="button"
-          class="inline-flex h-9 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-xs font-semibold text-gray-700 hover:bg-gray-50"
-          data-testid="mobile-mode-pos"
-          @click="setMode('pos')"
-        >
-          <ShoppingCartIcon class="h-4 w-4" /> {{ t('scan.mobile.modePos') }}
-        </button>
-        <LanguageSwitcher v-if="!device.paired.value" compact />
+        <LanguageSwitcher compact />
         <button v-if="device.paired.value" type="button" class="rounded-lg border border-gray-200 p-2 text-gray-600" :aria-label="t('scan.mobile.settings')" data-testid="mobile-settings" @click="settingsOpen = true">
           <Cog6ToothIcon class="h-5 w-5" />
         </button>
@@ -168,28 +169,50 @@ onBeforeUnmount(() => {
     <!-- Paired -->
     <template v-else>
       <template v-if="session">
+        <MobileNotices :notice="state.notice" :offline="state.status === 'offline'" :can-install="canInstall" :ios-hint="iosHint" @retry="device.connect()" @install="app.install()" @dismiss="app.dismiss()" />
+
+        <!-- Mode switch: Mobile POS | Scanner, always at the top; the cart is kept when switching -->
+        <div class="mx-3 mt-2 grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-white p-1" role="tablist" :aria-label="t('scan.app.modeLabel')">
+          <button
+            v-for="m in ['pos', 'scanner']"
+            :key="m"
+            type="button"
+            role="tab"
+            :aria-selected="activeMode === m"
+            :class="['flex h-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold', activeMode === m ? 'bg-gray-900 text-white' : 'text-gray-700 active:bg-gray-100']"
+            :data-testid="`mobile-mode-${m}`"
+            @click="setMode(m)"
+          >
+            <ShoppingCartIcon v-if="m === 'pos'" class="h-5 w-5" /><ViewfinderCircleIcon v-else class="h-5 w-5" />
+            {{ m === 'pos' ? t('scan.mobile.modePos') : t('scan.mobile.modeScanner') }}
+          </button>
+        </div>
+
         <!-- KeepAlive: switching modes keeps the cart, the search and the last scan on screen -->
         <KeepAlive>
           <MobilePos
-            v-if="activeMode === 'pos'"
+            v-if="activeMode === 'pos' && device.canSell.value"
             :key="`pos-${session.device.id}`"
+            class="mt-2"
             :session="session"
             :api="device.api"
             :handle-error="device.handleError"
             :online="state.status === 'online'"
-            @scanner="setMode('scanner')"
-            @settings="settingsOpen = true"
-          >
-            <template #notices>
-              <MobileNotices :notice="state.notice" :offline="state.status === 'offline'" :can-install="canInstall" :ios-hint="iosHint" @retry="device.connect()" @install="app.install()" @dismiss="app.dismiss()" />
-            </template>
-          </MobilePos>
-          <MobileScanner v-else :key="`scan-${session.device.id}`" :session="session" :api="device.api" :handle-error="device.handleError" @session="onSession">
-            <template #notices>
-              <MobileNotices :notice="state.notice" :offline="state.status === 'offline'" :can-install="canInstall" :ios-hint="iosHint" @retry="device.connect()" @install="app.install()" @dismiss="app.dismiss()" />
-            </template>
-          </MobileScanner>
+          />
+          <MobileScanner v-else-if="activeMode === 'scanner'" :key="`scan-${session.device.id}`" :session="session" :api="device.api" :handle-error="device.handleError" @session="onSession" />
         </KeepAlive>
+
+        <!-- Mobile POS while this phone may not sell: why, and how to turn it on -->
+        <section v-if="activeMode === 'pos' && !device.canSell.value" class="m-3 rounded-2xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-900" role="status" data-testid="mobile-pos-off">
+          <p class="text-base font-semibold">{{ t('scan.mobile.posOffTitle') }}</p>
+          <p class="mt-1">{{ device.salesReason.value === 'account' ? t('scan.mobile.posOffAccount') : t('scan.mobile.posOffDevice', { tab: t('scan.devices.settingsTab') }) }}</p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button type="button" class="btn-primary h-11" :disabled="checking" data-testid="mobile-pos-check" @click="checkSales">
+              <ArrowPathIcon class="h-5 w-5" :class="checking && 'animate-spin'" /> {{ t('scan.mobile.checkAgain') }}
+            </button>
+            <button type="button" class="btn-secondary h-11" @click="setMode('scanner')"><ViewfinderCircleIcon class="h-5 w-5" /> {{ t('scan.mobile.modeScanner') }}</button>
+          </div>
+        </section>
       </template>
       <template v-else>
         <MobileNotices :offline="state.status === 'offline'" @retry="device.connect()" />

@@ -6,8 +6,6 @@ import {
   ArrowsPointingInIcon,
   ArrowsPointingOutIcon,
   CheckCircleIcon,
-  Cog6ToothIcon,
-  ComputerDesktopIcon,
   ExclamationTriangleIcon,
   MagnifyingGlassIcon,
   MinusIcon,
@@ -29,7 +27,7 @@ import PackChoiceModal from '@/components/pos/PackChoiceModal.vue';
 import CartLinePrice from '@/components/pos/CartLinePrice.vue';
 
 /**
- * Mobile POS (CaissePro Mobile, POS mode), laid out like the POS's own phone cashier (components/pos/PosScanSheet.vue):
+ * Mobile POS (CaissePro Mobile, POS mode; the app's top bar and mode tabs are above it), laid out like the POS's own phone cashier (components/pos/PosScanSheet.vue):
  * camera always on at the top, the last scanned product (selling price, cost, stock, this line's price, total and
  * profit), search, the whole cart, and the total with Checkout always at the bottom.
  * It sells as the user who paired the phone: lines, box pricing, stock limits and price changes are the POS's own cart
@@ -43,7 +41,6 @@ const props = defineProps({
   handleError: { type: Function, required: true }, // 401 → pairing ended, 403 → sales off, network → offline
   online: { type: Boolean, default: true },
 });
-const emit = defineEmits(['scanner', 'settings']);
 const { t } = useI18n();
 const cart = useCartStore();
 const deviceId = computed(() => props.session.device.id);
@@ -364,45 +361,7 @@ const methodLabel = (m) => t(`refunds.methods.${m}`);
 </script>
 
 <template>
-  <section class="flex h-[100dvh] w-full flex-col overflow-hidden bg-gray-50" :aria-label="t('pos.scanSheet.title')" data-testid="mobile-pos">
-    <!-- Header -->
-    <header class="shrink-0 border-b border-gray-100 bg-white" style="padding-top: env(safe-area-inset-top)">
-      <div class="flex h-12 items-center justify-between gap-1 ps-3 pe-2">
-        <h1 class="flex min-w-0 items-center gap-1.5 text-base font-semibold text-gray-900">
-          <span class="h-2 w-2 shrink-0 rounded-full" :class="online ? 'bg-success-500' : 'animate-pulse bg-warning-500'" :title="online ? t('scan.mobile.online') : t('scan.mobile.reconnecting')" data-testid="mobile-connection-dot" />
-          <span class="truncate">{{ t('pos.scanSheet.title') }}</span>
-        </h1>
-        <div class="flex shrink-0 items-center">
-          <button
-            type="button"
-            class="inline-flex h-9 items-center gap-1 rounded-full border border-gray-200 px-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
-            :title="t('pos.scanSheet.backToScannerHint')"
-            data-testid="mobile-mode-scanner"
-            @click="emit('scanner')"
-          >
-            <ComputerDesktopIcon class="h-4 w-4" /> {{ t('pos.scanSheet.backToScanner') }}
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-11 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
-            :aria-label="compact ? t('pos.scanSheet.cameraBigger') : t('pos.scanSheet.cameraSmaller')"
-            :title="compact ? t('pos.scanSheet.cameraBigger') : t('pos.scanSheet.cameraSmaller')"
-            :aria-pressed="compact"
-            @click="toggleCompact"
-          >
-            <ArrowsPointingOutIcon v-if="compact" class="h-5 w-5" />
-            <ArrowsPointingInIcon v-else class="h-5 w-5" />
-          </button>
-          <button type="button" class="inline-flex h-11 w-10 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100" :aria-label="t('scan.mobile.settings')" data-testid="mobile-settings" @click="emit('settings')">
-            <Cog6ToothIcon class="h-6 w-6" />
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <!-- Connection notices (offline, sales turned off…) -->
-    <slot name="notices" />
-
+  <section class="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-gray-50" :aria-label="t('pos.scanSheet.title')" data-testid="mobile-pos">
     <!-- Camera: stays on, always in view -->
     <div dir="ltr" :class="['relative shrink-0 bg-black transition-[height] duration-200 ease-out motion-reduce:transition-none', compact ? 'h-24' : 'h-[24dvh] min-h-[9rem]']">
       <video ref="video" class="h-full w-full object-cover" muted playsinline />
@@ -420,6 +379,21 @@ const methodLabel = (m) => t(`refunds.methods.${m}`);
       </div>
       <p v-if="status === 'scanning' && !compact" class="pointer-events-none absolute inset-x-0 bottom-2 text-center text-xs text-white/80" dir="auto">{{ t('pos.scanSheet.aim') }}</p>
       <div v-if="looking" class="absolute end-2 top-2 rounded-full bg-black/60 p-1.5"><ArrowPathIcon class="h-4 w-4 animate-spin text-white" /></div>
+      <!-- Camera size: big to aim, small to see more of the cart -->
+      <button
+        type="button"
+        class="absolute bottom-1 end-1 inline-flex h-11 w-11 items-center justify-center rounded-full text-white/90"
+        :aria-label="compact ? t('pos.scanSheet.cameraBigger') : t('pos.scanSheet.cameraSmaller')"
+        :title="t('scan.mobile.cameraSize')"
+        :aria-pressed="compact"
+        data-testid="mobile-pos-camera-size"
+        @click="toggleCompact"
+      >
+        <span class="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55">
+          <ArrowsPointingOutIcon v-if="compact" class="h-4 w-4" />
+          <ArrowsPointingInIcon v-else class="h-4 w-4" />
+        </span>
+      </button>
     </div>
 
     <!-- Unknown code, out of stock, sale waiting… -->
