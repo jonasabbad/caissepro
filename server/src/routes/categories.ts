@@ -40,7 +40,7 @@ async function setHidden(tenantId: string, ids: string[]) {
 }
 
 /** Categories this business can use: built-ins of its activity plus its own. */
-async function visibleTo(tenantId: string, { includeHidden = false } = {}) {
+export async function visibleTo(tenantId: string, { includeHidden = false } = {}) {
   const tenant = await getTenant(tenantId);
   const [rows, hidden] = await Promise.all([
     prisma.category.findMany({

@@ -1089,3 +1089,59 @@ model RepairFault {
   @@unique([tenantId, code])
   @@index([tenantId, categoryId])
 }
+
+// ─── AI integrations (ChatGPT…) ──────────────────────────────────────────────
+
+/// A connection an outside assistant (ChatGPT action, MCP client) uses to read the catalog and add products of one
+/// business. Its key is shown once; only its SHA-256 is kept. Scopes say what it may do (lib/integrations.ts).
+model Integration {
+  id          String    @id @default(uuid())
+  tenantId    String
+  name        String    @db.VarChar(80)
+  provider    String    @default("chatgpt") @db.VarChar(20) // chatgpt | mcp | other
+  scopes      String    @db.Text // JSON string[]
+  keyPrefix   String    @db.VarChar(16) // first characters of the key, to recognise it
+  keyHash     String    @unique @db.VarChar(64)
+  status      String    @default("active") @db.VarChar(10) // active | revoked
+  createdById String
+  expiresAt   DateTime?
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  revokedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId])
+}
+
+/// Every call an integration makes (allowed or refused), and every change made to an integration. Only ever added.
+model IntegrationAuditLog {
+  id            String   @id @default(uuid())
+  tenantId      String
+  integrationId String
+  action        String   @db.VarChar(60) // e.g. products.create, mcp:create_product, key.revoke
+  method        String?  @db.VarChar(10)
+  path          String?  @db.VarChar(200)
+  statusCode    Int
+  outcome       String   @db.VarChar(10) // ok | denied | error
+  entityId      String?
+  detail        String?  @db.Text
+  ip            String?  @db.VarChar(64)
+  userId        String? // set for changes made by a person in CaissePro
+  createdAt     DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([integrationId, createdAt])
+}
+
+/// A product photo that was replaced: the file is kept and listed here (images are never deleted on replacement).
+model ProductImageHistory {
+  id         String   @id @default(uuid())
+  tenantId   String
+  productId  String
+  url        String   @db.Text
+  replacedBy String?  @db.VarChar(80) // integration:<id> | user:<id>
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, productId])
+}

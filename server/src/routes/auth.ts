@@ -11,7 +11,8 @@ import {
 import { badRequest, unauthorized } from '../lib/errors.js';
 import { parseJson } from '../lib/serialize.js';
 import { ok, type Req } from '../lib/route.js';
-import { effectivePermissions } from '../lib/permissions.js';
+import { effectivePermissions, isOwner } from '../lib/permissions.js';
+import { aiIntegrationsEnabled } from '../lib/integrations.js';
 import type { Role } from '../lib/auth.js';
 import { accountFailures, guarded, ipKey, tokenFailures } from '../lib/rateLimit.js';
 import bcrypt from 'bcryptjs';
@@ -41,6 +42,8 @@ export async function buildProfile(userId: string) {
     applyTva: t?.applyTva ?? false,
     activityType: t?.activityType ?? 'phone_seller',
     enabledModules: parseJson<string[]>(t?.enabledModules, ['core']),
+    // Settings › AI integrations: the owner of a business named in AI_INTEGRATIONS_TENANTS.
+    aiIntegrations: aiIntegrationsEnabled(t) && isOwner(parseJson<Role[]>(user.roles, [])),
     legalStatus: t?.legalStatus ?? null,
     // H-06, owner decision D7: accounts of the business whose sign-in was locked in the last day (admins only).
     lockedAccounts: parseJson<string[]>(user.roles, []).includes('admin') && user.tenantId

@@ -28,12 +28,60 @@ export async function saveImage(tenantId: string, dataUrl: string): Promise<stri
   const buf = Buffer.from(m[2], 'base64');
   if (buf.length > MAX_IMAGE_BYTES) throw badRequest('Image trop volumineuse (2 Mo maximum)');
   if (!type.magic(buf)) throw badRequest('Fichier image invalide');
+  return storeImage(tenantId, buf, m[1]);
+}
+
+/** The image type a file really is, from its first bytes (WebP, JPEG or PNG), or null. */
+export function sniffImageType(buf: Buffer): string | null {
+  for (const [mime, t] of Object.entries(TYPES)) if (buf.length >= 12 && t.magic(buf)) return mime;
+  return null;
+}
+
+/** Writes image bytes whose type was already checked, within the business's quota, and returns their URL. */
+export async function storeImage(tenantId: string, buf: Buffer, mime: string): Promise<string> {
+  const type = TYPES[mime];
+  if (!type || !type.magic(buf)) throw badRequest('Fichier image invalide');
   await assertQuota(tenantId, buf.length);
   const dir = path.join(UPLOAD_DIR, tenantId);
   await mkdir(dir, { recursive: true });
   const name = `${randomUUID()}.${type.ext}`;
   await writeFile(path.join(dir, name), buf);
   return `${UPLOAD_PREFIX}${tenantId}/${name}`;
+}
+
+/** Width and height read from a PNG, JPEG or WebP header, or null when the header cannot be read. */
+export function imageSize(buf: Buffer, mime: string): { width: number; height: number } | null {
+  try {
+    if (mime === 'image/png') return buf.subarray(12, 16).toString('ascii') === 'IHDR' ? { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) } : null;
+    if (mime === 'image/webp') {
+      const chunk = buf.subarray(12, 16).toString('ascii');
+      if (chunk === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      if (chunk === 'VP8L') {
+        const b = buf.readUInt32LE(21);
+        return { width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1 };
+      }
+      if (chunk === 'VP8X') return { width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 };
+      return null;
+    }
+    if (mime === 'image/jpeg') {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) return null;
+        const marker = buf[i + 1];
+        if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          i += 2;
+          continue;
+        }
+        const len = buf.readUInt16BE(i + 2);
+        // Start of frame (baseline, progressive…), not DHT (C4), JPG (C8) or DAC (CC).
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
+        i += 2 + len;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /** Stores an expense receipt: an image (already resized by the browser) or a PDF, up to 5 MB. */
@@ -95,12 +143,14 @@ export async function listUnusedUploads(tenantId: string): Promise<{ url: string
   const names = (await readdir(dir).catch(() => [] as string[])).sort();
   if (!names.length) return [];
   const prefix = `${UPLOAD_PREFIX}${tenantId}/`;
-  const [products, units, expenses] = await Promise.all([
+  const [products, units, expenses, replaced] = await Promise.all([
     prisma.product.findMany({ where: { tenantId, imageUrl: { startsWith: prefix } }, select: { imageUrl: true } }),
     prisma.soldUnit.findMany({ where: { tenantId, imageUrl: { startsWith: prefix } }, select: { imageUrl: true } }),
     prisma.expense.findMany({ where: { tenantId, receiptUrl: { startsWith: prefix } }, select: { receiptUrl: true } }),
+    // Replaced product photos are kept on purpose (AI integrations): they are not unused.
+    prisma.productImageHistory.findMany({ where: { tenantId, url: { startsWith: prefix } }, select: { url: true } }),
   ]);
-  const used = new Set([...products.map((r) => r.imageUrl), ...units.map((r) => r.imageUrl), ...expenses.map((r) => r.receiptUrl)]);
+  const used = new Set([...products.map((r) => r.imageUrl), ...units.map((r) => r.imageUrl), ...expenses.map((r) => r.receiptUrl), ...replaced.map((r) => r.url)]);
   const out: { url: string; bytes: number }[] = [];
   for (const n of names) {
     const url = `${prefix}${n}`;

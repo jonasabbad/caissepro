@@ -35,6 +35,8 @@ import refundRoutes from './refunds.js';
 import exchangeRoutes from './exchanges.js';
 import defectiveRoutes from './defective.js';
 import sellerRoutes from './sellers.js';
+import integrationRoutes from './integrations.js';
+import integrationApiRoutes from './integrationApi.js';
 
 /** Every API module, mounted under /api/v1. Each module registers its own auth hook. */
 export async function routes(app: FastifyInstance) {
@@ -100,4 +102,7 @@ export async function routes(app: FastifyInstance) {
   await app.register(expenseRoutes);
   await app.register(categoryRoutes);
   await app.register(brandRoutes);
+  // AI integrations (only for the businesses named in AI_INTEGRATIONS_TENANTS, lib/integrations.ts).
+  await app.register(integrationRoutes);
+  await app.register(integrationApiRoutes);
 }

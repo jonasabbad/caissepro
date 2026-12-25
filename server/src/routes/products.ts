@@ -253,7 +253,12 @@ export default async function productRoutes(app: FastifyInstance) {
       include,
     });
     // A replaced or removed image is no longer referenced by anything.
-    if (input.imageUrl !== undefined && input.imageUrl !== existing.imageUrl) await removeUpload(req.auth.tenantId, existing.imageUrl);
+    if (input.imageUrl !== undefined && input.imageUrl !== existing.imageUrl && existing.imageUrl) {
+      // A product whose photos an AI integration managed keeps its replaced photos (ProductImageHistory); others as before.
+      const kept = await prisma.productImageHistory.count({ where: { tenantId: req.auth.tenantId, productId: existing.id } });
+      if (kept) await prisma.productImageHistory.create({ data: { tenantId: req.auth.tenantId, productId: existing.id, url: existing.imageUrl, replacedBy: `user:${req.auth.userId}` } });
+      else await removeUpload(req.auth.tenantId, existing.imageUrl);
+    }
     return ok({ product: serialize(product) });
   });
 
