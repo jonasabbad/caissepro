@@ -2,6 +2,7 @@
 // strings keep the key set complete and are used by on-screen previews only.
 export default {
   doc: {
+    warranty: { length: "الضمان: {length}", until: "صالح إلى غاية: {date}", units: {"day": {"one": "{n} يوم", "two": "{n} أيام", "few": "{n} أيام", "many": "{n} يومًا", "other": "{n} يوم"}, "month": {"one": "{n} شهر", "two": "{n} أشهر", "few": "{n} أشهر", "many": "{n} شهرًا", "other": "{n} شهر"}, "year": {"one": "{n} سنة", "two": "{n} سنوات", "few": "{n} سنوات", "many": "{n} سنة", "other": "{n} سنة"}} },
     receipt: {
       docLabel: "وصل",
       thanks: "شكراً على مشترياتكم!",

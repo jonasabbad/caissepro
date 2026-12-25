@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
 import DateRangePicker from '@/components/ui/DateRangePicker.vue';
 import ReceiptModal from '@/components/pos/ReceiptModal.vue';
+import { saleWarranty } from '@/utils/warranty';
 
 const { t } = useI18n();
 const route = useRoute();
@@ -63,7 +64,7 @@ const TYPE_COLOR = { sale: 'text-success-600', return: 'text-danger-600', exchan
 const showReceipt = ref(false);
 const receiptTx = ref(null);
 const receiptItems = computed(() =>
-  (receiptTx.value?.items || []).map((i) => ({ id: i.id, name: i.productName, retailPrice: Number(i.unitPrice), quantity: i.quantity, total: Number(i.totalPrice) })),
+  (receiptTx.value?.items || []).map((i) => ({ id: i.id, name: i.productName, retailPrice: Number(i.unitPrice), quantity: i.quantity, total: Number(i.totalPrice), warranty: saleWarranty(i) })),
 );
 const receiptCustomer = computed(() => (receiptTx.value?.customer ? `${receiptTx.value.customer.firstName} ${receiptTx.value.customer.lastName || ''}`.trim() : undefined));
 const receiptMethod = computed(() => receiptTx.value?.payments?.[0]?.method || 'cash');

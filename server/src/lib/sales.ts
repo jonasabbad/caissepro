@@ -7,6 +7,7 @@ import { moveStock } from './stock.js';
 import { lockDrawer, moveCaisse } from './caisse.js';
 import { actsAsManager, isManager, type AuthContext } from './auth.js';
 import { resolveStoreId } from './tenant.js';
+import { businessZone, deviceWarranty, lineWarranty, productWarranty, warrantyEnd, type Warranty } from './warranty.js';
 import { createUnit } from '../routes/soldUnits.js';
 
 export const paymentSchema = z.object({
@@ -88,6 +89,8 @@ export interface PricedLine {
   variants: string | null;
   /** Catalogue price of one piece (the box price shared out for a box); not saved, used for the discount limit. */
   listPrice?: number;
+  /** Warranty given with it (the product's, or the device's own), saved on the sale line as it is now. */
+  warranty?: Warranty | null;
 }
 
 export async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput['items']) {
@@ -117,6 +120,7 @@ export async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput[
         saleMode: null,
         variants: JSON.stringify({ brand: unit.brand, model: unit.model, storage: unit.storage ?? '', color: unit.color ?? '' }),
         listPrice: num(unit.salePrice),
+        warranty: deviceWarranty(unit),
       });
       continue;
     }
@@ -142,6 +146,7 @@ export async function priceLines(tx: Tx, tenantId: string, items: CheckoutInput[
         item.saleMode === 'pack' && product.packSize && product.packSize >= 2 && num(product.packRetailPrice) > 0
           ? num(product.packRetailPrice) / product.packSize
           : num(product.retailPrice),
+      warranty: productWarranty(product),
     });
   }
   return lines;
@@ -251,6 +256,9 @@ export async function createSale(
     const repeated = await already(tx);
     if (repeated) return repeated;
     const lines = await priceLines(tx, auth.tenantId, input.items);
+    // Warranties start when the goods are handed over: now, or when a reservation is completed.
+    const zone = await businessZone(auth.tenantId);
+    const handedOver = input.type === 'reservation' ? null : new Date();
     const discount = input.discountAmount ?? 0;
     assertDiscountLimits(auth, lines, discount);
     const t = totals(lines, discount, input.taxRate);
@@ -300,6 +308,7 @@ export async function createSale(
             profit: l.profit,
             saleMode: l.saleMode,
             variants: l.variants,
+            ...lineWarranty(l.warranty ?? null, handedOver, zone),
           })),
         },
         payments: {
@@ -446,7 +455,8 @@ export async function sellUnit(tx: Tx, auth: AuthContext, unitId: string, transa
       reservationDeposit: null,
       reservationExpiresAt: null,
       reservationTransactionId: null,
-      warrantyExpiresAt: unit.hasWarranty && unit.warrantyDays ? new Date(Date.now() + unit.warrantyDays * 86400_000) : null,
+      // The same last day as on the receipt (sale day on the business's clocks + the length).
+      warrantyExpiresAt: deviceWarranty(unit) ? warrantyEnd(new Date(), deviceWarranty(unit)!, await businessZone(auth.tenantId)) : null,
     },
   });
   if (done.count !== 1) throw conflict(`${unit.brand} ${unit.model} est déjà vendu`);
@@ -488,6 +498,11 @@ export async function addTransactionPayment(auth: AuthContext, transactionId: st
     });
     if (newRemaining <= 0 && t.type === 'reservation') {
       for (const item of t.items) if (item.soldUnitId) await sellUnit(tx, auth, item.soldUnitId, t.id, t.customerId);
+      // Handed over now: the warranties of the reservation start today.
+      const zone = await businessZone(auth.tenantId);
+      for (const item of t.items)
+        if (item.warrantyValue && item.warrantyUnit && !item.warrantyExpiresAt)
+          await tx.transactionItem.update({ where: { id: item.id }, data: lineWarranty({ value: item.warrantyValue, unit: item.warrantyUnit as Warranty['unit'] }, new Date(), zone) });
     }
     if (payment.method === 'cash') {
       await moveCaisse(tx, {

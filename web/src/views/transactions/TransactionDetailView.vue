@@ -26,6 +26,7 @@ import { useAuthStore } from '@/stores/auth';
 import { formatCurrency } from '@/utils/format';
 import { can } from '@/utils/permissions';
 import ReceiptModal from '@/components/pos/ReceiptModal.vue';
+import { saleWarranty } from '@/utils/warranty';
 
 const { t, te } = useI18n();
 const route = useRoute();
@@ -108,7 +109,7 @@ const showNotes = computed(() => tx.value?.notes && !(tx.value.type === 'exchang
 
 const showReceipt = ref(false);
 const receiptItems = computed(() =>
-  (tx.value?.items || []).map((i) => ({ id: i.id, name: i.productName, retailPrice: Number(i.unitPrice), quantity: i.quantity, total: Number(i.totalPrice) })),
+  (tx.value?.items || []).map((i) => ({ id: i.id, name: i.productName, retailPrice: Number(i.unitPrice), quantity: i.quantity, total: Number(i.totalPrice), warranty: saleWarranty(i) })),
 );
 const receiptCustomer = computed(() => (tx.value?.customer ? `${tx.value.customer.firstName} ${tx.value.customer.lastName || ''}`.trim() : undefined));
 const receiptMethod = computed(() => tx.value?.payments?.[0]?.method || 'cash');

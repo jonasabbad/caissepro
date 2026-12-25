@@ -6,6 +6,8 @@ export default {
     phoneDirectSaleOnly: "Sur le téléphone : vente directe uniquement",
     accountCannotSellPhone: "Votre compte ne peut pas vendre : ce téléphone ne pourra que scanner",
     pairingUserCannotSell: "Le compte qui a autorisé ce téléphone ne peut pas vendre",
+    warrantyIncomplete: "Indiquez la durée de la garantie et son unité (jours, mois ou années)",
+    warrantyTooLong: "Garantie de 10 ans au plus",
     depositAlreadyRefunded: 'Acompte déjà remboursé',
     invalidCredentials: 'Adresse email ou mot de passe invalide',
     saleItemNotFound: 'Article de vente introuvable',

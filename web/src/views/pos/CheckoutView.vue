@@ -17,6 +17,7 @@ import {
   MagnifyingGlassIcon,
   MinusIcon,
   PlusIcon,
+  ShieldCheckIcon,
   ShoppingCartIcon,
   TrashIcon,
   UserIcon,
@@ -58,11 +59,12 @@ import { resolveScan, scannedLineId } from '@/utils/posScan';
 import { cashSuggestions, parseAmount, round2, settlePayment } from '@/utils/payment';
 import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
 import { useRoute, useRouter } from 'vue-router';
+import { cartWarranty, warrantyFields, warrantyLength, withSaleWarranties } from '@/utils/warranty';
 
 /** Keystrokes closer than this (ms) are treated as a barcode scanner, not a person typing. */
 const SCAN_KEY_INTERVAL = 60;
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const cart = useCartStore();
 const auth = useAuthStore();
 // Exchanges follow the right to take returns at the till.
@@ -388,6 +390,7 @@ function addUnitToCart(u) {
       costPrice: Number(u.purchasePrice) + Number(u.repairCost || 0),
       stockQuantity: 1,
       variants: { brand: u.brand, model: u.model, storage: u.storage || '', color: u.color || '' },
+      ...warrantyFields(u),
     },
     1,
     { id: u.id, imei: u.imei, serialNumber: u.serialNumber, condition: u.condition },
@@ -477,6 +480,7 @@ const productSnapshot = (p) => ({
   packCostPrice: p.packCostPrice,
   packRetailPrice: p.packRetailPrice,
   imageUrl: p.imageUrl,
+  ...warrantyFields(p),
 });
 function selectProduct(p) {
   if (!(isPhoneSeller.value && isCatalogDevice(p)) && !cart.isReturnMode && Number(p.stockQuantity) - (inCart.value.get(p.id) || 0) <= 0) {
@@ -1008,14 +1012,21 @@ async function completePayment() {
     }
 
     receipt.value = {
-      items: cart.items.map((i) => ({
-        id: i.productId,
-        name: i.saleMode === 'pack' && i.packSize ? t('pos.packLineName', { name: i.product.name, size: i.packSize }) : i.product.name,
-        // The price charged for this sale (it may differ from the product's own price); boxes as before.
-        retailPrice: i.saleMode === 'pack' ? i.product.retailPrice : i.unitPrice,
-        quantity: i.quantity,
-        total: i.total,
-      })),
+      // Each line with the warranty saved on its sale line (none without one).
+      items: withSaleWarranties(
+        cart.items.map((i) => ({
+          productId: i.soldUnitId ? undefined : i.product?.id,
+          soldUnitId: i.soldUnitId,
+          saleMode: i.saleMode,
+          id: i.productId,
+          name: i.saleMode === 'pack' && i.packSize ? t('pos.packLineName', { name: i.product.name, size: i.packSize }) : i.product.name,
+          // The price charged for this sale (it may differ from the product's own price); boxes as before.
+          retailPrice: i.saleMode === 'pack' ? i.product.retailPrice : i.unitPrice,
+          quantity: i.quantity,
+          total: i.total,
+        })),
+        tx?.items,
+      ),
       subtotal: cart.subtotal,
       tax: cart.taxAmount,
       total: round2(cart.total - adjust),
@@ -1363,6 +1374,11 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
               </p>
               <p v-if="item.soldUnit" class="text-xs text-primary-600 font-mono mt-1">
                 {{ item.soldUnit.imei ? `IMEI: ${formatImei(item.soldUnit.imei)}` : `S/N: ${item.soldUnit.serialNumber}` }}
+              </p>
+              <!-- Warranty of the product or device; nothing when it has none (or for returns). -->
+              <p v-if="!cart.isReturnMode && cartWarranty(item.product)" class="mt-1 flex items-center gap-1 text-xs font-medium text-success-700" data-testid="cart-warranty">
+                <ShieldCheckIcon class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {{ t('doc.warranty.length', { length: warrantyLength(cartWarranty(item.product).value, cartWarranty(item.product).unit, t, locale) }) }}
               </p>
               <CartLinePrice v-if="!cart.isReturnMode" :item="item" />
             </div>

@@ -1,5 +1,6 @@
 export default {
   doc: {
+    warranty: { length: "Warranty: {length}", until: "Valid until: {date}", units: {"day": {"one": "{n} day", "two": "{n} days", "few": "{n} days", "many": "{n} days", "other": "{n} days"}, "month": {"one": "{n} month", "two": "{n} months", "few": "{n} months", "many": "{n} months", "other": "{n} months"}, "year": {"one": "{n} year", "two": "{n} years", "few": "{n} years", "many": "{n} years", "other": "{n} years"}} },
     receipt: {
       docLabel: 'Receipt',
       thanks: 'Thank you for your purchase!',

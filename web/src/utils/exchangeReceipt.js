@@ -1,5 +1,6 @@
 import { dt } from '@/i18n';
 import { formatCurrency } from '@/utils/format';
+import { saleWarranty } from '@/utils/warranty';
 
 /**
  * Receipt props (ReceiptModal / printReceipt, utils/receipt.js) for an exchange: the replacement items as the lines,
@@ -23,7 +24,8 @@ export function exchangeReceiptProps(e) {
     date: e.createdAt,
     title: dt('doc.exchange.title'),
     docLabel: dt('doc.exchange.docLabel'),
-    items: sale.items.map((i) => ({ id: i.id, name: i.productName, retailPrice: i.unitPrice, quantity: i.quantity, total: i.totalPrice })),
+    // The replacements' own warranty, counted from the day of the exchange.
+    items: sale.items.map((i) => ({ id: i.id, name: i.productName, retailPrice: i.unitPrice, quantity: i.quantity, total: i.totalPrice, warranty: saleWarranty(i) })),
     subtotal: sale.subtotal,
     tax: sale.taxAmount,
     total: sale.totalAmount,

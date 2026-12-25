@@ -13,6 +13,7 @@ import { generateProductBarcode } from '../lib/codes.js';
 import { assertCategoryUsable } from './categories.js';
 import { assertBrandUsable } from './brands.js';
 import { seesMoney } from '../lib/moneyVisibility.js';
+import { warrantyColumns, warrantyInput, type WarrantyUnit } from '../lib/warranty.js';
 
 const money = z.coerce.number().min(0);
 const optMoney = z.union([z.coerce.number().min(0), z.null()]).optional();
@@ -34,6 +35,7 @@ const productSchema = z.object({
   variants: z.record(z.string(), z.any()).refine((r) => Object.keys(r).length <= 200, 'Trop de variantes').optional().nullable(),
   imageUrl: z.string().max(500).optional().nullable(),
   isTracked: z.boolean().optional(),
+  ...warrantyInput,
 });
 type ProductInput = z.infer<typeof productSchema>;
 
@@ -51,8 +53,16 @@ function checkImage(tenantId: string, url: string | null | undefined) {
   if (url && !isAllowedImageUrl(tenantId, url)) throw badRequest('URL d’image invalide');
 }
 
+/** The warranty columns from the form (both or neither), refused when they do not go together. */
+function warrantyOf(value: number | null | undefined, unit: WarrantyUnit | null | undefined) {
+  const w = warrantyColumns(value, unit);
+  if (typeof w === 'string') throw badRequest(w);
+  return w;
+}
+
 export async function createProduct(tx: Prisma.TransactionClient, tenantId: string, storeId: string | null, userId: string, input: ProductInput) {
   checkImage(tenantId, input.imageUrl);
+  const warranty = warrantyOf(input.warrantyValue, input.warrantyUnit);
   await assertUniqueBarcode(tenantId, input.barcode, undefined, tx);
   await assertCategoryUsable(tenantId, input.categoryId);
   await assertBrandUsable(tenantId, input.brandId, tx);
@@ -79,6 +89,7 @@ export async function createProduct(tx: Prisma.TransactionClient, tenantId: stri
       variants: toJson(input.variants),
       imageUrl: input.imageUrl ?? null,
       isTracked: input.isTracked ?? true,
+      ...warranty,
       status: stockStatus(0, minStock),
     },
   });
@@ -233,6 +244,9 @@ export default async function productRoutes(app: FastifyInstance) {
         ...(input.packRetailPrice !== undefined && { packRetailPrice: input.packRetailPrice }),
         ...(input.variants !== undefined && { variants: toJson(input.variants) }),
         ...(input.imageUrl !== undefined && { imageUrl: input.imageUrl }),
+        // Sent together by the form; one alone is checked with the other as saved.
+        ...((input.warrantyValue !== undefined || input.warrantyUnit !== undefined) &&
+          warrantyOf(input.warrantyValue === undefined ? existing.warrantyValue : input.warrantyValue, input.warrantyUnit === undefined ? (existing.warrantyUnit as WarrantyUnit | null) : input.warrantyUnit)),
         minStockLevel: minStock,
         status: stockStatus(existing.stockQuantity, minStock, existing.status),
       },

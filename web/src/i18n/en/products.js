@@ -153,6 +153,7 @@ export default {
       takePhoto: 'Take a photo',
       fromGallery: 'From the gallery',
     },
+    warranty: {"title": "Warranty", "hint": "Printed on the receipt under the item, with its end date. Leave “No warranty” if the product has none.", "none": "No warranty", "length": "Length", "unit": "Unit", "units": {"day": "Days", "month": "Months", "year": "Years"}, "custom": "Other length", "invalid": "Length from 1 to {max}", "preview": "On the receipt: {text}"},
     labels: {"title":"Barcode labels","size":"Label size","sizes":{"compact":"Compact","standard":"Standard","small":"Mini"},"preview":"Preview","hint":"Name, selling price and barcode — to stick on the back of the product.","copies":"Number of labels","fewer":"Fewer","more":"More","tooLong": "Barcode too long for this label size: {names}. Scanners may not read it. Use a wider label or a shorter barcode.", "oneEachInStock":"One label per piece in stock","stockShort":"stock ({n})","noBarcode":"No barcode","missing":"{n} product(s) without a barcode skipped.","count":"{n} label(s)","print":"Print ({n})","printSelected":"Print labels ({n})","selectAll":"Select all","select":"Select"},
     scan: {"hint":"Scan a barcode to find a product","found":"Product found: {name}","notFound":"No product with barcode {code}","create":"Create a product with this code"},
     barcodeAutoHint: "Scan the manufacturer's code, or leave empty: a unique barcode is generated automatically.",

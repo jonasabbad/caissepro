@@ -26,10 +26,11 @@ import { formatCurrency, formatShortDate } from '@/utils/format';
 import { repairsApi } from '@/api/repairs';
 import { productSpecs } from '@/utils/productSpecs';
 import BarcodeIcon from '@/components/ui/BarcodeIcon.vue';
+import { warrantyLength } from '@/utils/warranty';
 
 const props = defineProps({ isOpen: Boolean, product: Object });
 const emit = defineEmits(['close', 'addToCart']);
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const isUnit = computed(() => !!props.product?._isUnit);
 const title = computed(() => (!props.product ? '' : isUnit.value ? `${props.product.brand} ${props.product.model}` : props.product.name));
@@ -178,10 +179,10 @@ function add() {
                 </div>
               </div>
             </div>
-            <div v-if="product.warrantyMonths || product.category" class="grid grid-cols-2 gap-3 mb-6">
-              <div v-if="product.warrantyMonths" class="border border-blue-200 bg-blue-50 p-4 rounded-xl">
+            <div v-if="product.warrantyValue || product.category" class="grid grid-cols-2 gap-3 mb-6">
+              <div v-if="product.warrantyValue" class="border border-blue-200 bg-blue-50 p-4 rounded-xl">
                 <span class="text-xs text-blue-600 uppercase font-medium block mb-1">{{ t('pos.warranty') }}</span>
-                <span class="font-semibold text-blue-900">{{ t('pos.months', { n: product.warrantyMonths }) }}</span>
+                <span class="font-semibold text-blue-900">{{ warrantyLength(product.warrantyValue, product.warrantyUnit, t, locale) }}</span>
               </div>
               <div v-if="product.category" class="border border-purple-200 bg-purple-50 p-4 rounded-xl">
                 <span class="text-xs text-purple-600 uppercase font-medium block mb-1">{{ t('products.category') }}</span>

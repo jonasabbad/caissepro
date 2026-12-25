@@ -18,8 +18,9 @@ import ProductImageInput from '@/components/products/ProductImageInput.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
 import BrandSelect from '@/components/products/BrandSelect.vue';
 import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
+import { WARRANTY_MAX, WARRANTY_UNITS, warrantyLength } from '@/utils/warranty';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
@@ -73,6 +74,9 @@ const form = ref({
   sku: '',
   imageUrl: '',
   variants: emptyVariants(),
+  // Warranty (Garantie): a length in days / months / years, or none (empty).
+  warrantyValue: null,
+  warrantyUnit: 'month',
 });
 if (!isEdit.value && typeof route.query.barcode === 'string' && route.query.barcode) form.value.barcode = route.query.barcode;
 
@@ -226,6 +230,8 @@ watch(
       sku: p.sku || '',
       imageUrl: p.imageUrl || '',
       variants: { ...emptyVariants(), ...p.variants },
+      warrantyValue: p.warrantyValue || null,
+      warrantyUnit: p.warrantyUnit || 'month',
     };
     packEnabled.value = Number(p.packSize) >= 2;
     pack.value = {
@@ -331,6 +337,24 @@ const cellKey = (color, size) => `${color}|${size}`;
 const margin = computed(() => (form.value.retailPrice > 0 ? form.value.retailPrice - form.value.costPrice : 0));
 const marginPercent = computed(() => (form.value.retailPrice > 0 ? ((margin.value / form.value.retailPrice) * 100).toFixed(1) : '0.0'));
 
+// Warranty presets; any other length is typed in below.
+const WARRANTY_PRESETS = [[3, 'month'], [6, 'month'], [12, 'month'], [24, 'month']];
+const warrantyChoices = computed(() => [
+  { key: 'none', value: null, unit: form.value.warrantyUnit, label: t('products.warranty.none'), active: !(form.value.warrantyValue > 0) },
+  ...WARRANTY_PRESETS.map(([value, unit]) => ({
+    key: `${value}-${unit}`,
+    value,
+    unit,
+    label: warrantyLength(value, unit, t, locale.value),
+    active: form.value.warrantyValue === value && form.value.warrantyUnit === unit,
+  })),
+]);
+function setWarranty(value, unit) {
+  form.value.warrantyValue = value;
+  form.value.warrantyUnit = unit;
+  delete errors.value.warrantyValue;
+}
+
 const saveMutation = useMutation({
   mutationFn: async (values) => {
     const variants = {};
@@ -350,6 +374,9 @@ const saveMutation = useMutation({
       packCostPrice: packEnabled.value ? pack.value.packCostPrice : null,
       packRetailPrice: packEnabled.value && pack.value.packRetailPrice > 0 ? pack.value.packRetailPrice : null,
       stockQuantity: !isEdit.value && packEnabled.value ? initialTotalPieces.value : values.stockQuantity,
+      // Both or neither: no length means no warranty.
+      warrantyValue: values.warrantyValue > 0 ? values.warrantyValue : null,
+      warrantyUnit: values.warrantyValue > 0 ? values.warrantyUnit : null,
     };
     if (isEdit.value) return productsApi.update(productId.value, payload);
     if (hasMatrix.value) {
@@ -391,6 +418,8 @@ function validate() {
   if (!hideCost.value && form.value.costPrice < 0) e.costPrice = t('validation.positive');
   if (form.value.retailPrice <= 0) e.retailPrice = t('validation.positive');
   if (!hideCost.value && form.value.retailPrice < form.value.costPrice) e.retailPrice = t('validation.priceTooLow');
+  const w = form.value.warrantyValue;
+  if (w !== null && w !== '' && (!Number.isInteger(w) || w < 1 || w > WARRANTY_MAX[form.value.warrantyUnit])) e.warrantyValue = t('products.warranty.invalid', { max: WARRANTY_MAX[form.value.warrantyUnit] });
   if (packEnabled.value) {
     if (!Number.isInteger(pack.value.packSize) || pack.value.packSize < 2) e.packSize = t('validation.positive');
     if (!hideCost.value && pack.value.packCostPrice <= 0) e.packCostPrice = t('validation.positive');
@@ -587,6 +616,52 @@ const chip = (active) =>
             </div>
           </div>
         </div>
+
+        <!-- Warranty (Garantie): printed on the receipt under the item, with its end date -->
+        <section class="card space-y-4 p-6" :aria-label="t('products.warranty.title')" data-testid="product-warranty">
+          <div class="border-b pb-2">
+            <h2 class="text-lg font-semibold text-gray-900">{{ t('products.warranty.title') }}</h2>
+            <p class="mt-0.5 text-xs text-gray-500">{{ t('products.warranty.hint') }}</p>
+          </div>
+          <div class="flex flex-wrap gap-2" role="group" :aria-label="t('products.warranty.title')">
+            <button
+              v-for="c in warrantyChoices"
+              :key="c.key"
+              type="button"
+              :class="[chip(c.active), 'min-h-[2.5rem]']"
+              :aria-pressed="c.active"
+              :data-testid="`warranty-${c.key}`"
+              @click="setWarranty(c.value, c.unit)"
+            >
+              {{ c.label }}
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="label" for="warranty-value">{{ t('products.warranty.length') }}</label>
+              <input
+                id="warranty-value"
+                v-model.number="form.warrantyValue"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                :placeholder="t('products.warranty.none')"
+                :class="['input', { 'input-error': errors.warrantyValue }]"
+              />
+              <p v-if="errors.warrantyValue" class="mt-1 text-sm text-danger-600">{{ errors.warrantyValue }}</p>
+            </div>
+            <div>
+              <label class="label" for="warranty-unit">{{ t('products.warranty.unit') }}</label>
+              <select id="warranty-unit" v-model="form.warrantyUnit" class="input">
+                <option v-for="u in WARRANTY_UNITS" :key="u" :value="u">{{ t(`products.warranty.units.${u}`) }}</option>
+              </select>
+            </div>
+          </div>
+          <p v-if="form.warrantyValue > 0" class="text-sm text-gray-600" data-testid="warranty-preview">
+            {{ t('products.warranty.preview', { text: warrantyLength(form.warrantyValue, form.warrantyUnit, t, locale) }) }}
+          </p>
+        </section>
       </div>
 
       <div v-if="showVariants || showQuickAdd" :class="['space-y-6', showQuickAdd && 'max-lg:order-first']">

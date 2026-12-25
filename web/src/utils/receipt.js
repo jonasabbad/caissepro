@@ -3,6 +3,7 @@ import { APP_CONFIG } from '@/config/constants';
 import { formatCurrency } from '@/utils/format';
 import { escapeHtml, printHtmlDocument } from '@/utils/printFrame';
 import { getSavedPrinter, printHtml } from '@/services/printer';
+import { warrantyLines } from '@/utils/warranty';
 
 const METHODS = ['cash', 'card', 'credit', 'bank_transfer', 'check', 'mobile_money', 'mixed'];
 export const paymentLabel = (method) => (METHODS.includes(method) ? dt(`doc.methods.${method}`) : method);
@@ -29,7 +30,7 @@ const row = (label, value, cls = '') => `<div class="row ${cls}"><span>${escapeH
 /**
  * 80 mm thermal ticket.
  * `r`: { transactionNumber, date, cashierName, storeName, storeAddress, storePhone, customerName,
- *        items: [{ name, quantity, unitPrice, total }], subtotal, taxAmount, discount, total,
+ *        items: [{ name, quantity, unitPrice, total, warranty? }],   warranty: { value, unit, until } (utils/warranty) subtotal, taxAmount, discount, total,
  *        paymentMethod, amountPaid, change, docLabel, extraLines, hidePayment, hideTotals, footerNote,
  *        qrDataUrl, qrCaption }   (QR codes appear on repair tickets only, for status tracking)
  */
@@ -53,7 +54,9 @@ export function receiptHtml(r) {
 ${r.items
   .map(
     (i) =>
-      `<tr><td class="l">${escapeHtml(i.name)}<div class="unit">${i.quantity} x ${escapeHtml(m(i.unitPrice))}</div></td><td class="c">${i.quantity}</td><td class="r">${escapeHtml(m(i.total))}</td></tr>`,
+      `<tr><td class="l">${escapeHtml(i.name)}<div class="unit">${i.quantity} x ${escapeHtml(m(i.unitPrice))}</div>${warrantyLines(i.warranty)
+        .map((w) => `<div class="unit warranty">${escapeHtml(w)}</div>`)
+        .join('')}</td><td class="c">${i.quantity}</td><td class="r">${escapeHtml(m(i.total))}</td></tr>`,
   )
   .join('\n')}
 </tbody></table><div class="dashed"></div>`
@@ -70,7 +73,7 @@ body{width:80mm;padding:5mm 4mm 12mm;font-family:Helvetica,Arial,sans-serif;font
 .info .doc{font-weight:bold}.extra{font-size:8pt;word-wrap:break-word}
 .items{width:100%;border-collapse:collapse;font-size:8pt}.items th{font-weight:bold;padding-bottom:1mm}.items td{vertical-align:top;padding-bottom:1mm}
 .items .l{text-align:left;word-wrap:break-word}.items .c{text-align:center;width:10mm}.items .r{text-align:right;width:20mm;white-space:nowrap}
-.unit{font-size:7pt;padding-left:2mm}.row{display:flex;justify-content:space-between;gap:2mm}.row.grand{font-size:10pt;font-weight:bold}
+.unit{font-size:7pt;padding-left:2mm}.warranty{font-weight:bold}.row{display:flex;justify-content:space-between;gap:2mm}.row.grand{font-size:10pt;font-weight:bold}
 .qr{text-align:center;margin:2mm 0}.qr img{width:26mm;height:26mm}.qr .cap{font-size:7.5pt;margin-top:1mm}
 .footer{margin-top:2mm}.footer .bye{font-size:8pt}.footer .site{font-size:7pt;margin-top:2mm}
 </style></head><body>
@@ -123,6 +126,7 @@ export async function downloadReceiptPdf(r) {
   for (const i of r.items) {
     add(i.name, { right: m(i.total) });
     add(`  ${i.quantity} x ${m(i.unitPrice)}`, { size: 7 });
+    for (const w of warrantyLines(i.warranty)) add(`  ${w}`, { size: 7, bold: true });
   }
   if (r.items.length) add('-', { rule: true });
   if (!r.hideTotals) {

@@ -4,6 +4,8 @@ export default {
     phoneDirectSaleOnly: "On the phone: direct sales only",
     accountCannotSellPhone: "Your account cannot sell: this phone will only be able to scan",
     pairingUserCannotSell: "The account that authorized this phone cannot sell",
+    warrantyIncomplete: "Enter the warranty length and its unit (days, months or years)",
+    warrantyTooLong: "Warranty of 10 years at most",
     depositAlreadyRefunded: 'Deposit already refunded',
     invalidCredentials: 'Invalid email address or password',
     saleItemNotFound: 'Sale item not found',

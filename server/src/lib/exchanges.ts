@@ -8,6 +8,7 @@ import { moveStock } from './stock.js';
 import { moveCaisse } from './caisse.js';
 import type { AuthContext } from './auth.js';
 import { resolveStoreId } from './tenant.js';
+import { businessZone, lineWarranty } from './warranty.js';
 import { RETURN_REFUND_METHODS, assertDiscountLimits, assertSeller, lockSales, moneyHeld, priceLines, sellUnit, takeBack, totals, withoutChange, writeReturn } from './sales.js';
 
 /**
@@ -126,6 +127,7 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
     }
     // Same checks as a sale: devices not sold / quarantined / returned to supplier, one device once.
     const lines = await priceLines(tx, auth.tenantId, items);
+    const zone = await businessZone(auth.tenantId);
     assertDiscountLimits(auth, lines, input.discountAmount);
     // Same tax rate as the original sale; the discount can bring the replacements down to 0, never below.
     const t = totals(lines, input.discountAmount, num(original.taxRate));
@@ -200,6 +202,8 @@ export async function processExchange(auth: AuthContext, input: ExchangeInput) {
             profit: l.profit,
             saleMode: l.saleMode,
             variants: l.variants,
+            // The replacement's own warranty, from the day of the exchange.
+            ...lineWarranty(l.warranty ?? null, new Date(), zone),
           })),
         },
         payments: {
@@ -289,6 +293,9 @@ export async function loadExchange(tenantId: string, id: string) {
         unitPrice: r2(num(i.unitPrice)),
         totalPrice: r2(num(i.totalPrice)),
         returnCondition: i.returnCondition,
+        warrantyValue: i.warrantyValue,
+        warrantyUnit: i.warrantyUnit,
+        warrantyExpiresAt: i.warrantyExpiresAt?.toISOString() ?? null,
       })),
       payments: t.payments.map((p) => ({ method: p.method, amount: r2(num(p.amount)), reference: p.reference })),
     };

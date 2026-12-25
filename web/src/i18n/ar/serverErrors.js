@@ -4,6 +4,8 @@ export default {
     phoneDirectSaleOnly: "على الهاتف: البيع المباشر فقط",
     accountCannotSellPhone: "لا يمكن لحسابك البيع: سيتمكن هذا الهاتف من المسح فقط",
     pairingUserCannotSell: "الحساب الذي رخّص هذا الهاتف لا يمكنه البيع",
+    warrantyIncomplete: "أدخل مدة الضمان ووحدتها (أيام أو أشهر أو سنوات)",
+    warrantyTooLong: "ضمان لا يتجاوز 10 سنوات",
     depositAlreadyRefunded: "تم ردّ العربون من قبل",
     invalidCredentials: "البريد الإلكتروني أو كلمة المرور غير صحيحة",
     saleItemNotFound: "سطر البيع غير موجود",

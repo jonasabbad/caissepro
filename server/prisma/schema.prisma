@@ -152,6 +152,9 @@ model Product {
   variants        String?   @db.Text // JSON object
   imageUrl        String?   @db.Text
   isTracked       Boolean   @default(true)
+  // Warranty given with it (Garantie): warrantyValue days / months / years (warrantyUnit day | month | year); null = none.
+  warrantyValue   Int?
+  warrantyUnit    String?
   archivedAt      DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -474,6 +477,12 @@ model TransactionItem {
   defectiveStatus    String?
   defectiveUpdatedAt DateTime?
   defectiveNote      String?     @db.Text
+  // Warranty as sold (the product's, or the device's own in days), kept as it was: receipts and reprints show it even
+  // if the product's warranty changes later. warrantyExpiresAt: last day covered (12:00 UTC of that day); set when the
+  // goods are handed over (a reservation: when it is completed).
+  warrantyValue      Int?
+  warrantyUnit       String?
+  warrantyExpiresAt  DateTime?
 
   @@index([soldUnitId])
   @@index([productId])

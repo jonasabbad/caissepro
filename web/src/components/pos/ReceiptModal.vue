@@ -6,11 +6,12 @@ import { useI18n } from 'vue-i18n';
 import { formatCurrency } from '@/utils/format';
 import { dt } from '@/i18n';
 import { downloadReceiptPdf, paymentLabel, printReceipt, RECEIPT_TEXT, receiptDate } from '@/utils/receipt';
+import { warrantyLines } from '@/utils/warranty';
 
 const props = defineProps({
   isOpen: Boolean,
   transactionNumber: { type: String, default: '' },
-  items: { type: Array, default: () => [] }, // { id, name, quantity, retailPrice, total }
+  items: { type: Array, default: () => [] }, // { id, name, quantity, retailPrice, total, warranty? }
   subtotal: { type: Number, default: 0 },
   tax: { type: Number, default: 0 },
   total: { type: Number, default: 0 },
@@ -58,7 +59,7 @@ const receipt = computed(() => ({
   storeName: props.storeName || dt('doc.receipt.storeFallback'),
   storeAddress: props.storeAddress,
   storePhone: props.storePhone,
-  items: props.items.map((i) => ({ name: i.name, quantity: i.quantity, unitPrice: i.retailPrice, total: i.total })),
+  items: props.items.map((i) => ({ name: i.name, quantity: i.quantity, unitPrice: i.retailPrice, total: i.total, warranty: i.warranty || null })),
   subtotal: props.subtotal,
   taxAmount: props.tax,
   discount: 0,
@@ -141,6 +142,7 @@ watch(
                   <div class="flex-1">
                     <p>{{ item.name }}</p>
                     <p class="text-gray-500">{{ item.quantity }} x {{ formatCurrency(item.retailPrice) }}</p>
+                    <p v-for="w in warrantyLines(item.warranty)" :key="w" class="font-medium text-gray-700" data-testid="receipt-warranty">{{ w }}</p>
                   </div>
                   <span class="font-medium">{{ formatCurrency(item.total) }}</span>
                 </div>

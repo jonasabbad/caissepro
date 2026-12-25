@@ -16,6 +16,9 @@ function productSnapshot(p) {
     stockQuantity: p.stockQuantity,
     variants: p.variants,
     imageUrl: p.imageUrl || null,
+    // Shown on the cart line ("Garantie : 12 mois"); the sale itself takes the warranty from the server.
+    warrantyValue: p.warrantyValue ?? null,
+    warrantyUnit: p.warrantyUnit ?? null,
   };
 }
 
