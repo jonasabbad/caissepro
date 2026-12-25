@@ -16,7 +16,7 @@ import { assertImeisAddedOnce, cleanImei, createUnits } from './soldUnits.js';
 import { nameResolver } from '../lib/deviceNames.js';
 import { learnTacs } from '../lib/tac.js';
 import { removeUpload } from '../lib/uploads.js';
-import { lockInvoice, lockOrder, orderInvoices, orderMoney } from '../lib/orderMoney.js';
+import { billedQuantity, lockInvoice, lockOrder, orderInvoices, orderMoney } from '../lib/orderMoney.js';
 
 interface UnitDetail {
   imei?: string;
@@ -199,17 +199,22 @@ async function changeOrder<T>(tenantId: string, id: string, change: (tx: Tx, ord
  */
 async function presentMany(tenantId: string, orders: LoadedOrder[]) {
   const ids = orders.map((o) => o.id);
-  const [suppliers, invoices, history] = await Promise.all([
+  const productIds = [...new Set(orders.flatMap((o) => o.items.map((i) => i.productId).filter((id): id is string => !!id)))];
+  const [suppliers, invoices, history, products] = await Promise.all([
     prisma.supplier.findMany({ where: { id: { in: [...new Set(orders.map((o) => o.supplierId))] } }, select: { id: true, name: true, phone: true } }),
     orderInvoices(tenantId, ids),
     deleteHistory(tenantId, orders),
+    // Barcode and specs of the products ordered, for the purchase order sent to the supplier.
+    productIds.length ? prisma.product.findMany({ where: { tenantId, id: { in: productIds } }, select: { id: true, barcode: true, variants: true } }) : [],
   ]);
   const supplierOf = new Map(suppliers.map((s) => [s.id, s]));
+  const productOf = new Map(products.map((p) => [p.id, { barcode: p.barcode, variants: parseJson<Record<string, unknown> | null>(p.variants, null) }]));
   return orders.map((order) => {
     const inv = invoices.get(order.id);
     const money = orderMoney(order, inv);
     return serialize({
       ...order,
+      items: order.items.map((i) => ({ ...i, product: (i.productId && productOf.get(i.productId)) || null })),
       orderTotal: order.totalAmount, // the order's own lines (the invoice may add charges or a discount)
       ...money,
       supplier: supplierOf.get(order.supplierId) ?? null,
@@ -318,11 +323,28 @@ async function payOrder(tx: Tx, tenantId: string, orderId: string, amount: numbe
   await moveCaisse(tx, { tenantId, storeId, delta: -pay, type: 'cash_out', reason: `Paiement fournisseur - ${order.orderNumber}`, userId: user.id });
 }
 
-/** received when every product line is fully received and every device has been added to stock. */
+/**
+ * Brings the order's amounts in line with what was actually delivered, at the actual prices: each line's total, the
+ * order total (the supplier's debt for it) and what is left to pay. Payments already made stay as they are; more paid
+ * than now owed leaves a negative remainder (the supplier owes it back).
+ */
+async function rebill(tx: Tx, orderId: string) {
+  const order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } });
+  const closed = !!order.closedAt;
+  const lines = order.items.map((i) => ({ id: i.id, was: r2(num(i.totalCost)), now: r2(billedQuantity(i, closed) * num(i.unitCost)) }));
+  const changed = lines.filter((l) => l.was !== l.now);
+  if (changed.length) await bulkUpdate(tx, 'SupplierOrderItem', changed.map((l) => ({ id: l.id, set: { totalCost: l.now } })));
+  const total = r2(lines.reduce((sum, l) => sum + l.now, 0));
+  if (total !== r2(num(order.totalAmount))) {
+    await tx.supplierOrder.update({ where: { id: orderId }, data: { totalAmount: total, amountRemaining: r2(total - num(order.amountPaid)) } });
+  }
+}
+
+/** received when every product line is fully received and every device has been added to stock, or once closed. */
 async function refreshStatus(tx: Tx, orderId: string) {
   const order = await tx.supplierOrder.findUniqueOrThrow({ where: { id: orderId }, include: { items: { select: { quantityReceived: true, quantityOrdered: true } } } });
   if (order.status === 'draft' || order.status === 'cancelled') return;
-  const done = order.items.every((i) => i.quantityReceived >= i.quantityOrdered);
+  const done = !!order.closedAt || order.items.every((i) => i.quantityReceived >= i.quantityOrdered);
   const any = order.items.some((i) => i.quantityReceived > 0);
   await tx.supplierOrder.update({
     where: { id: orderId },
@@ -486,28 +508,77 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
   });
 
   const receiveSchema = z.object({
-    items: z.array(z.object({ itemId: z.string(), quantityReceived: z.coerce.number().int().min(1) })).min(1).max(1000),
+    items: z
+      .array(
+        z.object({
+          itemId: z.string(),
+          quantityReceived: z.coerce.number().int().min(1).max(MAX_PIECES_PER_LINE),
+          // The price actually invoiced for the line, when it is not the ordered one.
+          unitCost: z.coerce.number().min(0).max(100_000_000).optional(),
+          // What the screen showed as already received: a repeated or late request is refused instead of adding twice.
+          expectedReceived: z.coerce.number().int().min(0).optional(),
+        }),
+      )
+      .min(1)
+      .max(1000),
+    // More than ordered (the supplier sent extra): only once the user confirmed it.
+    allowExtra: z.boolean().optional(),
+    // Nothing more is expected: the order is closed with what came.
+    close: z.boolean().optional(),
     paymentAmount: z.coerce.number().min(0).optional(),
   });
+  type ReceiveLine = z.infer<typeof receiveSchema>['items'][number];
 
   /**
    * Receiving product lines adds stock ("purchase" movement) and updates the product cost price. The order and its
    * products are locked (see changeOrder), so two receptions at once (a double click, two screens, Receive All) can
    * never add the same pieces twice. Every line is checked before anything is written.
+   *  - the quantity actually delivered may be more than ordered, once confirmed (`allowExtra`), and only together
+   *    with what the screen saw as received (`expectedReceived`), so a repeated request cannot add the pieces again;
+   *  - a price other than the ordered one becomes the line's price (the ordered one is kept for the history);
+   *  - the ordered quantities never change: the order's amounts follow what came (see rebill).
+   * An order with an invoice keeps to what was ordered: its amounts are the invoice's.
    */
-  async function receiveLines(tx: Tx, req: Req, order: LoadedOrder, lines: { itemId: string; quantityReceived: number }[]) {
+  async function receiveLines(tx: Tx, req: Req, order: LoadedOrder, lines: ReceiveLine[], opts: { allowExtra?: boolean; invoiced?: boolean } = {}) {
     if (['draft', 'cancelled'].includes(order.status)) throw badRequest('Cette commande ne peut pas être réceptionnée');
+    if (order.closedAt) throw badRequest('Cette commande est clôturée');
     const itemOf = new Map(order.items.map((i) => [i.id, i]));
     const added = new Map<string, number>();
+    const priced = new Map<string, number>();
     for (const r of lines) {
       const item = itemOf.get(r.itemId);
       if (!item) throw notFound('Order item', r.itemId);
       if (item.itemType === 'unit') throw badRequest('Les appareils sont ajoutés au stock un par un');
+      if (r.expectedReceived !== undefined && r.expectedReceived !== item.quantityReceived) {
+        throw conflict(`« ${item.productName} » vient d’être réceptionné ailleurs : rechargez la commande`);
+      }
       const open = item.quantityOrdered - item.quantityReceived - (added.get(item.id) ?? 0);
-      if (r.quantityReceived > open) throw badRequest(`Quantité maximale pour « ${item.productName} » : ${open}`);
+      if (r.quantityReceived > open) {
+        if (!opts.allowExtra || r.expectedReceived === undefined) throw badRequest(`Quantité maximale pour « ${item.productName} » : ${Math.max(0, open)}`);
+        if (opts.invoiced) throw badRequest('Cette commande a une facture : la quantité reçue ne peut pas dépasser la quantité commandée');
+      }
+      if (r.unitCost !== undefined && r2(r.unitCost) !== r2(num(item.unitCost))) {
+        if (opts.invoiced) throw badRequest('Cette commande a une facture : modifiez le prix sur la facture');
+        priced.set(item.id, r2(r.unitCost));
+      }
       added.set(item.id, (added.get(item.id) ?? 0) + r.quantityReceived);
     }
-    await bulkUpdate(tx, 'SupplierOrderItem', [...added].map(([id, n]) => ({ id, set: { quantityReceived: itemOf.get(id)!.quantityReceived + n } })));
+    await bulkUpdate(
+      tx,
+      'SupplierOrderItem',
+      [...added].map(([id, n]) => {
+        const item = itemOf.get(id)!;
+        const price = priced.get(id);
+        return {
+          id,
+          set: {
+            quantityReceived: item.quantityReceived + n,
+            ...(price !== undefined && { unitCost: price, orderedUnitCost: num(item.orderedUnitCost ?? item.unitCost) }),
+          },
+        };
+      }),
+    );
+    for (const [id, price] of priced) itemOf.get(id)!.unitCost = new Prisma.Decimal(price);
     await receiveStock(
       tx,
       req.auth.tenantId,
@@ -519,8 +590,26 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       }),
       { reference: order.orderNumber, notes: 'Stock received from supplier', storeId: order.storeId, userId: req.auth.userId },
     );
+    await rebill(tx, order.id);
     await refreshStatus(tx, order.id);
   }
+
+  /**
+   * Closes an order with what was delivered: what is missing is no longer expected, nor owed (ordered 8, 0 came → 0).
+   * The ordered quantities stay for the history. Not for an order with an invoice (its amounts are the invoice's), nor
+   * one where nothing came (cancel it instead).
+   */
+  async function closeOrder(tx: Tx, order: LoadedOrder, invoiced: boolean) {
+    if (!['pending', 'partial', 'received'].includes(order.status) || order.closedAt) throw badRequest('Cette commande ne peut pas être clôturée');
+    const fresh = await tx.supplierOrder.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+    if (fresh.items.every((i) => i.quantityReceived >= i.quantityOrdered)) return; // all came: nothing to close
+    if (!fresh.items.some((i) => i.quantityReceived > 0)) throw badRequest('Rien n’a été reçu sur cette commande : annulez-la plutôt');
+    if (invoiced) throw badRequest('Cette commande a une facture : ajustez la facture plutôt que de clôturer la commande');
+    await tx.supplierOrder.update({ where: { id: order.id }, data: { closedAt: new Date() } });
+    await rebill(tx, order.id);
+    await refreshStatus(tx, order.id);
+  }
+  const hasInvoice = async (tx: Tx, tenantId: string, orderId: string) => (await orderInvoices(tenantId, [orderId], tx)).has(orderId);
   const productsOf = (order: LoadedOrder, itemIds = order.items.map((i) => i.id)) =>
     order.items.flatMap((i) => (i.productId && itemIds.includes(i.id) ? [i.productId] : []));
 
@@ -569,12 +658,20 @@ export default async function supplierOrderRoutes(app: FastifyInstance) {
       req.auth.tenantId,
       order.id,
       async (tx, now) => {
-        await receiveLines(tx, req, now, body.items);
+        const invoiced = await hasInvoice(tx, req.auth.tenantId, now.id);
+        await receiveLines(tx, req, now, body.items, { allowExtra: body.allowExtra, invoiced });
+        if (body.close) await closeOrder(tx, now, invoiced);
         if (body.paymentAmount) await payOrder(tx, req.auth.tenantId, order.id, body.paymentAmount, { id: req.auth.userId, name: userName(req) });
       },
       productsOf(order, body.items.map((i) => i.itemId)),
     );
     return ok({ order: await present(await loadOrder(req.auth.tenantId, order.id)) });
+  });
+
+  /** Closes the order with what was delivered so far (see closeOrder). */
+  app.post('/supplier-orders/:id/close', async (req: Req<unknown, unknown, { id: string }>) => {
+    await changeOrder(req.auth.tenantId, req.params.id, async (tx, order) => closeOrder(tx, order, await hasInvoice(tx, req.auth.tenantId, order.id)));
+    return ok({ order: await present(await loadOrder(req.auth.tenantId, req.params.id)) });
   });
 
   /** Pays what is left on the order (partly or in full, as many times as needed); see payOrder. */

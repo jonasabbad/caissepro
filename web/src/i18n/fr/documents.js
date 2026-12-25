@@ -29,6 +29,7 @@ export default {
       printing: 'Impression...',
     },
     methods: { cash: 'Espèces', card: 'Carte bancaire', credit: 'Crédit', bank_transfer: 'Virement', check: 'Chèque', mobile_money: 'Mobile Money', mixed: 'Paiement mixte' },
+    purchaseOrder: {"title": "BON DE COMMANDE", "fileName": "Bon-de-commande", "number": "N° {number}", "date": "Date : {date}", "supplier": "Fournisseur", "designation": "Désignation", "quantity": "Qté", "unitPrice": "Prix unitaire", "total": "Total", "grandTotal": "TOTAL", "summary": "{lines} article(s) · {quantity} pièce(s)", "notes": "Remarques", "reference": "Réf. {value}", "page": "Page {page}/{pages}"},
     invoice: {
       title: 'FACTURE',
       pageTitle: 'Facture {number}',

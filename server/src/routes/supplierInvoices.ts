@@ -10,7 +10,7 @@ import { moveStock } from '../lib/stock.js';
 import { resolveStoreId } from '../lib/tenant.js';
 import { invoiceState } from '../lib/suppliers.js';
 import { createProduct } from './products.js';
-import { lockInvoice, lockOrder } from '../lib/orderMoney.js';
+import { billedQuantity, lockInvoice, lockOrder } from '../lib/orderMoney.js';
 import { DEVICES_CATEGORY, deviceLineNames, isDeviceInvoiceLine } from '../lib/lineCategory.js';
 
 /**
@@ -276,7 +276,11 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
     if (order.status === 'draft' || order.status === 'cancelled') throw badRequest('Seule une commande soumise peut être facturée');
     const existing = await prisma.supplierInvoice.findFirst({ where: { tenantId, supplierOrderId: order.id, status: { not: 'cancelled' } } });
     if (existing) throw conflict(`Cette commande est déjà facturée (${existing.number})`);
-    const items = order.items.map((i) => ({ quantity: i.quantityOrdered, unitCost: num(i.unitCost) }));
+    // What is owed: the ordered quantities, or the received ones for lines already settled (see billedQuantity), at
+    // the prices actually charged. A line closed with nothing delivered is left out.
+    const lines = order.items.map((i) => ({ ...i, billed: billedQuantity(i, !!order.closedAt) })).filter((i) => i.billed > 0);
+    if (!lines.length) throw badRequest('Rien à facturer sur cette commande');
+    const items = lines.map((i) => ({ quantity: i.billed, unitCost: num(i.unitCost) }));
     const t = totals(items, 0, 0, 0);
     const now = new Date();
     // One supplier order = one purchase invoice: the order row is locked, then checked again, so two clicks at the
@@ -298,14 +302,14 @@ export default async function supplierInvoiceRoutes(app: FastifyInstance) {
           notes: order.notes,
           createdBy: req.auth.userId,
           items: {
-            create: order.items.map((i, position) => ({
+            create: lines.map((i, position) => ({
               position,
               productId: i.productId,
               productName: i.itemType === 'unit' ? [i.brand, i.deviceModel].filter(Boolean).join(' ') || i.productName : i.productName,
               reference: i.sku,
-              quantity: i.quantityOrdered,
+              quantity: i.billed,
               unitCost: num(i.unitCost),
-              lineTotal: num(i.totalCost),
+              lineTotal: r2(i.billed * num(i.unitCost)),
             })),
           },
         },

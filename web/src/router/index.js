@@ -61,6 +61,8 @@ const routes = [
       { path: 'suppliers/:id/statement', name: 'supplier-statement', component: page('suppliers/SupplierStatementView') },
       { path: 'supplier-orders', name: 'supplier-orders', component: page('supplier-orders/SupplierOrdersView') },
       { path: 'supplier-orders/new', name: 'supplier-order-new', component: page('supplier-orders/NewSupplierOrderView') },
+      // A draft is edited with the same screen as a new order.
+      { path: 'supplier-orders/:id/edit', name: 'supplier-order-edit', component: page('supplier-orders/NewSupplierOrderView') },
       { path: 'supplier-orders/:id', name: 'supplier-order-detail', component: page('supplier-orders/SupplierOrderDetailView') },
       { path: 'supplier-invoices', name: 'supplierInvoices', component: page('supplier-invoices/SupplierInvoicesView') },
       { path: 'supplier-invoices/new', name: 'supplier-invoice-new', component: page('supplier-invoices/SupplierInvoiceFormView') },

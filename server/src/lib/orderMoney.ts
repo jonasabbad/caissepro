@@ -41,6 +41,14 @@ export async function lockInvoice(tx: Tx, invoiceId: string) {
   await tx.$queryRaw`SELECT id FROM \`SupplierInvoice\` WHERE id = ${invoiceId} FOR UPDATE`;
 }
 
+/**
+ * What is owed for a line: the ordered quantity while more is still expected; the received one once the line is
+ * settled (all of it or more came, or the order was closed with missing items). Ordered 5, received 6 → 6; ordered
+ * 10, 7 received and the order closed → 7.
+ */
+export const billedQuantity = (i: { quantityOrdered: number; quantityReceived: number }, closed: boolean) =>
+  closed || i.quantityReceived >= i.quantityOrdered ? i.quantityReceived : i.quantityOrdered;
+
 export const paymentStatusOf =(paid: number, remaining: number): PaymentStatus => (remaining <= 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid');
 
 /** The order's invoice, when not cancelled (draft or confirmed), with its payments. */

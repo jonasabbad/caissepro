@@ -6,15 +6,21 @@ function mapOrder(o) {
     orderNumber: o.orderNumber,
     supplierId: o.supplierId,
     supplierName: o.supplier?.name || o.supplierName || '',
+    supplierPhone: o.supplier?.phone || '',
     status: o.status,
     items: (o.items || []).map((i) => ({
       id: i.id,
       productId: i.productId,
       productName: i.productName,
+      sku: i.sku || null,
+      barcode: i.product?.barcode || null,
+      specs: i.product?.variants || null,
       itemType: i.itemType,
       quantity: i.quantityOrdered ?? i.quantity,
       receivedQuantity: i.quantityReceived ?? i.receivedQuantity ?? 0,
       unitCost: Number(i.unitCost),
+      // The price ordered at, when the supplier invoiced another one on reception.
+      orderedUnitCost: i.orderedUnitCost != null ? Number(i.orderedUnitCost) : null,
       total: Number(i.totalCost ?? i.total ?? 0),
       deviceType: i.deviceType,
       brand: i.brand,
@@ -41,6 +47,9 @@ function mapOrder(o) {
     notes: o.notes,
     expectedDate: o.expectedDate,
     receivedDate: o.receivedAt || o.receivedDate,
+    orderedAt: o.orderedAt || o.createdAt,
+    // Closed with missing items: what did not come is no longer expected nor owed.
+    closedAt: o.closedAt || null,
     createdAt: o.createdAt,
     invoice: o.invoice || null,
     // null when the order can be deleted; otherwise why not: received | paid | invoiced
@@ -71,8 +80,17 @@ export const supplierOrdersApi = {
     const { data } = await http.put(`/supplier-orders/${id}`, payload);
     return mapOrder(data.data.order);
   },
-  async receive(id, items, paymentAmount) {
-    const { data } = await http.post(`/supplier-orders/${id}/receive`, { items, paymentAmount });
+  /**
+   * items: [{ itemId, quantityReceived, unitCost?, expectedReceived }]. `allowExtra`: more than ordered, confirmed by
+   * the user; `close`: nothing more is expected, the order is closed with what came.
+   */
+  async receive(id, items, paymentAmount, { allowExtra, close } = {}) {
+    const { data } = await http.post(`/supplier-orders/${id}/receive`, { items, paymentAmount, allowExtra, close });
+    return mapOrder(data.data.order);
+  },
+  /** Closes the order with what was delivered so far. */
+  async close(id) {
+    const { data } = await http.post(`/supplier-orders/${id}/close`);
     return mapOrder(data.data.order);
   },
   /** Receives everything still open on these orders; returns { received: [orderNumber], skipped: [{ orderNumber, reason }] }. */

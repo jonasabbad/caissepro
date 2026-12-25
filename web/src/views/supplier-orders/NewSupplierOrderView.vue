@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { focusForScan } from '@/utils/scanFocus';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
@@ -22,17 +22,37 @@ import { formatCurrency } from '@/utils/format';
 import { apiErrorMessage } from '@/api/http';
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner';
 import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
-import { addProductLine, findByCode, lineTotal, lineValid, linesPayload, looksLikeCode, maxQuantity, orderLimitIssue, searchProducts } from '@/utils/supplierOrderLines';
+import { addProductLine, findByCode, hasTypedDevices, lineTotal, lineValid, linesPayload, looksLikeCode, maxQuantity, orderLimitIssue, orderToLines, searchProducts } from '@/utils/supplierOrderLines';
 import SearchableSelect from '@/components/ui/SearchableSelect.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import DeviceUnitItemForm from '@/components/supplier-orders/DeviceUnitItemForm.vue';
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
 
 const order = ref({ supplierId: '', notes: '' });
 const items = ref([]);
+
+// ── Editing a draft (same screen): its supplier, notes and lines, saved over the draft ──
+const editId = computed(() => route.params.id || '');
+const editing = ref(null); // the draft being edited, once loaded
+onMounted(async () => {
+  if (!editId.value) return;
+  try {
+    const o = await supplierOrdersApi.getById(editId.value);
+    if (o.status !== 'draft' || hasTypedDevices(o)) {
+      warn(o.status !== 'draft' ? t('supplierOrders.edit.notDraft') : t('supplierOrders.edit.devicesLocked'));
+      return router.replace(`/app/supplier-orders/${o.id}`);
+    }
+    order.value = { supplierId: o.supplierId, notes: o.notes || '' };
+    items.value = orderToLines(o);
+    editing.value = o;
+  } catch (e) {
+    warn(apiErrorMessage(e, t('common.error')));
+  }
+});
 const deviceOpen = ref(false);
 const deviceType = ref(null);
 const alert = ref({ show: false, message: '' });
@@ -175,10 +195,17 @@ const lineLabel = (i) => (i.itemType === 'unit' ? [i.brand, i.model, i.storage].
 const belowCost = (i) => i.defaultSalePrice !== '' && i.defaultSalePrice != null && Number(i.defaultSalePrice) > 0 && Number(i.defaultSalePrice) < Number(i.unitCost);
 
 const createOrder = useMutation({
-  mutationFn: () => supplierOrdersApi.create({ supplierId: order.value.supplierId, items: linesPayload(items.value), notes: order.value.notes || undefined }),
+  mutationFn: () => {
+    const payload = { supplierId: order.value.supplierId, items: linesPayload(items.value), notes: order.value.notes || (editId.value ? null : undefined) };
+    return editId.value ? supplierOrdersApi.update(editId.value, payload) : supplierOrdersApi.create(payload);
+  },
   onSuccess: (created) => {
     queryClient.invalidateQueries({ queryKey: ['supplier-orders'] });
     queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    if (editId.value) {
+      queryClient.invalidateQueries({ queryKey: ['supplier-order'] });
+      return router.push(`/app/supplier-orders/${created.id}?saved=1`);
+    }
     // Devices are then registered one by one (IMEI, storage, colour…) on the order page, opened on them.
     if (items.value.some((i) => i.itemType === 'unit')) router.push(`/app/supplier-orders/${created.id}?devices=1`);
     else router.push('/app/supplier-orders');
@@ -197,8 +224,8 @@ function submit() {
 <template>
   <div class="max-w-4xl space-y-6 px-4 sm:px-6 lg:px-8">
     <div class="flex items-center gap-4">
-      <RouterLink to="/app/supplier-orders" class="rounded-lg p-2 hover:bg-gray-100"><ArrowLeftIcon class="h-5 w-5 rtl:rotate-180" /></RouterLink>
-      <h1 class="text-2xl font-bold text-gray-900">{{ t('supplierOrders.form.title') }}</h1>
+      <RouterLink :to="editId ? `/app/supplier-orders/${editId}` : '/app/supplier-orders'" class="rounded-lg p-2 hover:bg-gray-100"><ArrowLeftIcon class="h-5 w-5 rtl:rotate-180" /></RouterLink>
+      <h1 class="text-2xl font-bold text-gray-900">{{ editId ? t('supplierOrders.edit.title', { number: editing?.orderNumber || '' }) : t('supplierOrders.form.title') }}</h1>
     </div>
 
     <form class="space-y-6" @submit.prevent>
@@ -428,7 +455,7 @@ function submit() {
       <div class="flex justify-end gap-3">
         <RouterLink to="/app/supplier-orders" class="btn-secondary">{{ t('common.cancel') }}</RouterLink>
         <button type="button" class="btn-primary" :disabled="createOrder.isPending.value || items.length === 0 || !allValid || !!limitIssue" @click="submit">
-          {{ createOrder.isPending.value ? t('common.creating') : t('supplierOrders.form.createOrder') }}
+          {{ createOrder.isPending.value ? t('common.creating') : editId ? t('supplierOrders.edit.save') : t('supplierOrders.form.createOrder') }}
         </button>
       </div>
     </form>

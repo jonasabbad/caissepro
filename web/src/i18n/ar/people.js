@@ -134,6 +134,9 @@ export default {
     cancelOrder: "إلغاء هذه الطلبية؟",
   },
   supplierOrders: {
+    pdf: {"download": "تنزيل PDF", "share": "مشاركة PDF", "withPrices": "مع الأسعار", "making": "جارٍ إعداد ملف PDF…", "shareText": "طلبية شراء {number} – {store}", "whatsapp": "تم تنزيل ملف PDF: أرفقه في محادثة واتساب التي فُتحت للتو.", "error": "تعذّر إنشاء ملف PDF"},
+    edit: {"action": "تعديل", "title": "تعديل الطلبية {number}", "save": "حفظ التعديلات", "saved": "تم تحديث الطلبية", "notDraft": "لا يمكن تعديل إلا طلبية في حالة مسودة.", "devicesLocked": "بعض أجهزة هذه الطلبية لها IMEI أو رقم تسلسلي من قبل: لم يعد ممكناً تعديلها هنا."},
+    reception: {"ordered": "المطلوب", "alreadyReceived": "المستلم من قبل", "receivedNow": "المستلم الآن", "totalReceived": "مجموع المستلم", "difference": "الفرق", "actualPrice": "سعر الشراء الفعلي", "orderedPrice": "السعر في الطلبية: {price}", "actualTotal": "المجموع الفعلي للسطر", "extraTitle": "أكثر من المطلوب", "extraMessage": "{name}: تم استلام {received} مقابل {ordered} مطلوبة (+{extra}). سيُحتسب {received} في المخزون وفي دين المورد. تأكيد؟", "close": "لن يصل شيء آخر: إغلاق الطلبية", "closeHint": "لن يعود ما ينقص منتظراً ولا مستحقاً للمورد.", "line": "المطلوب {ordered} · المستلم {received}", "priceWas": "في الطلبية بـ {price}", "closedBanner": "طلبية مغلقة مع نواقص: المستحق للمورد هو ما تم استلامه فقط.", "supplierOwes": "المورد مدين لك بـ", "closeAction": "إغلاق (مع نواقص)", "closeTitle": "إغلاق الطلبية مع نواقص؟", "closeMessage": "لن تعود المنتجات غير المستلمة منتظرة ولن تكون مستحقة للمورد. تبقى الكميات المطلوبة في السجل.", "closed": "تم إغلاق الطلبية"},
     title: "طلبيات الموردين",
     newOrder: "طلبية جديدة",
     ordersInProgress: "طلبيات جارية",

@@ -29,6 +29,7 @@ export default {
       printing: 'Printing...',
     },
     methods: { cash: 'Cash', card: 'Bank card', credit: 'Credit', bank_transfer: 'Bank transfer', check: 'Check', mobile_money: 'Mobile Money', mixed: 'Split payment' },
+    purchaseOrder: {"title": "PURCHASE ORDER", "fileName": "Purchase-order", "number": "No. {number}", "date": "Date: {date}", "supplier": "Supplier", "designation": "Description", "quantity": "Qty", "unitPrice": "Unit price", "total": "Total", "grandTotal": "TOTAL", "summary": "{lines} line(s) · {quantity} piece(s)", "notes": "Notes", "reference": "Ref. {value}", "page": "Page {page}/{pages}"},
     invoice: {
       title: 'INVOICE',
       pageTitle: 'Invoice {number}',

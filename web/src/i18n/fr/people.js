@@ -129,6 +129,9 @@ export default {
     cancelOrder: 'Annuler cette commande ?',
   },
   supplierOrders: {
+    pdf: {"download": "Télécharger PDF", "share": "Partager PDF", "withPrices": "Avec les prix", "making": "Préparation du PDF…", "shareText": "Bon de commande {number} – {store}", "whatsapp": "PDF téléchargé : joignez-le dans la discussion WhatsApp qui vient de s’ouvrir.", "error": "Le PDF n’a pas pu être créé"},
+    edit: {"action": "Modifier", "title": "Modifier la commande {number}", "save": "Enregistrer les modifications", "saved": "Commande mise à jour", "notDraft": "Seule une commande en brouillon peut être modifiée.", "devicesLocked": "Des appareils de cette commande ont déjà un IMEI ou un numéro de série : ils ne peuvent plus être modifiés ici."},
+    reception: {"ordered": "Commandé", "alreadyReceived": "Déjà reçu", "receivedNow": "Reçu maintenant", "totalReceived": "Total reçu", "difference": "Écart", "actualPrice": "Prix d'achat réel", "orderedPrice": "Prix commandé : {price}", "actualTotal": "Total réel de la ligne", "extraTitle": "Plus que commandé", "extraMessage": "{name} : {received} reçus pour {ordered} commandés (+{extra}). Le stock et la dette fournisseur compteront {received}. Confirmer ?", "close": "Rien d’autre ne viendra : clôturer la commande", "closeHint": "Ce qui manque ne sera plus attendu ni dû au fournisseur.", "line": "Commandé {ordered} · Reçu {received}", "priceWas": "commandé à {price}", "closedBanner": "Commande clôturée avec des manquants : seul ce qui a été reçu est dû au fournisseur.", "supplierOwes": "Le fournisseur vous doit", "closeAction": "Clôturer (manquants)", "closeTitle": "Clôturer avec des manquants ?", "closeMessage": "Les articles non reçus ne seront plus attendus et ne seront pas dus au fournisseur. Les quantités commandées restent dans l’historique.", "closed": "Commande clôturée"},
     title: 'Commandes fournisseurs',
     newOrder: 'Nouvelle commande',
     ordersInProgress: 'commandes en cours',

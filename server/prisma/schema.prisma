@@ -367,6 +367,7 @@ model SupplierOrder {
   notes           String?   @db.Text
   orderedAt       DateTime  @default(now())
   receivedAt      DateTime?
+  closedAt        DateTime? // closed with missing items: what was not delivered is no longer expected nor owed
   createdBy       String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -387,8 +388,9 @@ model SupplierOrderItem {
   sku              String?
   quantityOrdered  Int
   quantityReceived Int           @default(0)
-  unitCost         Decimal
-  totalCost        Decimal
+  unitCost         Decimal // the actual purchase price (the one received at)
+  orderedUnitCost  Decimal? // the price ordered at, kept when the supplier invoiced another one
+  totalCost        Decimal // what is owed for the line: the ordered quantity, or the received one once settled
   deviceType       String?
   brand            String?
   deviceModel      String?

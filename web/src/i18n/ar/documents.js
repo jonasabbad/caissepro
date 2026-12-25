@@ -39,6 +39,7 @@ export default {
       mobile_money: "الدفع بالهاتف",
       mixed: "دفع متعدد",
     },
+    purchaseOrder: {"title": "طلبية شراء", "fileName": "Bon-de-commande", "number": "رقم {number}", "date": "التاريخ: {date}", "supplier": "المورد", "designation": "المنتج", "quantity": "الكمية", "unitPrice": "سعر الوحدة", "total": "المجموع", "grandTotal": "المجموع الكلي", "summary": "{lines} منتج · {quantity} قطعة", "notes": "ملاحظات", "reference": "المرجع {value}", "page": "الصفحة {page}/{pages}"},
     invoice: {
       title: "فاتورة",
       pageTitle: "فاتورة {number}",

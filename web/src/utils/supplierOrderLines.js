@@ -86,3 +86,33 @@ export const linesPayload = (items) =>
     unitCost: Number(i.unitCost),
     defaultSalePrice: i.defaultSalePrice === '' || i.defaultSalePrice == null ? undefined : Number(i.defaultSalePrice),
   }));
+
+const unitsOf = (i) => {
+  if (Array.isArray(i.unitDetails)) return i.unitDetails;
+  try {
+    return JSON.parse(i.unitDetails || '[]') || [];
+  } catch {
+    return [];
+  }
+};
+/** A draft whose devices already carry an IMEI or serial number: editing its lines would lose them. */
+export const hasTypedDevices = (order) => (order?.items || []).some((i) => i.itemType === 'unit' && unitsOf(i).some((u) => u.imei || u.serialNumber));
+
+/** The lines of a saved draft, as the order screen edits them (the inverse of linesPayload). */
+export function orderToLines(order) {
+  return (order?.items || []).map((i) => {
+    const common = { productName: i.productName, quantityOrdered: i.quantity, unitCost: i.unitCost, defaultSalePrice: i.defaultSalePrice ?? null };
+    if (i.itemType !== 'unit') return { itemType: 'product', productId: i.productId, sku: i.sku ?? null, barcode: i.barcode ?? null, ...common };
+    const first = unitsOf(i)[0] || {};
+    return {
+      itemType: 'unit',
+      deviceType: i.deviceType,
+      brand: i.brand,
+      model: i.deviceModel,
+      storage: first.storage || undefined,
+      color: first.color || undefined,
+      condition: first.condition || undefined,
+      ...common,
+    };
+  });
+}

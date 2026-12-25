@@ -129,6 +129,9 @@ export default {
     cancelOrder: 'Cancel this order?',
   },
   supplierOrders: {
+    pdf: {"download": "Download PDF", "share": "Share PDF", "withPrices": "With prices", "making": "Preparing the PDF…", "shareText": "Purchase order {number} – {store}", "whatsapp": "PDF downloaded: attach it in the WhatsApp chat that just opened.", "error": "The PDF could not be created"},
+    edit: {"action": "Edit", "title": "Edit order {number}", "save": "Save changes", "saved": "Order updated", "notDraft": "Only a draft order can be edited.", "devicesLocked": "Devices of this order already have an IMEI or serial number: they can no longer be edited here."},
+    reception: {"ordered": "Ordered", "alreadyReceived": "Already received", "receivedNow": "Received now", "totalReceived": "Total received", "difference": "Difference", "actualPrice": "Actual purchase price", "orderedPrice": "Ordered price: {price}", "actualTotal": "Actual line total", "extraTitle": "More than ordered", "extraMessage": "{name}: {received} received for {ordered} ordered (+{extra}). Stock and the supplier debt will count {received}. Confirm?", "close": "Nothing else will come: close the order", "closeHint": "What is missing will no longer be expected nor owed to the supplier.", "line": "Ordered {ordered} · Received {received}", "priceWas": "ordered at {price}", "closedBanner": "Order closed with missing items: only what was received is owed to the supplier.", "supplierOwes": "The supplier owes you", "closeAction": "Close (missing items)", "closeTitle": "Close with missing items?", "closeMessage": "Items not received will no longer be expected and will not be owed to the supplier. The ordered quantities stay in the history.", "closed": "Order closed"},
     title: 'Supplier orders',
     newOrder: 'New order',
     ordersInProgress: 'orders in progress',

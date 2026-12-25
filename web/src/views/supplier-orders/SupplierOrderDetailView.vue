@@ -5,7 +5,10 @@ import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   ArchiveBoxArrowDownIcon,
+  ArrowDownTrayIcon,
   ArrowLeftIcon,
+  LockClosedIcon,
+  ShareIcon,
   ArrowUturnLeftIcon,
   BanknotesIcon,
   CheckCircleIcon,
@@ -30,7 +33,10 @@ import { isValidImei } from '@/api/soldUnits';
 import { useAuthStore } from '@/stores/auth';
 import { apiErrorMessage } from '@/api/http';
 import { payBadge, statusInfo } from '@/utils/supplierOrderStatus';
-import { linesToOpen } from '@/utils/supplierOrderLines';
+import { hasTypedDevices, linesToOpen } from '@/utils/supplierOrderLines';
+import { settingsApi } from '@/api/misc';
+import { companyFromSettings } from '@/utils/invoicePdf';
+import { downloadFile, purchaseOrderFileName, purchaseOrderPdfBlob, sharePurchaseOrder } from '@/utils/purchaseOrderPdf';
 import Toast from '@/components/ui/Toast.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 
@@ -204,26 +210,130 @@ const paidPercent = computed(() =>
 
 const conditionLabel = (c) => t(`soldUnits.conditions.${c}`);
 
-// ── Receive product lines ──
+// ── Receive product lines: the quantity that actually came (more or less than ordered) and its actual price ──
 const receiveOpen = ref(false);
 const receiveItem = ref(null);
-const receiveMax = ref(0);
 const receiveQty = ref(0);
+const receivePrice = ref(0);
+const receiveClose = ref(false);
+const extraOpen = ref(false);
 function openReceive(item) {
   receiveItem.value = item;
-  receiveMax.value = item.quantity - item.receivedQuantity;
-  receiveQty.value = receiveMax.value;
+  receiveQty.value = Math.max(1, item.quantity - item.receivedQuantity);
+  receivePrice.value = item.unitCost;
+  receiveClose.value = false;
   receiveOpen.value = true;
 }
+const receipt = computed(() => {
+  const item = receiveItem.value;
+  if (!item) return null;
+  const qty = Number(receiveQty.value) || 0;
+  const total = item.receivedQuantity + qty;
+  const price = Number(receivePrice.value);
+  return {
+    total,
+    difference: total - item.quantity,
+    extra: Math.max(0, total - item.quantity),
+    short: total < item.quantity,
+    priceOk: receivePrice.value !== '' && Number.isFinite(price) && price >= 0,
+    lineTotal: Math.round(total * (Number.isFinite(price) ? price : 0) * 100) / 100,
+    valid: Number.isInteger(qty) && qty >= 1 && qty <= 10000,
+  };
+});
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+function submitReceive() {
+  if (!receipt.value?.valid || !receipt.value.priceOk || receiveMutation.isPending.value) return;
+  if (receipt.value.extra > 0) extraOpen.value = true; // more than ordered: asked first
+  else receiveMutation.mutate(false);
+}
 const receiveMutation = useMutation({
-  mutationFn: () => supplierOrdersApi.receive(orderId.value, [{ itemId: receiveItem.value.id, quantityReceived: receiveQty.value }]),
+  mutationFn: (allowExtra) => {
+    const item = receiveItem.value;
+    const price = Math.round(Number(receivePrice.value) * 100) / 100;
+    const line = { itemId: item.id, quantityReceived: Number(receiveQty.value), expectedReceived: item.receivedQuantity, ...(price !== item.unitCost && { unitCost: price }) };
+    return supplierOrdersApi.receive(orderId.value, [line], undefined, { allowExtra, close: receiveClose.value && receipt.value.short });
+  },
   onSuccess: () => {
     refresh();
     receiveOpen.value = false;
+    extraOpen.value = false;
     notify(t('supplierOrders.toast.received'));
   },
-  onError: (e) => notify(apiErrorMessage(e, t('supplierOrders.toast.receiveError')), 'error'),
+  onError: (e) => {
+    extraOpen.value = false;
+    if (e?.response?.status === 409) refresh(); // received meanwhile elsewhere: the page shows what is there now
+    notify(apiErrorMessage(e, t('supplierOrders.toast.receiveError')), 'error');
+  },
 });
+
+// ── Close with missing items: what did not come is no longer expected nor owed ──
+const closeOpen = ref(false);
+const canClose = computed(
+  () =>
+    !!order.value &&
+    ['partial'].includes(order.value.status) &&
+    !order.value.closedAt &&
+    !order.value.invoice &&
+    order.value.items.some((i) => i.receivedQuantity < i.quantity),
+);
+const closeMutation = useMutation({
+  mutationFn: () => supplierOrdersApi.close(orderId.value),
+  onSuccess: () => {
+    refresh();
+    closeOpen.value = false;
+    notify(t('supplierOrders.reception.closed'));
+  },
+  onError: (e) => {
+    closeOpen.value = false;
+    notify(apiErrorMessage(e, t('common.error')), 'error');
+  },
+});
+
+// ── Purchase order PDF ("BON DE COMMANDE"): download or share; never confirms the order nor touches the stock ──
+const { data: tenantSettings } = useQuery({ queryKey: ['tenant-settings'], queryFn: () => settingsApi.getTenantSettings(), retry: false });
+const storeInfo = computed(() => ({ name: tenantSettings.value?.storeName || '', ...companyFromSettings(tenantSettings.value) }));
+const withPrices = ref(true);
+const pdfBusy = ref('');
+async function pdfFile() {
+  const blob = await purchaseOrderPdfBlob(order.value, storeInfo.value, { withPrices: withPrices.value });
+  return new File([blob], purchaseOrderFileName(order.value), { type: 'application/pdf' });
+}
+async function downloadPdf() {
+  if (!order.value || pdfBusy.value) return;
+  pdfBusy.value = 'download';
+  try {
+    downloadFile(await pdfFile());
+  } catch (e) {
+    notify(t('supplierOrders.pdf.error'), 'error');
+  } finally {
+    pdfBusy.value = '';
+  }
+}
+async function sharePdf() {
+  if (!order.value || pdfBusy.value) return;
+  pdfBusy.value = 'share';
+  try {
+    const file = await pdfFile();
+    const text = t('supplierOrders.pdf.shareText', { number: order.value.orderNumber, store: storeInfo.value.name }).replace(/ – $/, '');
+    const how = await sharePurchaseOrder(file, { phone: order.value.supplierPhone, text });
+    if (how === 'whatsapp') notify(t('supplierOrders.pdf.whatsapp'));
+  } catch (e) {
+    notify(t('supplierOrders.pdf.error'), 'error');
+  } finally {
+    pdfBusy.value = '';
+  }
+}
+const canEdit = computed(() => isDraft.value && !hasTypedDevices(order.value));
+// Back from editing the draft.
+watch(
+  () => route.query.saved,
+  (v) => {
+    if (!v) return;
+    notify(t('supplierOrders.edit.saved'));
+    router.replace({ query: { ...route.query, saved: undefined } });
+  },
+  { immediate: true },
+);
 
 const submitMutation = useMutation({
   mutationFn: () => supplierOrdersApi.submit(orderId.value),
@@ -414,6 +524,27 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
             <span v-if="convertAll.isPending.value" :class="spinner" />
             <ArchiveBoxArrowDownIcon v-else class="h-5 w-5" /> {{ t('supplierOrders.addAllToStock') }}
           </button>
+          <!-- Purchase order PDF: also for a draft, to send it before confirming (changes nothing on the order). -->
+          <div v-if="!isCancelled" class="flex flex-wrap items-center gap-2" data-testid="po-pdf">
+            <label class="inline-flex min-h-[2.5rem] cursor-pointer items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700">
+              <input v-model="withPrices" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary-600" />
+              {{ t('supplierOrders.pdf.withPrices') }}
+            </label>
+            <button type="button" class="btn-secondary inline-flex items-center gap-2" :disabled="!!pdfBusy" @click="downloadPdf">
+              <span v-if="pdfBusy === 'download'" class="h-4 w-4 animate-spin rounded-full border-2 border-gray-400 border-t-transparent" />
+              <ArrowDownTrayIcon v-else class="h-5 w-5" /> {{ t('supplierOrders.pdf.download') }}
+            </button>
+            <button type="button" class="btn-secondary inline-flex items-center gap-2" :disabled="!!pdfBusy" @click="sharePdf">
+              <span v-if="pdfBusy === 'share'" class="h-4 w-4 animate-spin rounded-full border-2 border-gray-400 border-t-transparent" />
+              <ShareIcon v-else class="h-5 w-5" /> {{ t('supplierOrders.pdf.share') }}
+            </button>
+          </div>
+          <RouterLink v-if="canEdit" :to="`/app/supplier-orders/${order.id}/edit`" class="btn-secondary inline-flex items-center gap-2">
+            <PencilSquareIcon class="h-5 w-5" /> {{ t('supplierOrders.edit.action') }}
+          </RouterLink>
+          <button v-if="canClose" type="button" class="btn-secondary inline-flex items-center gap-2" @click="closeOpen = true">
+            <LockClosedIcon class="h-5 w-5" /> {{ t('supplierOrders.reception.closeAction') }}
+          </button>
           <button v-if="order.status === 'draft'" class="btn-primary inline-flex items-center gap-2" :disabled="submitMutation.isPending.value" @click="submitMutation.mutate()">
             <span v-if="submitMutation.isPending.value" :class="spinner" />
             <PaperAirplaneIcon v-else class="h-5 w-5" /> {{ t('supplierOrders.submitOrder') }}
@@ -455,6 +586,10 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
         </div>
         <p class="mt-2 text-sm text-blue-800">{{ t('supplierOrders.progress.hint') }}</p>
       </div>
+
+      <p v-if="order.closedAt" class="card flex items-center gap-2 border-gray-200 bg-gray-50 p-4 text-sm text-gray-700" data-testid="order-closed">
+        <LockClosedIcon class="h-5 w-5 shrink-0 text-gray-500" /> {{ t('supplierOrders.reception.closedBanner') }}
+      </p>
 
       <!-- Left to pay: always paid from here, before or after the order's invoice -->
       <div v-if="order.amountRemaining > 0 && order.status !== 'cancelled' && order.status !== 'draft'" class="card border-amber-200 bg-amber-50 p-4">
@@ -555,7 +690,7 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
         <div class="divide-y divide-gray-100">
           <div v-for="item in order.items" :key="item.id">
             <div
-              :class="['flex items-center gap-4 px-5 py-4 transition-colors', item.itemType === 'unit' && 'cursor-pointer hover:bg-gray-50']"
+              :class="['flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4 transition-colors sm:flex-nowrap', item.itemType === 'unit' && 'cursor-pointer hover:bg-gray-50']"
               @click="item.itemType === 'unit' && (expanded[item.id] = !expanded[item.id])"
             >
               <div
@@ -566,10 +701,13 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
                 <ComputerDesktopIcon v-else class="h-5 w-5 text-purple-600" />
               </div>
               <div v-else class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-gray-50"><CubeIcon class="h-5 w-5 text-gray-400" /></div>
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 basis-40">
                 <p class="truncate font-medium text-gray-900">{{ item.productName }}</p>
                 <p class="text-sm text-gray-500">
                   {{ item.quantity }} x {{ formatCurrency(item.unitCost) }}<span v-if="item.itemType === 'unit' && item.brand"> · {{ item.brand }}</span>
+                  <span v-if="item.orderedUnitCost != null && item.orderedUnitCost !== item.unitCost" class="text-xs text-gray-400">
+                    ({{ t('supplierOrders.reception.priceWas', { price: formatCurrency(item.orderedUnitCost) }) }})</span
+                  >
                 </p>
               </div>
               <div v-if="item.itemType === 'unit'" class="hidden sm:block">
@@ -587,11 +725,19 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
                   {{ t('supplierOrders.inStockCount', { done: itemProgress(item.id).converted, total: itemProgress(item.id).total }) }}
                 </span>
               </div>
-              <div class="text-end">
+              <div class="ms-auto text-end">
                 <p class="font-semibold text-gray-900">{{ formatCurrency(item.total) }}</p>
-                <p v-if="item.itemType !== 'unit'" class="text-xs text-gray-500">{{ item.receivedQuantity }}/{{ item.quantity }} {{ t('supplierOrders.table.received') }}</p>
+                <p v-if="item.itemType !== 'unit' && isDraft" class="text-xs text-gray-500">{{ item.receivedQuantity }}/{{ item.quantity }} {{ t('supplierOrders.table.received') }}</p>
+                <p v-else-if="item.itemType !== 'unit'" class="text-xs text-gray-500" data-testid="line-reception">
+                  {{ t('supplierOrders.reception.line', { ordered: item.quantity, received: item.receivedQuantity }) }}
+                  <span
+                    v-if="item.receivedQuantity !== item.quantity && (item.receivedQuantity > item.quantity || order.closedAt)"
+                    :class="['ms-1 rounded px-1.5 py-0.5 font-semibold', item.receivedQuantity > item.quantity ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700']"
+                    ><bdi>{{ signed(item.receivedQuantity - item.quantity) }}</bdi></span
+                  >
+                </p>
               </div>
-              <div v-if="item.itemType !== 'unit' && item.receivedQuantity < item.quantity && !isCancelled && !isDraft">
+              <div v-if="item.itemType !== 'unit' && item.receivedQuantity < item.quantity && !isCancelled && !isDraft && !order.closedAt">
                 <button
                   type="button"
                   class="btn-sm inline-flex items-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 text-primary-700 transition-colors hover:bg-primary-100"
@@ -769,7 +915,11 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
             <span class="text-gray-500">{{ t('supplierOrders.paid') }}</span>
             <span class="font-medium text-success-600">{{ formatCurrency(order.amountPaid) }}</span>
           </div>
-          <div class="flex justify-between border-t border-gray-100 pt-2">
+          <div v-if="order.amountRemaining < 0" class="flex justify-between border-t border-gray-100 pt-2">
+            <span class="font-medium text-gray-700">{{ t('supplierOrders.reception.supplierOwes') }}</span>
+            <span class="font-bold text-blue-700">{{ formatCurrency(-order.amountRemaining) }}</span>
+          </div>
+          <div v-else class="flex justify-between border-t border-gray-100 pt-2">
             <span class="font-medium text-gray-700">{{ t('supplierOrders.remainingToPay') }}</span>
             <span :class="['font-bold', order.amountRemaining > 0 ? 'text-danger-600' : 'text-success-600']">{{ formatCurrency(order.amountRemaining) }}</span>
           </div>
@@ -886,21 +1036,60 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
     </Teleport>
 
     <Teleport to="body">
-      <div v-if="receiveOpen" class="modal-overlay" @click.self="receiveOpen = false">
-        <div class="modal-content max-w-sm">
+      <div v-if="receiveOpen && receipt && !extraOpen" class="modal-overlay" @click.self="receiveOpen = false">
+        <div class="modal-content max-w-md">
           <div class="modal-header"><h3 class="text-lg font-bold text-gray-900">{{ t('supplierOrders.receiveTitle') }}</h3></div>
-          <form @submit.prevent="receiveMutation.mutate()">
+          <form @submit.prevent="submitReceive">
             <div class="modal-body space-y-4">
               <p class="font-medium text-gray-900">{{ receiveItem?.productName }}</p>
-              <div>
-                <label class="label">{{ t('supplierOrders.quantityReceived') }}</label>
-                <input v-model.number="receiveQty" type="number" min="1" :max="receiveMax" class="input text-lg font-medium" required />
-                <p class="mt-1 text-xs text-gray-500">{{ t('supplierOrders.maximum', { max: receiveMax }) }}</p>
+              <div class="grid grid-cols-2 gap-3 text-sm">
+                <div class="rounded-lg bg-gray-50 p-3">
+                  <p class="text-xs text-gray-500">{{ t('supplierOrders.reception.ordered') }}</p>
+                  <p class="text-lg font-semibold text-gray-900">{{ receiveItem.quantity }}</p>
+                </div>
+                <div class="rounded-lg bg-gray-50 p-3">
+                  <p class="text-xs text-gray-500">{{ t('supplierOrders.reception.alreadyReceived') }}</p>
+                  <p class="text-lg font-semibold text-gray-900">{{ receiveItem.receivedQuantity }}</p>
+                </div>
               </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="label" for="receive-qty">{{ t('supplierOrders.reception.receivedNow') }}</label>
+                  <input id="receive-qty" v-model.number="receiveQty" type="number" min="1" max="10000" step="1" inputmode="numeric" class="input text-lg font-medium" required />
+                </div>
+                <div>
+                  <label class="label" for="receive-price">{{ t('supplierOrders.reception.actualPrice') }}</label>
+                  <input id="receive-price" v-model.number="receivePrice" type="number" min="0" step="0.01" inputmode="decimal" class="input text-lg font-medium" required />
+                  <p v-if="Number(receivePrice) !== receiveItem.unitCost" class="mt-1 text-xs text-gray-500">{{ t('supplierOrders.reception.orderedPrice', { price: formatCurrency(receiveItem.unitCost) }) }}</p>
+                </div>
+              </div>
+              <dl class="space-y-1.5 rounded-lg border border-gray-200 p-3 text-sm" data-testid="receive-summary">
+                <div class="flex justify-between">
+                  <dt class="text-gray-500">{{ t('supplierOrders.reception.totalReceived') }}</dt>
+                  <dd class="font-medium text-gray-900">{{ receipt.total }} / {{ receiveItem.quantity }}</dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt class="text-gray-500">{{ t('supplierOrders.reception.difference') }}</dt>
+                  <dd :class="['font-semibold', receipt.difference > 0 ? 'text-blue-700' : receipt.difference < 0 ? 'text-amber-700' : 'text-success-700']">
+                    <bdi>{{ signed(receipt.difference) }}</bdi>
+                  </dd>
+                </div>
+                <div class="flex justify-between border-t border-gray-100 pt-1.5">
+                  <dt class="text-gray-500">{{ t('supplierOrders.reception.actualTotal') }}</dt>
+                  <dd class="font-semibold text-gray-900">{{ formatCurrency(receipt.lineTotal) }}</dd>
+                </div>
+              </dl>
+              <label v-if="receipt.short" class="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 p-3 text-sm">
+                <input v-model="receiveClose" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600" />
+                <span>
+                  <span class="font-medium text-gray-900">{{ t('supplierOrders.reception.close') }}</span>
+                  <span class="block text-xs text-gray-500">{{ t('supplierOrders.reception.closeHint') }}</span>
+                </span>
+              </label>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn-secondary" @click="receiveOpen = false">{{ t('common.cancel') }}</button>
-              <button type="submit" class="btn-primary" :disabled="receiveMutation.isPending.value || receiveQty <= 0 || receiveQty > receiveMax">
+              <button type="submit" class="btn-primary" :disabled="receiveMutation.isPending.value || !receipt.valid || !receipt.priceOk">
                 <span v-if="receiveMutation.isPending.value" class="flex items-center gap-2"><span :class="spinner" /> {{ t('supplierOrders.receiving') }}</span>
                 <span v-else>{{ t('common.confirm') }}</span>
               </button>
@@ -910,6 +1099,24 @@ const spinner = 'h-4 w-4 animate-spin rounded-full border-2 border-white border-
       </div>
     </Teleport>
 
+    <ConfirmModal
+      :show="extraOpen && !!receipt"
+      :title="t('supplierOrders.reception.extraTitle')"
+      :message="receipt ? t('supplierOrders.reception.extraMessage', { name: receiveItem?.productName, received: receipt.total, ordered: receiveItem?.quantity, extra: receipt.extra }) : ''"
+      :confirm-text="t('common.confirm')"
+      :cancel-text="t('common.cancel')"
+      @confirm="receiveMutation.mutate(true)"
+      @cancel="extraOpen = false"
+    />
+    <ConfirmModal
+      :show="closeOpen"
+      :title="t('supplierOrders.reception.closeTitle')"
+      :message="t('supplierOrders.reception.closeMessage')"
+      :confirm-text="t('supplierOrders.reception.closeAction')"
+      :cancel-text="t('common.cancel')"
+      @confirm="closeMutation.mutate()"
+      @cancel="closeOpen = false"
+    />
     <ConfirmModal
       :show="cancelOpen && !cancelPaid"
       :title="t('common.confirm')"
