@@ -100,6 +100,8 @@ export default {
     fileTooLarge: "الملف كبير جداً (5 ميغابايت كحد أقصى)",
     invalidPdf: "ملف PDF غير صالح",
     categoryNotFound: "الفئة غير موجودة",
+    brandNotFound: "العلامة التجارية غير موجودة",
+    brandExists: "العلامة التجارية «{name}» موجودة من قبل",
     categoryExists: "الفئة «{name}» موجودة من قبل",
     builtInNoEdit: "لا يمكن تعديل الفئات المدمجة",
     categoryInUse: "الفئة مستعملة من طرف {n} منتج",

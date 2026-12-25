@@ -85,6 +85,7 @@ const routes = [
       { path: 'refunds/supplier/:id', name: 'refund-supplier', component: page('finance/SupplierReturnDetailView'), meta: { managersOnly: true } },
       { path: 'defective-items', name: 'defective-items', component: page('finance/DefectiveItemsView'), meta: { managersOnly: true } },
       { path: 'categories', name: 'categories', component: page('products/CategoriesView'), meta: { managersOnly: true } },
+      { path: 'brands', name: 'brands', component: page('products/BrandsView') },
       { path: 'repairs', name: 'repairs', component: page('repairs/RepairsView') },
       { path: 'repairs/new', name: 'repair-new', component: page('repairs/RepairFormView') },
       { path: 'repairs/:id/edit', name: 'repair-edit', component: page('repairs/RepairFormView') },

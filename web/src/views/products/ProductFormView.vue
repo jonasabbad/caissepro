@@ -16,6 +16,7 @@ import { inferTemplate, MAX_OPTION_LENGTH, mergeName, nameContains, normalizeOpt
 import { specLabel } from '@/utils/productSpecs';
 import ProductImageInput from '@/components/products/ProductImageInput.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
+import BrandSelect from '@/components/products/BrandSelect.vue';
 import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
 
 const { t } = useI18n();
@@ -68,6 +69,7 @@ const form = ref({
   stockQuantity: 0,
   minStockLevel: 5,
   categoryId: '',
+  brandId: null, // optional
   sku: '',
   imageUrl: '',
   variants: emptyVariants(),
@@ -216,6 +218,7 @@ watch(
       stockQuantity: p.stockQuantity,
       minStockLevel: p.minStockLevel,
       categoryId: p.categoryId || '',
+      brandId: p.brandId || null,
       sku: p.sku || '',
       imageUrl: p.imageUrl || '',
       variants: { ...emptyVariants(), ...p.variants },
@@ -349,6 +352,7 @@ const saveMutation = useMutation({
   onSuccess: () => {
     queryClient.invalidateQueries({ queryKey: ['products'] });
     queryClient.invalidateQueries({ queryKey: ['accessory-catalog'] });
+    queryClient.invalidateQueries({ queryKey: ['brands'] }); // product counts per brand
     router.push(fromReceive ? '/app/products/receive' : '/app/products');
   },
   onError: (e) => {
@@ -425,6 +429,10 @@ const chip = (active) =>
                 <button v-else type="button" class="text-sm font-medium text-primary-600 hover:underline" @click="newCategory = ''">+ {{ t('categoryAdmin.quickAdd') }}</button>
                 <p v-if="categoryError" class="mt-1 text-sm text-danger-600">{{ categoryError }}</p>
               </div>
+            </div>
+            <div>
+              <label class="label">{{ t('brands.field') }}</label>
+              <BrandSelect v-model="form.brandId" />
             </div>
             <ProductImageInput v-model="form.imageUrl" :name="form.name" />
             <p v-if="hasMatrix" class="text-sm text-gray-500">{{ t('products.variantBarcodeHint') }}</p>

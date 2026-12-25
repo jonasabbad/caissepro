@@ -30,6 +30,7 @@ import uploadRoutes from './uploads.js';
 import publicRepairRoutes from './publicRepairs.js';
 import expenseRoutes from './expenses.js';
 import categoryRoutes from './categories.js';
+import brandRoutes from './brands.js';
 import refundRoutes from './refunds.js';
 import exchangeRoutes from './exchanges.js';
 import defectiveRoutes from './defective.js';
@@ -98,4 +99,5 @@ export async function routes(app: FastifyInstance) {
   await app.register(publicRepairRoutes);
   await app.register(expenseRoutes);
   await app.register(categoryRoutes);
+  await app.register(brandRoutes);
 }

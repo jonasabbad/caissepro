@@ -102,6 +102,8 @@ export default {
     fileTooLarge: "Fichier trop volumineux (5 Mo maximum)",
     invalidPdf: "Fichier PDF invalide",
     categoryNotFound: "Catégorie introuvable",
+    brandNotFound: "Marque introuvable",
+    brandExists: "La marque « {name} » existe déjà",
     categoryExists: "La catégorie « {name} » existe déjà",
     builtInNoEdit: "Les catégories intégrées ne peuvent pas être modifiées",
     categoryInUse: "Catégorie utilisée par {n} produit(s)",

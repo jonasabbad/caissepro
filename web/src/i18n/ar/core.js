@@ -29,6 +29,7 @@ export default {
     productsGeneric: "المنتجات",
     soldUnits: "الهواتف",
     categories: "الفئات",
+    brands: "العلامات التجارية",
     customers: "الزبناء",
     suppliers: "الموردون",
     supplierOrders: "طلبيات الموردين",

@@ -23,6 +23,7 @@ export default {
     productsGeneric: 'Produits',
     soldUnits: 'Téléphones',
     categories: 'Catégories',
+    brands: 'Marques',
     customers: 'Clients',
     suppliers: 'Fournisseurs',
     supplierOrders: 'Commandes',

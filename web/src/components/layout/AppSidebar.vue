@@ -39,7 +39,7 @@ const rail = computed(() => collapsed.value && isDesktop.value);
 const SECTIONS = [
   { key: null, ids: ['dashboard'] },
   { key: 'sales', ids: ['pos', 'scan', 'cashDrawer', 'transactions', 'invoices', 'customers', 'repairs', 'appointments', 'services', 'tables', 'kitchen', 'menu'] },
-  { key: 'inventory', ids: ['products', 'soldUnits', 'categories', 'inventoryMovements'] },
+  { key: 'inventory', ids: ['products', 'soldUnits', 'categories', 'brands', 'inventoryMovements'] },
   { key: 'purchasing', ids: ['suppliers', 'supplierOrders', 'supplierInvoices'] },
   { key: 'finance', ids: ['debts', 'expenses', 'profitLoss', 'refunds', 'defectiveItems', 'reports'] },
   { key: 'management', ids: ['users', 'employees'] },

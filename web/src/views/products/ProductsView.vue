@@ -13,7 +13,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from '@heroicons/vue/24/outline';
-import { productsApi, categoriesApi } from '@/api/products';
+import { productsApi, categoriesApi, brandsApi } from '@/api/products';
 import { useActivity } from '@/composables/useActivity';
 import { formatCurrency } from '@/utils/format';
 import { apiErrorMessage } from '@/api/http';
@@ -26,7 +26,7 @@ import ProductImage from '@/components/products/ProductImage.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
 import { usePhoneScanHandler } from '@/composables/usePhoneScanner';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 const { t } = useI18n();
 const queryClient = useQueryClient();
@@ -34,10 +34,15 @@ const { activityType, productsLabelKey } = useActivity();
 
 const search = ref('');
 const categoryId = ref(null);
+// A brand id, "none" (products without a brand) or null (all). Opened from the Brands page with ?brand=.
+const brandQuery = useRoute().query.brand;
+const brandId = ref(typeof brandQuery === 'string' && brandQuery ? brandQuery : null);
 const status = ref(null);
 const page = ref(1);
 const pageSize = ref(20);
-watch([search, categoryId, status], () => (page.value = 1));
+watch([search, categoryId, brandId, status], () => (page.value = 1));
+const { data: brandData } = useQuery({ queryKey: ['brands'], queryFn: () => brandsApi.getAll() });
+const brands = computed(() => brandData.value?.brands || []);
 
 const adjustOpen = ref(false);
 const adjustProduct = ref(null);
@@ -60,11 +65,12 @@ const visibleCategories = computed(() => {
 });
 
 const { data, isLoading, refetch } = useQuery({
-  queryKey: ['products', search, categoryId, status, page, pageSize],
+  queryKey: ['products', search, categoryId, brandId, status, page, pageSize],
   queryFn: () =>
     productsApi.getAll({
       query: search.value,
       categoryId: categoryId.value || undefined,
+      brandId: brandId.value || undefined,
       status: status.value || undefined,
       sort: 'createdAt',
       page: page.value,
@@ -184,6 +190,11 @@ const adjustMutation = useMutation({
           <option :value="null">{{ t('products.allCategories') }}</option>
           <option v-for="c in visibleCategories" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
+        <select v-if="brands.length || brandId" v-model="brandId" class="input w-full md:w-44" :aria-label="t('brands.field')" data-testid="products-brand-filter">
+          <option :value="null">{{ t('brands.all') }}</option>
+          <option value="none">{{ t('brands.none') }}</option>
+          <option v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</option>
+        </select>
         <select v-model="status" class="input w-full md:w-40">
           <option :value="null">{{ t('products.allStatus') }}</option>
           <option value="available">{{ t('products.status.available') }}</option>
@@ -234,6 +245,7 @@ const adjustMutation = useMutation({
                   <div class="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-gray-100"><ProductImage :src="p.imageUrl" :name="p.name" size="sm" /></div>
                   <div class="min-w-0">
                     <p class="font-medium text-gray-900">{{ p.name }}</p>
+                    <p v-if="p.brand" class="text-xs font-medium text-gray-600" dir="auto">{{ p.brand.name }}</p>
                     <p v-if="p.barcode" class="font-mono text-xs text-gray-500">{{ p.barcode }}</p>
                   </div>
                 </div>

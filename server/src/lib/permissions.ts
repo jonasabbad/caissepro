@@ -164,6 +164,7 @@ const MODULE_OF: Record<string, Module> = {
   reservations: 'pos',
   products: 'products',
   categories: 'products',
+  brands: 'products',
   'label-templates': 'products',
   inventory: 'inventory',
   'inventory-movements': 'inventory',

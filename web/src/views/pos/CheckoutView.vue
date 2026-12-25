@@ -29,7 +29,7 @@ import { authApi } from '@/api/auth';
 import { settingsApi } from '@/api/misc';
 import { employeesApi } from '@/api/employees';
 import { customersApi } from '@/api/customers';
-import { productsApi } from '@/api/products';
+import { productsApi, brandsApi } from '@/api/products';
 import ProductImage from '@/components/products/ProductImage.vue';
 import { intlLocale } from '@/i18n';
 import { useBarcodeScanner } from '@/composables/useBarcodeScanner';
@@ -227,6 +227,12 @@ watch(pageSize, (n) => {
 });
 const page = ref(1);
 const categoryFilter = ref('');
+// A brand id, "none" (products without a brand), or '' (all brands).
+const brandFilter = ref('');
+const { data: brandData } = useQuery({ queryKey: ['brands'], queryFn: () => brandsApi.getAll(), staleTime: 60_000 });
+// Brands that have something to sell: products, or (phone shops) devices in stock of the same name.
+const sameBrand = (a, b) => String(a || '').trim().localeCompare(String(b || '').trim(), undefined, { sensitivity: 'base' }) === 0;
+const posBrands = computed(() => (brandData.value?.brands || []).filter((b) => b.productCount > 0 || (inventoryUnits.value || []).some((u) => sameBrand(u.brand, b.name))));
 // The search box also drives device and return searches; the product query follows it after a short pause.
 const productQuery = ref('');
 let productQueryTimer = null;
@@ -235,13 +241,14 @@ watch(search, (v) => {
   const q = v.trim().length >= 2 ? v.trim() : '';
   productQueryTimer = setTimeout(() => (productQuery.value = q), q ? 250 : 0);
 });
-watch([productQuery, categoryFilter, pageSize], () => (page.value = 1));
+watch([productQuery, categoryFilter, brandFilter, pageSize], () => (page.value = 1));
 const productParams = computed(() => ({
   sort: 'pos',
   page: page.value,
   limit: pageSize.value,
   query: productQuery.value || undefined,
   categoryId: categoryFilter.value || undefined,
+  brandId: brandFilter.value || undefined,
 }));
 const {
   data: productsData,
@@ -303,12 +310,20 @@ const filteredUnits = computed(() => {
       u.ref?.toLowerCase().includes(q),
   );
 });
+// The devices shown under the products: those of the chosen brand (by name), none for "No brand". A scan or a search
+// still finds any device (filteredUnits).
+const listedUnits = computed(() => {
+  if (!brandFilter.value) return filteredUnits.value;
+  if (brandFilter.value === 'none') return [];
+  const name = (brandData.value?.brands || []).find((b) => b.id === brandFilter.value)?.name;
+  return filteredUnits.value.filter((u) => sameBrand(u.brand, name));
+});
 // Devices in stock are listed under the products, with their own pages.
 const unitPage = ref(1);
-const unitPages = computed(() => Math.max(1, Math.ceil(filteredUnits.value.length / pageSize.value)));
-watch([search, pageSize], () => (unitPage.value = 1));
+const unitPages = computed(() => Math.max(1, Math.ceil(listedUnits.value.length / pageSize.value)));
+watch([search, pageSize, brandFilter], () => (unitPage.value = 1));
 watch(unitPages, (n) => unitPage.value > n && (unitPage.value = n));
-const pagedUnits = computed(() => filteredUnits.value.slice((unitPage.value - 1) * pageSize.value, unitPage.value * pageSize.value));
+const pagedUnits = computed(() => listedUnits.value.slice((unitPage.value - 1) * pageSize.value, unitPage.value * pageSize.value));
 // Two lists on screen: each one keeps its pager under its own cards; one list: the products pager stays in the footer.
 const showUnits = computed(() => isPhoneSeller.value && !cart.isReturnMode && pagedUnits.value.length > 0);
 const unitsSection = ref(null);
@@ -1135,6 +1150,17 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
           <XMarkIcon class="w-5 h-5 text-gray-400" />
         </button>
       </div>
+      <select
+        v-if="!cart.isReturnMode && (posBrands.length || brandFilter)"
+        v-model="brandFilter"
+        :class="['input w-36 shrink-0 sm:w-44', brandFilter && 'border-black font-medium']"
+        :aria-label="t('brands.field')"
+        data-testid="pos-brand-filter"
+      >
+        <option value="">{{ t('brands.all') }}</option>
+        <option value="none">{{ t('brands.none') }}</option>
+        <option v-for="b in posBrands" :key="b.id" :value="b.id">{{ b.name }}</option>
+      </select>
       <ScanButton v-if="!cart.isReturnMode" :title="t('scan.button')" @scan="onCameraScan" />
       </div>
 
@@ -1169,8 +1195,9 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
             <ArrowUturnLeftIcon class="w-12 h-12 mb-2 text-red-300" />
             <p>{{ t('returnMode.noSoldItems') }}</p>
           </div>
-          <div v-else-if="!cart.isReturnMode && !filteredProducts.length && (!isPhoneSeller || !filteredUnits.length)" class="flex flex-col items-center justify-center h-32 text-gray-400">
+          <div v-else-if="!cart.isReturnMode && !filteredProducts.length && (!isPhoneSeller || !listedUnits.length)" class="flex flex-col items-center justify-center h-32 text-gray-400">
             <p v-if="search">{{ t('pos.noResultsFor', { q: search }) }}</p>
+            <p v-else-if="brandFilter">{{ t('brands.noProductsForBrand') }}</p>
             <p v-else-if="categoryFilter">{{ t('pos.noProductsInCategory') }}</p>
             <p v-else>{{ t('products.noProducts') }}</p>
           </div>
@@ -1246,7 +1273,7 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
             {{ t('pos.devicesInStock') }}
           </div>
           <template v-if="showUnits">
-            <p ref="unitsSection" :class="['mb-2 scroll-mt-3 text-xs font-semibold uppercase tracking-wide text-gray-500', filteredProducts.length && 'mt-6 border-t border-gray-200 pt-6']">{{ t('pos.devicesInStock') }} <span class="text-gray-400">{{ filteredUnits.length }}</span></p>
+            <p ref="unitsSection" :class="['mb-2 scroll-mt-3 text-xs font-semibold uppercase tracking-wide text-gray-500', filteredProducts.length && 'mt-6 border-t border-gray-200 pt-6']">{{ t('pos.devicesInStock') }} <span class="text-gray-400">{{ listedUnits.length }}</span></p>
             <div :class="cardGrid">
               <PosUnitCard
                 v-for="u in pagedUnits"
@@ -1260,7 +1287,7 @@ const customerLocked = computed(() => cart.isReturnMode && !cart.isEmpty);
               />
             </div>
             <div v-if="unitPages > 1" class="mt-4 border-t border-gray-100 pt-3">
-              <Pagination :page="unitPage" :total-pages="unitPages" :total="filteredUnits.length" :page-size="pageSize" @update:page="goUnitPage" />
+              <Pagination :page="unitPage" :total-pages="unitPages" :total="listedUnits.length" :page-size="pageSize" @update:page="goUnitPage" />
             </div>
           </template>
           </template>

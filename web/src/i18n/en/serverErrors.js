@@ -100,6 +100,8 @@ export default {
     fileTooLarge: "File too large (5 MB maximum)",
     invalidPdf: "Invalid PDF file",
     categoryNotFound: "Category not found",
+    brandNotFound: "Brand not found",
+    brandExists: "The brand \"{name}\" already exists",
     categoryExists: "The category \"{name}\" already exists",
     builtInNoEdit: "Built-in categories cannot be renamed",
     categoryInUse: "Category used by {n} product(s)",

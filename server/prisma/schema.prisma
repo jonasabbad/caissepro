@@ -45,6 +45,7 @@ model Tenant {
   repairers Repairer[]
   repairFaultCategories RepairFaultCategory[]
   repairFaults          RepairFault[]
+  brands                Brand[]
 }
 
 model Store {
@@ -134,6 +135,8 @@ model Product {
   storeId         String?
   categoryId      String?
   category        Category? @relation(fields: [categoryId], references: [id])
+  brandId         String? // optional; deleting a brand leaves its products without one
+  brand           Brand?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
   sku             String
   barcode         String?
   name            String
@@ -158,6 +161,21 @@ model Product {
   @@unique([tenantId, barcode]) // one product per barcode within a business
   @@index([tenantId])
   @@index([tenantId, barcode])
+  @@index([tenantId, brandId])
+}
+
+/// A product brand of one business (Anker, Samsung…): optional on each product, used to sort and filter.
+model Brand {
+  id        String   @id @default(uuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(80)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+
+  @@unique([tenantId, name])
 }
 
 model InventoryMovement {

@@ -11,6 +11,7 @@ import { resolveStoreId } from '../lib/tenant.js';
 import { isAllowedImageUrl, removeUpload } from '../lib/uploads.js';
 import { generateProductBarcode } from '../lib/codes.js';
 import { assertCategoryUsable } from './categories.js';
+import { assertBrandUsable } from './brands.js';
 import { seesMoney } from '../lib/moneyVisibility.js';
 
 const money = z.coerce.number().min(0);
@@ -22,6 +23,7 @@ const productSchema = z.object({
   barcode: z.string().trim().optional().nullable(),
   description: z.string().optional().nullable(),
   categoryId: z.string().optional().nullable(),
+  brandId: z.string().max(40).optional().nullable(),
   costPrice: money,
   retailPrice: money,
   stockQuantity: z.coerce.number().int().min(0).optional(),
@@ -35,7 +37,7 @@ const productSchema = z.object({
 });
 type ProductInput = z.infer<typeof productSchema>;
 
-const include = { category: true } as const;
+const include = { category: true, brand: { select: { id: true, name: true } } } as const;
 
 async function assertUniqueBarcode(tenantId: string, barcode: string | null | undefined, exceptId?: string, db: Prisma.TransactionClient | typeof prisma = prisma) {
   if (!barcode) return;
@@ -53,6 +55,7 @@ export async function createProduct(tx: Prisma.TransactionClient, tenantId: stri
   checkImage(tenantId, input.imageUrl);
   await assertUniqueBarcode(tenantId, input.barcode, undefined, tx);
   await assertCategoryUsable(tenantId, input.categoryId);
+  await assertBrandUsable(tenantId, input.brandId, tx);
   const barcode = input.barcode || (await generateProductBarcode(tx, tenantId));
   const stock = input.stockQuantity ?? 0;
   const minStock = input.minStockLevel ?? 5;
@@ -65,6 +68,7 @@ export async function createProduct(tx: Prisma.TransactionClient, tenantId: stri
       barcode,
       description: input.description ?? null,
       categoryId: input.categoryId || null,
+      brandId: input.brandId || null,
       costPrice: r2(input.costPrice),
       retailPrice: r2(input.retailPrice),
       stockQuantity: 0,
@@ -104,9 +108,11 @@ export default async function productRoutes(app: FastifyInstance) {
     const where: Prisma.ProductWhereInput = {
       tenantId: req.auth.tenantId,
       ...(qStr(q.categoryId) ? { categoryId: q.categoryId } : {}),
+      // A brand, or "none": the products that have no brand.
+      ...(qStr(q.brandId) ? { brandId: q.brandId === 'none' ? null : q.brandId } : {}),
       ...(status ? { status } : { status: { not: 'archived' } }),
       ...(query
-        ? { OR: [{ name: { contains: query } }, { sku: { contains: query } }, { barcode: { contains: query } }] }
+        ? { OR: [{ name: { contains: query } }, { sku: { contains: query } }, { barcode: { contains: query } }, { brand: { name: { contains: query } } }] }
         : {}),
     };
     if (qBool(q.lowStock)) where.status = { in: ['low_stock', 'out_of_stock'] };
@@ -208,6 +214,7 @@ export default async function productRoutes(app: FastifyInstance) {
     await assertUniqueBarcode(req.auth.tenantId, input.barcode, existing.id);
     checkImage(req.auth.tenantId, input.imageUrl);
     if (input.categoryId) await assertCategoryUsable(req.auth.tenantId, input.categoryId);
+    if (input.brandId) await assertBrandUsable(req.auth.tenantId, input.brandId);
     const minStock = input.minStockLevel ?? existing.minStockLevel;
     const product = await prisma.product.update({
       where: { id: existing.id },
@@ -218,6 +225,7 @@ export default async function productRoutes(app: FastifyInstance) {
         ...(input.barcode !== undefined && { barcode: input.barcode || (await generateProductBarcode(prisma, req.auth.tenantId)) }),
         ...(input.description !== undefined && { description: input.description }),
         ...(input.categoryId !== undefined && { categoryId: input.categoryId || null }),
+        ...(input.brandId !== undefined && { brandId: input.brandId || null }),
         ...(input.costPrice !== undefined && { costPrice: r2(input.costPrice) }),
         ...(input.retailPrice !== undefined && { retailPrice: r2(input.retailPrice) }),
         ...(input.packSize !== undefined && { packSize: input.packSize }),

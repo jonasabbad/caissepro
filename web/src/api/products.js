@@ -6,6 +6,7 @@ export const productsApi = {
       params: {
         query: p.query,
         categoryId: p.categoryId,
+        brandId: p.brandId, // a brand id, or "none"
         status: p.status,
         lowStock: p.lowStock,
         sort: p.sort,
@@ -100,6 +101,28 @@ export const categoriesApi = {
   },
   async setHidden(id, hidden) {
     const { data } = await http.patch(`/categories/${id}/visibility`, { hidden });
+    return data.data;
+  },
+};
+
+/** Product brands of the business (optional on each product). */
+export const brandsApi = {
+  /** { brands: [{ id, name, productCount }], withoutBrand }: products counted without the archived ones. */
+  async getAll() {
+    const { data } = await http.get('/brands');
+    return data.data;
+  },
+  async create(name) {
+    const { data } = await http.post('/brands', { name });
+    return data.data.brand;
+  },
+  async update(id, name) {
+    const { data } = await http.put(`/brands/${id}`, { name });
+    return data.data.brand;
+  },
+  /** Its products are kept, without a brand. */
+  async remove(id) {
+    const { data } = await http.delete(`/brands/${id}`);
     return data.data;
   },
 };
