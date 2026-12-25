@@ -42,7 +42,8 @@ interface Tool {
   entity?: (args: any, result: any) => string | null | undefined;
 }
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
-const TOOLS: Tool[] = [
+/** The only things an assistant can do, by MCP and by WebMCP (routes/webmcp.ts) alike. */
+export const TOOLS: Tool[] = [
   {
     name: 'list_products',
     title: 'List products',
@@ -150,7 +151,7 @@ const TOOLS: Tool[] = [
 
 const MCP_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-function errorInfo(e: unknown): { status: number; message: string } {
+export function errorInfo(e: unknown): { status: number; message: string } {
   if (e instanceof HttpError) return { status: e.statusCode, message: e.message };
   if (e instanceof ZodError) return { status: 400, message: e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ') };
   return { status: 500, message: 'Erreur interne' };

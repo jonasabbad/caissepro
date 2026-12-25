@@ -103,6 +103,37 @@ How it is protected:
 Tested with a script that follows the same steps as ChatGPT. Not yet tested with ChatGPT itself, which needs the
 deployed HTTPS address.
 
+### ChatGPT in its own browser, with site tools (WebMCP)
+
+The open CaissePro page offers the catalog tools to the assistant that drives the browser. There is no key: the tools
+use the owner's signed-in session, and the assistant only receives their results.
+
+1. In **Settings › AI integrations**, turn on **ChatGPT in the browser (WebMCP)**.
+2. In the ChatGPT desktop app, open **View › Browser › New tab**, go to CaissePro and sign in as the owner.
+3. The icon in the address bar shows **Available site tools (8)**. Ask ChatGPT for what you need in that chat.
+
+Tools: `list_products`, `get_product`, `list_brands`, `list_categories`, `create_product`, `set_product_image`,
+`get_product_images`, and `open_image_upload`. The last one opens a panel with a file field: site tools carry text only,
+so a real photo is attached there. `set_product_image` suits only very small images.
+
+How it is protected (`server/src/routes/webmcp.ts`):
+
+- The server decides everything: the business comes from the session, the account must be its owner, the business must
+  be in `AI_INTEGRATIONS_TENANTS`, and the owner must have turned access on.
+- Same permissions, limits, photo checks, photo history and activity log as MCP. No tool deletes or edits a product.
+- The tools disappear on sign-out, while the account is locked for selling, and when access is revoked.
+
+Limits to know:
+
+- **The permissions limit the tools, not the clicks.** An assistant in a browser signed in as the owner can also use the
+  pages as the owner can, including editing prices or deleting. ChatGPT's own confirmations are the only guard there.
+- The browser must support `document.modelContext` on an HTTPS page (or localhost). ChatGPT's desktop browser does.
+  Ordinary Chrome 159 needs `chrome://flags/#enable-webmcp-testing`.
+- OpenAI's site tools page speaks only of the desktop app's browser. A Dot also has its own cloud browser, with its own
+  sign-in; whether that one offers site tools was not tested.
+- The tools exist only while a CaissePro page is open. For work without an open page, use MCP with OAuth.
+- WebMCP is still a draft standard and may change.
+
 ## 4. Connecting an MCP client
 
 - Address: `https://<your-domain>/api/v1/integration/mcp`
@@ -192,5 +223,10 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
 - `server/test/integrations.test.ts` (25 tests): module switch, keys, permissions, isolation between businesses, no
   delete or edit, prices and stock, photos and their history, link restrictions, rate limits, expired subscription,
   MCP, OpenAPI.
+- `server/test/webmcp.test.ts` (9 tests): module switch, owner only, selling mode, on and off, no key, isolation, prices
+  and stock, photos, activity log. `web/src/webmcp/register.test.js` (6 tests): registering, removing, errors.
+- WebMCP on the local site, 2026-12-25: in Chrome 159 with the flag, all the tools, the photo panel, refusals, revoking,
+  selling mode and sign-out; in the ChatGPT desktop app's browser (26.1218), the 8 tools were listed and ChatGPT ran
+  `list_brands`, created a product, and was refused a price. Photos were not tried from ChatGPT itself.
 - Checked locally in the browser on the development database: creating a key, calls with it (REST and MCP), activity
   log, editing permissions, revoking, French, English and Arabic.

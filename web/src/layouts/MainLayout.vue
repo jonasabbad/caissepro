@@ -63,6 +63,9 @@ import { hasManagerRole } from '@/utils/format';
 // Label printing progress, on every page (loaded apart: it is not needed to start).
 const PrintJobsDock = defineAsyncComponent(() => import('@/components/printing/PrintJobsDock.vue'));
 
+// Tools for ChatGPT's browser (WebMCP): only loaded for the owner of a business that has AI integrations.
+const WebMcpTools = defineAsyncComponent(() => import('@/components/integrations/WebMcpTools.vue'));
+
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
@@ -340,6 +343,7 @@ const supportLink = `https://wa.me/${APP_CONFIG.support.whatsapp}?text=${encodeU
 
     <div class="print:hidden"><KeyboardShortcuts /></div>
     <PrintJobsDock />
+    <WebMcpTools v-if="auth.currentUser?.aiIntegrations" />
 
     <BankTransferModal
       :show="showBankTransfer"

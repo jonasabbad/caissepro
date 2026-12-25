@@ -11,6 +11,8 @@ import { integrationsApi } from '@/api/integrations';
 import { apiErrorMessage } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import { formatDateTime } from '@/utils/format';
+import { modelContext } from '@/webmcp/register';
+import { refreshWebMcp, webMcpState } from '@/webmcp/state';
 import Toast from '@/components/ui/Toast.vue';
 import ConfirmModal from '@/components/ui/ConfirmModal.vue';
 
@@ -29,6 +31,7 @@ const SCOPES = computed(() => data.value?.scopes || []);
 const SENSITIVE = ['products:read_cost', 'products:set_price', 'products:set_stock'];
 const scopeLabel = (s) => t(`integrations.scopes.${s.replace(':', '_')}`);
 const refresh = () => {
+  refreshWebMcp(); // the tools offered to ChatGPT's browser follow the permissions at once
   queryClient.invalidateQueries({ queryKey: ['integrations'] });
   loadAudit(true);
 };
@@ -69,6 +72,11 @@ function submitCreate() {
   if (!form.value.scopes.length) return notify(t('integrations.atLeastOne'), 'error');
   createMutation.mutate();
 }
+
+// ── ChatGPT in the browser (WebMCP) ──
+const webmcpOn = computed(() => integrations.value.some((i) => i.auth === 'browser' && i.status === 'active'));
+const webmcpSupported = !!modelContext();
+const webmcpMutation = useMutation({ mutationFn: () => integrationsApi.webmcpEnable(), onSuccess: refresh, onError: fail });
 
 // ── Edit permissions ──
 const editing = ref(null); // { id, scopes }
@@ -156,6 +164,23 @@ const outcomeClass = (o) => (o === 'ok' ? 'bg-success-50 text-success-700' : o =
         </div>
       </section>
 
+      <!-- ChatGPT in the browser (WebMCP) -->
+      <section class="card space-y-3 p-5" data-testid="integrations-webmcp">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="max-w-3xl">
+            <h2 class="font-semibold text-gray-900">{{ t('integrations.webmcp.title') }}</h2>
+            <p class="text-sm text-gray-500">{{ t('integrations.webmcp.help') }}</p>
+          </div>
+          <button v-if="!webmcpOn" type="button" class="btn-primary btn-sm" :disabled="webmcpMutation.isPending.value" @click="webmcpMutation.mutate()">{{ t('integrations.webmcp.enable') }}</button>
+        </div>
+        <p class="text-sm text-gray-700">
+          {{ webmcpOn ? t('integrations.webmcp.on') : t('integrations.webmcp.off') }}
+          <span v-if="!webmcpSupported">{{ t('integrations.webmcp.unsupported') }}</span>
+          <span v-else-if="webMcpState.count">{{ t('integrations.webmcp.ready', { n: webMcpState.count }) }}</span>
+        </p>
+        <p class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{{ t('integrations.webmcp.warning') }}</p>
+      </section>
+
       <!-- New integration -->
       <section class="card p-5">
         <h2 class="mb-4 font-semibold text-gray-900">{{ t('integrations.new') }}</h2>
@@ -214,7 +239,7 @@ const outcomeClass = (o) => (o === 'ok' ? 'bg-success-50 text-success-700' : o =
                   <span class="text-xs text-gray-500">{{ t(`integrations.providers.${i.provider}`) }}</span>
                 </p>
                 <p class="mt-1 text-xs text-gray-500">
-                  <span v-if="i.auth === 'oauth'">{{ t('integrations.oauthBadge') }}</span><code v-else dir="ltr">{{ i.keyPrefix }}…</code> · {{ t('integrations.createdAt', { date: formatDateTime(i.createdAt) }) }} ·
+                  <span v-if="i.auth === 'oauth'">{{ t('integrations.oauthBadge') }}</span><span v-else-if="i.auth === 'browser'">{{ t('integrations.webmcp.badge') }}</span><code v-else dir="ltr">{{ i.keyPrefix }}…</code> · {{ t('integrations.createdAt', { date: formatDateTime(i.createdAt) }) }} ·
                   {{ i.lastUsedAt ? `${t('integrations.lastUsed')} ${formatDateTime(i.lastUsedAt)}` : t('integrations.never') }}
                   <template v-if="i.expiresAt"> · {{ t('integrations.expiresAt', { date: formatDateTime(i.expiresAt) }) }}</template>
                 </p>
@@ -223,7 +248,7 @@ const outcomeClass = (o) => (o === 'ok' ? 'bg-success-50 text-success-700' : o =
                 <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1.5" @click="editing = { id: i.id, scopes: [...i.scopes] }">
                   <PencilSquareIcon class="h-4 w-4" /> {{ t('integrations.edit') }}
                 </button>
-                <button v-if="i.auth !== 'oauth'" type="button" class="btn-secondary btn-sm inline-flex items-center gap-1.5" @click="confirm = { kind: 'rotate', item: i }">
+                <button v-if="i.auth === 'key'" type="button" class="btn-secondary btn-sm inline-flex items-center gap-1.5" @click="confirm = { kind: 'rotate', item: i }">
                   <ArrowPathIcon class="h-4 w-4" /> {{ t('integrations.rotate') }}
                 </button>
                 <button type="button" class="btn-sm inline-flex items-center gap-1.5 rounded-lg border border-danger-200 bg-white text-danger-700 hover:bg-danger-50" @click="confirm = { kind: 'revoke', item: i }">

@@ -1,5 +1,23 @@
 export default {
   integrations: {
+    "webmcp": {
+      "title": "ChatGPT في المتصفح (WebMCP)",
+      "help": "عندما يكون CaissePro مفتوحاً في متصفح ChatGPT وأنت مسجل الدخول فيه، يمكن لـ ChatGPT استعمال أدوات المنتجات. لا يُنشأ أي مفتاح ولا يُعرض على المساعد.",
+      "enable": "تفعيل",
+      "on": "مفعّل. غيّر الصلاحيات أو ألغِ الوصول من القائمة أدناه.",
+      "off": "معطّل",
+      "ready": "استلم هذا المتصفح {n} أدوات.",
+      "unsupported": "هذا المتصفح لا يدعم أدوات المواقع. افتح CaissePro في المتصفح المدمج بتطبيق ChatGPT.",
+      "warning": "يمكن للمساعد المتصل بحسابك أن ينقر في الصفحات مثلك أيضاً. الصلاحيات أدناه تحدّ من أدواته، لا من نقراته.",
+      "badge": "المتصفح",
+      "uploadTitle": "صورة المنتج",
+      "uploadHelp": "اختر صورة (WebP أو JPEG أو PNG). تُحفظ الصورة القديمة في السجل.",
+      "choose": "اختيار صورة",
+      "upload": "إرسال الصورة",
+      "uploading": "جارٍ الإرسال…",
+      "uploaded": "تم حفظ الصورة",
+      "close": "إغلاق"
+    },
     "oauthBadge": "اتصال عبر الحساب",
     "connectOauth": "في ChatGPT، أضف عنوان خادم MCP واختر OAuth: توافق هنا دون نسخ أي مفتاح.",
     "consent": {
@@ -20,6 +38,7 @@ export default {
     "namePlaceholder": "ChatGPT – المنتجات",
     "provider": "المساعد",
     "providers": {
+      "webmcp": "ChatGPT في المتصفح",
       "chatgpt": "ChatGPT (إجراء GPT)",
       "mcp": "عميل MCP",
       "other": "آخر"

@@ -1,5 +1,23 @@
 export default {
   integrations: {
+    "webmcp": {
+      "title": "ChatGPT in the browser (WebMCP)",
+      "help": "When CaissePro is open in ChatGPT's browser and you are signed in there, ChatGPT can use the catalog tools. No key is created or shown to the assistant.",
+      "enable": "Turn on",
+      "on": "On. Change the permissions or revoke access in the list below.",
+      "off": "Off",
+      "ready": "This browser received {n} tools.",
+      "unsupported": "This browser doesn't support site tools. Open CaissePro in the ChatGPT desktop app's built-in browser.",
+      "warning": "An assistant signed in with your account can also click through pages as you can. The permissions below limit its tools, not its clicks.",
+      "badge": "Browser",
+      "uploadTitle": "Product photo",
+      "uploadHelp": "Choose a photo (WebP, JPEG or PNG). The old photo is kept in the history.",
+      "choose": "Choose a photo",
+      "upload": "Upload photo",
+      "uploading": "Uploading…",
+      "uploaded": "Photo saved",
+      "close": "Close"
+    },
     "oauthBadge": "Account sign-in",
     "connectOauth": "In ChatGPT, add the MCP server address and choose OAuth: you approve here, with no key to copy.",
     "consent": {
@@ -20,6 +38,7 @@ export default {
     "namePlaceholder": "ChatGPT – catalog",
     "provider": "Assistant",
     "providers": {
+      "webmcp": "ChatGPT in the browser",
       "chatgpt": "ChatGPT (GPT action)",
       "mcp": "MCP client",
       "other": "Other"

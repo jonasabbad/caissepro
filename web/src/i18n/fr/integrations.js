@@ -1,5 +1,23 @@
 export default {
   integrations: {
+    "webmcp": {
+      "title": "ChatGPT dans le navigateur (WebMCP)",
+      "help": "Quand CaissePro est ouvert dans le navigateur de ChatGPT et que vous y êtes connecté, ChatGPT peut utiliser les outils du catalogue. Aucune clé n’est créée ni montrée à l’assistant.",
+      "enable": "Activer",
+      "on": "Activé. Changez les permissions ou révoquez l’accès dans la liste ci-dessous.",
+      "off": "Désactivé",
+      "ready": "Ce navigateur a reçu {n} outils.",
+      "unsupported": "Ce navigateur ne prend pas en charge les outils de site. Ouvrez CaissePro dans le navigateur intégré de l’application ChatGPT.",
+      "warning": "Un assistant connecté avec votre compte peut aussi cliquer dans les pages comme vous. Les permissions ci-dessous limitent les outils, pas ses clics.",
+      "badge": "Navigateur",
+      "uploadTitle": "Photo du produit",
+      "uploadHelp": "Choisissez une photo (WebP, JPEG ou PNG). L’ancienne photo est gardée dans l’historique.",
+      "choose": "Choisir une photo",
+      "upload": "Envoyer la photo",
+      "uploading": "Envoi…",
+      "uploaded": "Photo enregistrée",
+      "close": "Fermer"
+    },
     "oauthBadge": "Connexion par compte",
     "connectOauth": "Dans ChatGPT, ajoutez l’adresse du serveur MCP et choisissez OAuth : vous approuvez ici, sans clé à copier.",
     "consent": {
@@ -20,6 +38,7 @@ export default {
     "namePlaceholder": "ChatGPT – catalogue",
     "provider": "Assistant",
     "providers": {
+      "webmcp": "ChatGPT dans le navigateur",
       "chatgpt": "ChatGPT (action de GPT)",
       "mcp": "Client MCP",
       "other": "Autre"

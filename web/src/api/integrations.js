@@ -23,6 +23,19 @@ export const integrationsApi = {
     const { data } = await http.post(`/integrations/${id}/revoke`);
     return data.data.integration;
   },
+  // ── Browser tools for ChatGPT (WebMCP), with the owner's session ──
+  async webmcpTools() {
+    const { data } = await http.get('/webmcp/tools');
+    return data.data;
+  },
+  async webmcpEnable() {
+    const { data } = await http.post('/webmcp/enable');
+    return data.data;
+  },
+  async webmcpCall(tool, args, signal) {
+    const { data } = await http.post('/webmcp/call', { tool, arguments: args ?? {} }, { signal });
+    return data.data.result;
+  },
   // ── OAuth consent page (ChatGPT MCP connector asks the owner to approve) ──
   async authorizeInfo(params) {
     const { data } = await http.get('/oauth/authorize/info', { params });

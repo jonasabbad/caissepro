@@ -38,6 +38,7 @@ import sellerRoutes from './sellers.js';
 import integrationRoutes from './integrations.js';
 import integrationApiRoutes from './integrationApi.js';
 import oauthRoutes from './oauth.js';
+import webmcpRoutes from './webmcp.js';
 
 /** Every API module, mounted under /api/v1. Each module registers its own auth hook. */
 export async function routes(app: FastifyInstance) {
@@ -107,4 +108,5 @@ export async function routes(app: FastifyInstance) {
   await app.register(integrationRoutes);
   await app.register(integrationApiRoutes);
   await app.register(oauthRoutes);
+  await app.register(webmcpRoutes);
 }

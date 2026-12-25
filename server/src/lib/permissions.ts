@@ -189,6 +189,7 @@ const MODULE_OF: Record<string, Module> = {
   settings: 'settings',
   // AI integrations: also refused to everyone but the owner in routes/integrations.ts.
   integrations: 'settings',
+  webmcp: 'settings',
   employees: 'sellers',
   users: 'sellers',
   sellers: 'sellers',

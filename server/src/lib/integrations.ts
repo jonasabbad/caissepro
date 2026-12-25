@@ -141,6 +141,12 @@ export async function authenticateIntegration(req: FastifyRequest) {
       throw unauthorized(row?.status === 'revoked' ? 'Clé d’intégration révoquée' : row ? 'Clé d’intégration expirée' : 'Clé d’intégration invalide');
     }
   }
+  await openContext(req, row);
+}
+
+/** Sets req.integration for an active integration: module on for the business, subscription, call limit. */
+export async function openContext(req: FastifyRequest, row: Prisma.IntegrationGetPayload<object>) {
+  const now = new Date();
   const tenant = await prisma.tenant.findUnique({ where: { id: row.tenantId }, select: { id: true, slug: true, status: true, plan: true, subscriptionExpiresAt: true } });
   if (!tenant || !aiIntegrationsEnabled(tenant)) throw new HttpError(404, 'Introuvable', 'NOT_FOUND');
   const state = subscriptionState(tenant);

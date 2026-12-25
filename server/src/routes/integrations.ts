@@ -29,7 +29,8 @@ const present = (i: { id: string; name: string; provider: string; scopes: string
   scopes: cleanScopes(parseJson<string[]>(i.scopes, [])),
   keyPrefix: i.keyPrefix,
   // 'oauth': connected by the owner's sign-in (ChatGPT MCP connector), no key to rotate.
-  auth: i.oauthClientId ? 'oauth' : 'key',
+  // 'browser': tools of the open CaissePro page (WebMCP), no key either.
+  auth: i.oauthClientId ? 'oauth' : i.provider === 'webmcp' ? 'browser' : 'key',
   status: i.status === 'active' && i.expiresAt && i.expiresAt <= new Date() ? 'expired' : i.status,
   expiresAt: i.expiresAt?.toISOString() ?? null,
   lastUsedAt: i.lastUsedAt?.toISOString() ?? null,
@@ -111,7 +112,7 @@ export default async function integrationRoutes(app: FastifyInstance) {
   app.post('/integrations/:id/rotate', async (req: Req<unknown, unknown, { id: string }>) => {
     const row = await own(req.auth.tenantId, req.params.id);
     if (row.status !== 'active') throw badRequest('Intégration révoquée : créez-en une nouvelle');
-    if (row.oauthClientId) throw badRequest('Cette intégration se connecte par OAuth : elle n’a pas de clé');
+    if (!row.keyHash) throw badRequest('Cette intégration n’a pas de clé');
     const { key, prefix, hash } = newKey();
     const updated = await prisma.integration.update({ where: { id: row.id }, data: { keyPrefix: prefix, keyHash: hash } });
     await writeAudit({ tenantId: row.tenantId, integrationId: row.id, action: 'key.rotate', statusCode: 200, userId: who(req), ip: clientIp(req), detail: { oldPrefix: row.keyPrefix, newPrefix: prefix } });
