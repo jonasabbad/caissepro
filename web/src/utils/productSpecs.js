@@ -18,10 +18,16 @@ const LABELS = {
   puissance: 'products.specs.puissance',
   capacite: 'products.specs.capacite',
   connectivite: 'products.specs.connectivite',
+  cableInclus: 'products.specs.cableInclus',
+  cableType: 'products.specs.cableType',
 };
+/** Values stored in French by Quick add and shown in the user's language. */
+const VALUES = { cableInclus: { 'Sans câble': 'products.specs.cableNone', 'Avec câble': 'products.specs.cableWith' } };
 const CONDITIONS = { new: 'new', like_new: 'likeNew', excellent: 'excellent', good: 'good', fair: 'fair' };
 
 export const specLabel = (key, t, fallback = key) => (LABELS[key] ? t(LABELS[key]) : fallback);
+/** A spec value in the user's language, when it is one of the words Quick add stores ("Avec câble"). */
+export const specValue = (key, value, t) => (VALUES[key]?.[value] ? t(VALUES[key][value]) : String(value));
 
 /** A product's specs ready to display: [{ key, label, value }], without empty or technical ones. */
 export function productSpecs(variants, t) {
@@ -30,6 +36,6 @@ export function productSpecs(variants, t) {
     .map(([key, v]) => ({
       key,
       label: specLabel(key, t),
-      value: key === 'condition' && CONDITIONS[v] ? t(`products.conditions.${CONDITIONS[v]}`) : String(v),
+      value: key === 'condition' && CONDITIONS[v] ? t(`products.conditions.${CONDITIONS[v]}`) : specValue(key, v, t),
     }));
 }

@@ -50,7 +50,7 @@ export default {
     quickAddUseName: "Utiliser ce nom",
     quickAddOther: "Autre",
     quickAddOtherValue: "Autre valeur…",
-    specs: { modele: "Modèle compatible", type: "Type", connecteur: "Connecteur", longueur: "Longueur", puissance: "Puissance", capacite: "Capacité", connectivite: "Connectivité" },
+    specs: { modele: "Modèle compatible", type: "Type", connecteur: "Connecteur", longueur: "Longueur", puissance: "Puissance", capacite: "Capacité", connectivite: "Connectivité", cableInclus: "Câble inclus", cableType: "Type de câble", cableNone: "Sans câble", cableWith: "Avec câble" },
     receive: 'Réception rapide',
     receiveSubtitle: "Scannez les produits un par un : le stock s'ajoute par boîte ou par pièce",
     receiveScanPlaceholder: 'Scanner un code-barres ou une référence…',

@@ -50,7 +50,7 @@ export default {
     quickAddUseName: "Use this name",
     quickAddOther: "Other",
     quickAddOtherValue: "Other value…",
-    specs: { modele: "Compatible model", type: "Type", connecteur: "Connector", longueur: "Length", puissance: "Power", capacite: "Capacity", connectivite: "Connectivity" },
+    specs: { modele: "Compatible model", type: "Type", connecteur: "Connector", longueur: "Length", puissance: "Power", capacite: "Capacity", connectivite: "Connectivity", cableInclus: "Cable included", cableType: "Cable type", cableNone: "Without cable", cableWith: "With cable" },
     receive: 'Quick receiving',
     receiveSubtitle: 'Scan products one by one: stock is added by the box or by the piece',
     receiveScanPlaceholder: 'Scan a barcode or a SKU…',

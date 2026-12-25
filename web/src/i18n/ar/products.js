@@ -50,7 +50,7 @@ export default {
     quickAddUseName: "استعمال هذا الاسم",
     quickAddOther: "أخرى",
     quickAddOtherValue: "قيمة أخرى…",
-    specs: { modele: "الموديل المتوافق", type: "النوع", connecteur: "نوع المنفذ", longueur: "الطول", puissance: "القدرة", capacite: "السعة", connectivite: "الاتصال" },
+    specs: { modele: "الموديل المتوافق", type: "النوع", connecteur: "نوع المنفذ", longueur: "الطول", puissance: "القدرة", capacite: "السعة", connectivite: "الاتصال", cableInclus: "الكابل المرفق", cableType: "نوع الكابل", cableNone: "بدون كابل", cableWith: "مع كابل" },
     receive: "استلام سريع",
     receiveSubtitle: "امسح المنتجات واحداً تلو الآخر: يُضاف المخزون بالعلبة أو بالقطعة",
     receiveScanPlaceholder: "امسح الباركود أو المرجع…",

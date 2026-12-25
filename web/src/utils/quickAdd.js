@@ -12,14 +12,29 @@ export const MAX_OPTION_LENGTH = 40;
 const clean = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-/** "Câble Anker USB-C 1.5m": the type, the brand (when one is chosen), then the chosen options in the type's order. */
+/** An option offered only after another one (`showIf`): the cable type once "Avec câble" is chosen. */
+export const isShown = (attr, specs) => !attr.showIf || specs?.[attr.showIf.key] === attr.showIf.value;
+
+/** The specs without the values of options no longer offered (the cable type after "Sans câble"), so none is saved unseen. */
+export function dropHidden(tpl, specs) {
+  const out = { ...specs };
+  for (const attr of tpl?.attributes ?? []) if (!isShown(attr, out)) delete out[attr.key];
+  return out;
+}
+
+/**
+ * "Câble Anker USB-C 1.5m": the type, the brand (when one is chosen), then the chosen options in the type's order,
+ * some worded for the name ("Chargeur 25W avec câble USB-C vers USB-C").
+ */
 export function suggestedName(tpl, specs, brand = '') {
   if (!tpl) return '';
   const parts = [tpl.label];
   const b = clean(brand);
   if (b && !same(b, tpl.label)) parts.push(b);
   for (const attr of tpl.attributes) {
-    const v = clean(specs?.[attr.key]);
+    if (!isShown(attr, specs)) continue;
+    const chosen = clean(specs?.[attr.key]);
+    const v = clean(attr.nameAs?.[chosen] ?? chosen);
     // "Incassable" + protection type "Incassable": said once.
     if (attr.inName && v && !parts.some((p) => same(p, v))) parts.push(v);
   }

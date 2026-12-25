@@ -12,8 +12,8 @@ import { useActivity } from '@/composables/useActivity';
 import Toast from '@/components/ui/Toast.vue';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency, hasManagerRole } from '@/utils/format';
-import { brandKey, dropRepeat, inferTemplate, MAX_OPTION_LENGTH, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs, TEMPLATE_SPEC } from '@/utils/quickAdd';
-import { specLabel } from '@/utils/productSpecs';
+import { brandKey, dropHidden, dropRepeat, inferTemplate, isShown, MAX_OPTION_LENGTH, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs, TEMPLATE_SPEC } from '@/utils/quickAdd';
+import { specLabel, specValue } from '@/utils/productSpecs';
 import ProductImageInput from '@/components/products/ProductImageInput.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
 import BrandSelect from '@/components/products/BrandSelect.vue';
@@ -160,6 +160,8 @@ const templateChoices = computed(() => {
 const showQuickAdd = computed(() => templateChoices.value.length > 0);
 const templateKey = ref('');
 const selectedTemplate = computed(() => templates.value?.find((tpl) => tpl.key === templateKey.value) || null);
+// Options offered now: the cable type only once "Avec câble" is chosen.
+const shownAttributes = computed(() => (selectedTemplate.value?.attributes || []).filter((attr) => isShown(attr, form.value.variants)));
 
 // The chosen brand goes in the name too ("Chargeur Anker 20W").
 const { data: brandData } = useQuery({ queryKey: ['brands'], queryFn: () => brandsApi.getAll() });
@@ -188,6 +190,9 @@ function chooseTemplate(key) {
 }
 function toggleAttribute(key, value) {
   form.value.variants[key] = form.value.variants[key] === value ? '' : value;
+  // "Sans câble" after "Avec câble": the cable type goes too.
+  form.value.variants = dropHidden(selectedTemplate.value, form.value.variants);
+  if (otherFor.value && !shownAttributes.value.some((a) => a.key === otherFor.value)) otherFor.value = '';
   applyName();
 }
 // An option that is not in the list: typed once, then offered on the next products.
@@ -685,7 +690,7 @@ const chip = (active) =>
             <BrandSelect v-model="form.brandId" class="max-w-sm" @update:model-value="nextTick(applyName)" />
           </div>
           <template v-if="selectedTemplate">
-            <div v-for="attr in selectedTemplate.attributes" :key="attr.key" role="group" :aria-label="specLabel(attr.key, t, attr.label)">
+            <div v-for="attr in shownAttributes" :key="attr.key" role="group" :aria-label="specLabel(attr.key, t, attr.label)">
               <p class="label">{{ specLabel(attr.key, t, attr.label) }}</p>
               <div class="flex flex-wrap gap-2">
                 <button
@@ -696,9 +701,9 @@ const chip = (active) =>
                   :aria-pressed="form.variants[attr.key] === opt"
                   @click="toggleAttribute(attr.key, opt)"
                 >
-                  <bdi>{{ opt }}</bdi>
+                  <bdi>{{ specValue(attr.key, opt, t) }}</bdi>
                 </button>
-                <button type="button" class="min-h-[2.5rem] rounded-lg border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:border-gray-400" :aria-expanded="otherFor === attr.key" @click="openOther(attr.key)">
+                <button v-if="!attr.noOther" type="button" class="min-h-[2.5rem] rounded-lg border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:border-gray-400" :aria-expanded="otherFor === attr.key" @click="openOther(attr.key)">
                   + {{ t('products.quickAddOther') }}
                 </button>
               </div>

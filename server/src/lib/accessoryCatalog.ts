@@ -1,7 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { prisma } from './prisma.js';
 
-interface Attribute { key: string; label: string; options: string[]; inName?: boolean }
+/**
+ * `nameAs`: how an option reads in the name ("Avec câble" → "avec câble"); `noOther`: no typed option;
+ * `showIf`: shown (and kept) only while another option has that value, e.g. the cable type once "Avec câble" is chosen.
+ */
+interface Attribute {
+  key: string;
+  label: string;
+  options: string[];
+  inName?: boolean;
+  nameAs?: Record<string, string>;
+  noOther?: boolean;
+  showIf?: { key: string; value: string };
+}
 interface Template { key: string; label: string; categorySlugs: string[]; attributes: Attribute[] }
 
 const BASE: Template[] = JSON.parse(readFileSync(new URL('../data/accessory-catalog.json', import.meta.url), 'utf8'));

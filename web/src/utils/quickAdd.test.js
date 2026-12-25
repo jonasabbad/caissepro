@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { brandKey, dropRepeat, inferTemplate, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs } from './quickAdd';
+import { brandKey, dropHidden, dropRepeat, inferTemplate, isShown, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs } from './quickAdd';
 import { productSpecs } from './productSpecs';
+import catalog from '../../../server/src/data/accessory-catalog.json';
 
 const cable = {
   key: 'cable',
@@ -121,5 +122,60 @@ describe('specs shown', () => {
       { key: 'autre', label: 'autre', value: '5' },
     ]);
     expect(productSpecs(null, t)).toEqual([]);
+  });
+});
+
+describe('quick add: charger sold with its cable', () => {
+  const chargeur = catalog.find((tpl) => tpl.key === 'chargeur');
+  const [, , included, cableType] = chargeur.attributes;
+
+  it('says in the name whether the cable is included, and which one', () => {
+    expect(suggestedName(chargeur, { puissance: '25W', cableInclus: 'Sans câble' }, 'Samsung')).toBe('Chargeur Samsung 25W sans câble');
+    expect(suggestedName(chargeur, { puissance: '25W', cableInclus: 'Avec câble', cableType: 'USB-C vers USB-C' }, 'Samsung')).toBe(
+      'Chargeur Samsung 25W avec câble USB-C vers USB-C',
+    );
+    expect(suggestedName(chargeur, { puissance: '20W', cableInclus: 'Avec câble', cableType: 'USB-C vers Lightning' }, 'Apple')).toBe(
+      'Chargeur Apple 20W avec câble USB-C vers Lightning',
+    );
+    // A typed cable ("Other") reads the same way; nothing about the cable while none is chosen.
+    expect(suggestedName(chargeur, { puissance: '20W', cableInclus: 'Avec câble', cableType: 'USB-C vers USB-C 2m' })).toBe('Chargeur 20W avec câble USB-C vers USB-C 2m');
+    expect(suggestedName(chargeur, { puissance: '20W' })).toBe('Chargeur 20W');
+  });
+
+  it('offers the cable types only once "Avec câble" is chosen, and forgets them otherwise', () => {
+    expect(included.options).toEqual(['Sans câble', 'Avec câble']);
+    expect(included.noOther).toBe(true);
+    expect(cableType.options).toEqual(['USB-A vers USB-C', 'USB-C vers USB-C', 'USB-A vers Lightning', 'USB-C vers Lightning', 'USB-A vers Micro-USB']);
+    expect(isShown(cableType, { cableInclus: 'Avec câble' })).toBe(true);
+    expect(isShown(cableType, { cableInclus: 'Sans câble' })).toBe(false);
+    expect(isShown(cableType, {})).toBe(false);
+    expect(isShown(included, {})).toBe(true);
+    // A hidden option is neither named nor saved.
+    expect(suggestedName(chargeur, { puissance: '25W', cableInclus: 'Sans câble', cableType: 'USB-C vers USB-C' })).toBe('Chargeur 25W sans câble');
+    expect(dropHidden(chargeur, { puissance: '25W', cableInclus: 'Sans câble', cableType: 'USB-C vers USB-C', quickAdd: 'chargeur' })).toEqual({
+      puissance: '25W',
+      cableInclus: 'Sans câble',
+      quickAdd: 'chargeur',
+    });
+    expect(dropHidden(chargeur, { cableInclus: 'Avec câble', cableType: 'USB-C vers USB-C' })).toEqual({ cableInclus: 'Avec câble', cableType: 'USB-C vers USB-C' });
+  });
+
+  it('updates only its own words in a name the user completed, and leaves older chargers alone', () => {
+    const before = suggestedName(chargeur, { puissance: '25W', cableInclus: 'Avec câble' }, 'Samsung');
+    const after = suggestedName(chargeur, { puissance: '25W', cableInclus: 'Avec câble', cableType: 'USB-C vers USB-C' }, 'Samsung');
+    expect(mergeName(`${before} original`, before, after)).toBe('Chargeur Samsung 25W avec câble USB-C vers USB-C original');
+    expect(mergeName('Mon chargeur rapide', before, after)).toBe('Mon chargeur rapide');
+    // A charger saved before this option: still recognised, its specs untouched.
+    expect(inferTemplate(catalog, 'chargeurs-cables', { name: 'Chargeur 20W Secteur', variants: { puissance: '20W', type: 'Secteur' } })?.key).toBe('chargeur');
+    expect(dropHidden(chargeur, { puissance: '20W', type: 'Secteur' })).toEqual({ puissance: '20W', type: 'Secteur' });
+  });
+
+  it('labels the specs in every language', () => {
+    const t = (k) => `<${k}>`;
+    expect(productSpecs({ cableInclus: 'Avec câble', cableType: 'USB-C vers USB-C' }, t)).toEqual([
+      { key: 'cableInclus', label: '<products.specs.cableInclus>', value: '<products.specs.cableWith>' },
+      { key: 'cableType', label: '<products.specs.cableType>', value: 'USB-C vers USB-C' },
+    ]);
+    expect(productSpecs({ cableInclus: 'Sans câble' }, t)[0].value).toBe('<products.specs.cableNone>');
   });
 });
