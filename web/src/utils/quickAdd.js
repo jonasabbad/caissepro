@@ -12,10 +12,12 @@ export const MAX_OPTION_LENGTH = 40;
 const clean = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-/** "Câble USB-C 1.5m": the type, then the chosen options in the type's order. */
-export function suggestedName(tpl, specs) {
+/** "Câble Anker USB-C 1.5m": the type, the brand (when one is chosen), then the chosen options in the type's order. */
+export function suggestedName(tpl, specs, brand = '') {
   if (!tpl) return '';
   const parts = [tpl.label];
+  const b = clean(brand);
+  if (b && !same(b, tpl.label)) parts.push(b);
   for (const attr of tpl.attributes) {
     const v = clean(specs?.[attr.key]);
     // "Incassable" + protection type "Incassable": said once.

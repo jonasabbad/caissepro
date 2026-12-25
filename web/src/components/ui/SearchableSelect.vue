@@ -11,6 +11,7 @@ const props = defineProps({
   loading: Boolean,
   allowCustom: Boolean,
   looseMatch: Boolean, // search and "Ajouter" ignore spaces and dashes too ("iphone15-pro" finds "iPhone 15 Pro")
+  foldAccents: Boolean, // search and "Ajouter" ignore accents and repeated spaces ("ánker " finds "Anker")
 });
 const emit = defineEmits(['update:modelValue']);
 
@@ -25,7 +26,8 @@ const selectedLabel = computed(
   () => props.options.find((o) => o.value === props.modelValue)?.label || (props.allowCustom ? props.modelValue : ''),
 );
 const norm = (s) => {
-  const v = String(s).toLowerCase();
+  let v = String(s).toLowerCase();
+  if (props.foldAccents) v = v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
   return props.looseMatch ? v.normalize('NFKC').replace(/[\s\-_]+/g, '') : v;
 };
 const filtered = computed(() => {

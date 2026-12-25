@@ -36,6 +36,10 @@ describe('quick add: name', () => {
     expect(suggestedName(cable, { longueur: '1.5m' })).toBe('Câble 1.5m');
     expect(suggestedName(cable, { longueur: '1.5m', connecteur: 'USB-C' })).toBe('Câble USB-C 1.5m');
     expect(suggestedName(null, {})).toBe('');
+    // The brand comes after the type, once.
+    expect(suggestedName(cable, { longueur: '1.5m', connecteur: 'USB-C' }, ' Anker ')).toBe('Câble Anker USB-C 1.5m');
+    expect(suggestedName(cable, {}, 'Ugreen')).toBe('Câble Ugreen');
+    expect(suggestedName(cable, { longueur: '1m' }, '')).toBe('Câble 1m');
   });
   it('does not repeat an option that is the type’s own name', () => {
     const glass = { label: 'Incassable', attributes: [{ key: 'type', options: ['Incassable', 'Céramique'], inName: true }] };

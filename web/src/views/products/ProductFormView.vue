@@ -7,7 +7,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ArrowLeftIcon } from '@heroicons/vue/24/outline';
-import { productsApi, categoriesApi, accessoryCatalogApi } from '@/api/products';
+import { productsApi, categoriesApi, accessoryCatalogApi, brandsApi } from '@/api/products';
 import { useActivity } from '@/composables/useActivity';
 import Toast from '@/components/ui/Toast.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -157,7 +157,10 @@ const showQuickAdd = computed(() => templateChoices.value.length > 0);
 const templateKey = ref('');
 const selectedTemplate = computed(() => templates.value?.find((tpl) => tpl.key === templateKey.value) || null);
 
-const generatedName = computed(() => suggestedName(selectedTemplate.value, form.value.variants));
+// The chosen brand goes in the name too ("Chargeur Anker 20W").
+const { data: brandData } = useQuery({ queryKey: ['brands'], queryFn: () => brandsApi.getAll() });
+const brandName = computed(() => (brandData.value?.brands || []).find((b) => b.id === form.value.brandId)?.name || '');
+const generatedName = computed(() => suggestedName(selectedTemplate.value, form.value.variants, brandName.value));
 const lastGeneratedName = ref(''); // what Quick add last wrote (or would have) in the name
 const nameFollows = computed(() => nameContains(form.value.name, generatedName.value));
 function applyName() {
@@ -430,7 +433,8 @@ const chip = (active) =>
                 <p v-if="categoryError" class="mt-1 text-sm text-danger-600">{{ categoryError }}</p>
               </div>
             </div>
-            <div>
+            <!-- With Quick add shown, the brand is chosen there (one brand field per page). -->
+            <div v-if="!showQuickAdd">
               <label class="label">{{ t('brands.field') }}</label>
               <BrandSelect v-model="form.brandId" />
             </div>
@@ -580,6 +584,11 @@ const chip = (active) =>
                 {{ tpl.label }}
               </button>
             </div>
+          </div>
+          <div data-testid="quick-add-brand">
+            <p class="label">{{ t('brands.field') }}</p>
+            <!-- Picking a brand updates the name like an option does (never just from opening a product). -->
+            <BrandSelect v-model="form.brandId" class="max-w-sm" @update:model-value="nextTick(applyName)" />
           </div>
           <template v-if="selectedTemplate">
             <div v-for="attr in selectedTemplate.attributes" :key="attr.key" role="group" :aria-label="specLabel(attr.key, t, attr.label)">
