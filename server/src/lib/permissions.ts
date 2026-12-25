@@ -157,8 +157,8 @@ export function canSeeBank(user: { roles: Role[]; permissions: string | null; se
 /** Routes that every signed-in account needs whatever its permissions (session, own profile, reference data…). */
 // `public`: pages opened without an account (a customer following a repair), never signed in.
 // `integration`: the AI integrations API, reached only with an integration key and its scopes (lib/integrations.ts),
-// never with an account's session.
-const OPEN = new Set(['auth', 'public', 'reference', 'subscriptions', 'uploads', 'tenant', 'scanner', 'scan', 'tac', 'health', 'csp-report', 'paper-orders', 'stores', 'catalog', 'accessory-catalog', 'integration']);
+// never with an account's session. `oauth`: sign-in for AI integrations; its consent calls check the owner themselves.
+const OPEN = new Set(['auth', 'public', 'reference', 'subscriptions', 'uploads', 'tenant', 'scanner', 'scan', 'tac', 'health', 'csp-report', 'paper-orders', 'stores', 'catalog', 'accessory-catalog', 'integration', 'oauth']);
 
 const MODULE_OF: Record<string, Module> = {
   dashboard: 'dashboard',

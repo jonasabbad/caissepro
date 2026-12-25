@@ -1,3 +1,4 @@
+import { oauthWellKnownRoutes } from './routes/oauth.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
@@ -139,6 +140,8 @@ export async function buildApp(opts: { logger?: boolean; https?: { key: Buffer; 
   app.addHook('preSerialization', hideMoney);
 
   await app.register(routes, { prefix: '/api/v1' });
+  // OAuth discovery for AI integrations by sign-in (ChatGPT MCP connectors): /.well-known/… at the site root.
+  await app.register(oauthWellKnownRoutes);
 
   // Uploaded product images. File names are random UUIDs, so they can be cached forever.
   // CP-31: receipts are refused here (they open signed in); anything but /uploads/<business>/<file> too.

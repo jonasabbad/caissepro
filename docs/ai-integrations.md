@@ -29,11 +29,11 @@ Other server settings:
 
 | Setting | Default | Use |
 |---|---|---|
-| `PUBLIC_URL` | taken from the request | Base address used in photo links and in the OpenAPI file, e.g. `https://caissepro.electro36.ma` |
+| `PUBLIC_URL` | taken from the request (always `https` for a public name) | Base address used in photo links and in the OpenAPI file, e.g. `https://caissepro.electro36.ma` |
 | `AI_INTEGRATIONS_RATE_PER_MIN` | 120 | Calls per minute per key |
 | `AI_INTEGRATIONS_IMAGE_HOSTS` | `oaiusercontent.com` | Hosts a photo may be downloaded from (ChatGPT's file links) |
 
-The database tables come from the migration `20261230100000_ai_integrations`. `server/start.mjs` applies it on start.
+The database tables come from the migrations `20261230100000_ai_integrations` and `20261231100000_ai_integrations_oauth`. `server/start.mjs` applies it on start.
 
 ## 2. Creating a key
 
@@ -79,8 +79,29 @@ matching permission is refused, never silently ignored.
 ChatGPT passes a picture attached in the conversation through `openaiFileIdRefs`. CaissePro downloads it only from
 ChatGPT's file hosts, over HTTPS, with a 15-second limit and 5 MB at most.
 
-> **ChatGPT "connectors" (MCP):** at the time of writing, ChatGPT's own MCP connectors expect an OAuth sign-in.
-> This module uses keys, not OAuth, so in ChatGPT use the GPT Action above. Check the current ChatGPT help.
+### ChatGPT by MCP, with OAuth sign-in
+
+ChatGPT cannot send an API key to an MCP server, so CaissePro has its own OAuth sign-in for it:
+
+1. In ChatGPT on the web, open **chatgpt.com/plugins**, press **+**, then **Add custom MCP server**. Which plans and
+   workspaces may do this is decided by OpenAI.
+2. Address: `https://<your-domain>/api/v1/integration/mcp`. Authentication: **OAuth**. No key or client ID to enter:
+   ChatGPT registers itself.
+3. CaissePro opens. Sign in as the owner, tick the permissions, press **Allow**. Sensitive permissions are never
+   ticked in advance.
+4. The connection appears in **Settings › AI integrations**, where its permissions can be changed or revoked.
+
+How it is protected:
+
+- Codes work once, for 10 minutes, with PKCE (S256). Access tokens last 1 hour and work only on the MCP address.
+- Refresh tokens last 30 days and are replaced at each use. One used twice withdraws the whole connection.
+- Only fingerprints of codes, tokens and secrets are stored.
+- Only ChatGPT's return addresses are accepted. `AI_INTEGRATIONS_OAUTH_REDIRECTS` replaces that list.
+- Only the owner of a business named in `AI_INTEGRATIONS_TENANTS` can approve. Revoking, or taking the business off the
+  list, stops the tokens at once.
+
+Tested with a script that follows the same steps as ChatGPT. Not yet tested with ChatGPT itself, which needs the
+deployed HTTPS address.
 
 ## 4. Connecting an MCP client
 
@@ -166,6 +187,8 @@ curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"
 
 ## 7. Tests
 
+- `server/test/oauth.test.ts` (12 tests): discovery, HTTPS addresses, registration, consent, PKCE, tokens, refresh and
+  reuse, revocation, isolation between businesses.
 - `server/test/integrations.test.ts` (25 tests): module switch, keys, permissions, isolation between businesses, no
   delete or edit, prices and stock, photos and their history, link restrictions, rate limits, expired subscription,
   MCP, OpenAPI.

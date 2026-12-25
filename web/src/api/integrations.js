@@ -23,6 +23,20 @@ export const integrationsApi = {
     const { data } = await http.post(`/integrations/${id}/revoke`);
     return data.data.integration;
   },
+  // ── OAuth consent page (ChatGPT MCP connector asks the owner to approve) ──
+  async authorizeInfo(params) {
+    const { data } = await http.get('/oauth/authorize/info', { params });
+    return data.data;
+  },
+  /** Returns { redirectUrl }: back to ChatGPT with a one-time code. */
+  async approve(params, scopes) {
+    const { data } = await http.post('/oauth/authorize', { ...params, scopes });
+    return data.data;
+  },
+  async deny(params) {
+    const { data } = await http.post('/oauth/authorize/deny', params);
+    return data.data;
+  },
   async audit({ integrationId, before, limit = 50 } = {}) {
     const { data } = await http.get('/integrations/audit', { params: { integrationId: integrationId || undefined, before: before || undefined, limit } });
     return data.data.entries;

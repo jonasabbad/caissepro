@@ -6,13 +6,14 @@ import { parseJson } from '../lib/serialize.js';
 import { authed, ok, type Req } from '../lib/route.js';
 import { isOwner } from '../lib/permissions.js';
 import { clientIp } from '../lib/rateLimit.js';
-import { SCOPES, DEFAULT_SCOPES, assertModule, cleanScopes, newKey, publicBaseUrl, writeAudit } from '../lib/integrations.js';
+import { revokeIntegrationTokens } from '../lib/oauth.js';
+import { SCOPES, DEFAULT_SCOPES, MAX_ACTIVE_INTEGRATIONS, assertModule, cleanScopes, newKey, publicBaseUrl, writeAudit } from '../lib/integrations.js';
 
 /**
  * Settings › AI integrations: the owner of the business creates keys for ChatGPT (or another assistant), chooses what
  * each may do, revokes them and reads what they did. Owner only (not a locked account); the key is shown once.
  */
-const MAX_ACTIVE = 10;
+const MAX_ACTIVE = MAX_ACTIVE_INTEGRATIONS;
 const createSchema = z.object({
   name: z.string().trim().min(1, 'Le nom est obligatoire').max(80),
   provider: z.enum(['chatgpt', 'mcp', 'other']).default('chatgpt'),
@@ -21,12 +22,14 @@ const createSchema = z.object({
 });
 const updateSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), scopes: z.array(z.string()).max(20).optional() });
 
-const present = (i: { id: string; name: string; provider: string; scopes: string; keyPrefix: string; status: string; expiresAt: Date | null; lastUsedAt: Date | null; revokedAt: Date | null; createdAt: Date }) => ({
+const present = (i: { id: string; name: string; provider: string; scopes: string; keyPrefix: string; oauthClientId: string | null; status: string; expiresAt: Date | null; lastUsedAt: Date | null; revokedAt: Date | null; createdAt: Date }) => ({
   id: i.id,
   name: i.name,
   provider: i.provider,
   scopes: cleanScopes(parseJson<string[]>(i.scopes, [])),
   keyPrefix: i.keyPrefix,
+  // 'oauth': connected by the owner's sign-in (ChatGPT MCP connector), no key to rotate.
+  auth: i.oauthClientId ? 'oauth' : 'key',
   status: i.status === 'active' && i.expiresAt && i.expiresAt <= new Date() ? 'expired' : i.status,
   expiresAt: i.expiresAt?.toISOString() ?? null,
   lastUsedAt: i.lastUsedAt?.toISOString() ?? null,
@@ -108,6 +111,7 @@ export default async function integrationRoutes(app: FastifyInstance) {
   app.post('/integrations/:id/rotate', async (req: Req<unknown, unknown, { id: string }>) => {
     const row = await own(req.auth.tenantId, req.params.id);
     if (row.status !== 'active') throw badRequest('Intégration révoquée : créez-en une nouvelle');
+    if (row.oauthClientId) throw badRequest('Cette intégration se connecte par OAuth : elle n’a pas de clé');
     const { key, prefix, hash } = newKey();
     const updated = await prisma.integration.update({ where: { id: row.id }, data: { keyPrefix: prefix, keyHash: hash } });
     await writeAudit({ tenantId: row.tenantId, integrationId: row.id, action: 'key.rotate', statusCode: 200, userId: who(req), ip: clientIp(req), detail: { oldPrefix: row.keyPrefix, newPrefix: prefix } });
@@ -118,6 +122,7 @@ export default async function integrationRoutes(app: FastifyInstance) {
     const row = await own(req.auth.tenantId, req.params.id);
     if (row.status === 'revoked') return ok({ integration: present(row) });
     const updated = await prisma.integration.update({ where: { id: row.id }, data: { status: 'revoked', revokedAt: new Date(), revokedById: who(req) } });
+    await revokeIntegrationTokens(row.id);
     await writeAudit({ tenantId: row.tenantId, integrationId: row.id, action: 'key.revoke', statusCode: 200, userId: who(req), ip: clientIp(req) });
     return ok({ integration: present(updated) });
   });

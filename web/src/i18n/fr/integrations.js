@@ -1,5 +1,17 @@
 export default {
   integrations: {
+    "oauthBadge": "Connexion par compte",
+    "connectOauth": "Dans ChatGPT, ajoutez l’adresse du serveur MCP et choisissez OAuth : vous approuvez ici, sans clé à copier.",
+    "consent": {
+      "title": "Autoriser l’accès",
+      "heading": "{app} demande l’accès à CaissePro",
+      "intro": "Commerce : {business}. Cochez ce que cet assistant pourra faire.",
+      "returnTo": "Vous reviendrez ensuite sur",
+      "note": "Il ne pourra ni supprimer un produit, ni changer un prix ou un stock existant. Vous pouvez révoquer cet accès à tout moment dans Paramètres › Intégrations IA.",
+      "approve": "Autoriser",
+      "deny": "Refuser",
+      "back": "Retour à CaissePro"
+    },
     "unavailable": "Ce module n’est pas activé pour votre commerce.",
     "title": "Intégrations IA",
     "subtitle": "Donnez à ChatGPT (ou à un autre assistant) un accès limité à votre catalogue : lire les produits, marques et catégories, ajouter des produits et leurs photos. Il ne peut ni supprimer un produit, ni changer un prix ou un stock existant.",

@@ -1,3 +1,4 @@
+import { resourceMetadataUrl } from '../lib/oauth.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 import { ok } from '../lib/route.js';
@@ -306,7 +307,9 @@ export default async function integrationApiRoutes(app: FastifyInstance) {
       try {
         await authenticateIntegration(req);
       } catch (e) {
-        if (e instanceof HttpError && e.statusCode === 401) reply.header('WWW-Authenticate', 'Bearer realm="caissepro"');
+        // RFC 9728: tells an MCP client (ChatGPT) where to find how to sign in.
+        if (e instanceof HttpError && e.statusCode === 401)
+          reply.header('WWW-Authenticate', `Bearer realm="caissepro", resource_metadata="${resourceMetadataUrl(req)}"${req.headers.authorization ? ', error="invalid_token"' : ''}`);
         throw e;
       }
     });

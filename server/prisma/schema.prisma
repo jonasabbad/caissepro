@@ -1100,8 +1100,9 @@ model Integration {
   name        String    @db.VarChar(80)
   provider    String    @default("chatgpt") @db.VarChar(20) // chatgpt | mcp | other
   scopes      String    @db.Text // JSON string[]
-  keyPrefix   String    @db.VarChar(16) // first characters of the key, to recognise it
-  keyHash     String    @unique @db.VarChar(64)
+  keyPrefix   String    @db.VarChar(16) // first characters of the key, to recognise it ("oauth" for a sign-in)
+  keyHash     String?   @unique @db.VarChar(64) // null when the assistant connects by OAuth sign-in (no key)
+  oauthClientId String? @db.VarChar(36) // OAuthClient that connected by sign-in (ChatGPT connector)
   status      String    @default("active") @db.VarChar(10) // active | revoked
   createdById String
   expiresAt   DateTime?
@@ -1144,4 +1145,50 @@ model ProductImageHistory {
   createdAt  DateTime @default(now())
 
   @@index([tenantId, productId])
+}
+
+/// AI integrations by OAuth sign-in (ChatGPT MCP connectors): the clients ChatGPT registers by itself (dynamic client
+/// registration) before an owner signs in. A client alone grants nothing; only the owner's consent does.
+model OAuthClient {
+  id               String   @id @default(uuid()) // client_id
+  name             String   @db.VarChar(100)
+  redirectUris     String   @db.Text // JSON string[], each on the allow-list (lib/oauth.ts)
+  authMethod       String   @default("none") @db.VarChar(30) // none | client_secret_post | client_secret_basic
+  clientSecretHash String?  @db.VarChar(64)
+  createdAt        DateTime @default(now())
+}
+
+/// One-time authorization codes (10 minutes, PKCE S256), given to ChatGPT after the owner's consent.
+model OAuthCode {
+  id            String    @id @default(uuid())
+  codeHash      String    @unique @db.VarChar(64)
+  clientId      String    @db.VarChar(36)
+  integrationId String    @db.VarChar(36)
+  tenantId      String
+  redirectUri   String    @db.Text
+  codeChallenge String    @db.VarChar(128)
+  resource      String    @db.VarChar(300)
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+}
+
+/// Access tokens (1 hour, MCP endpoint only) and refresh tokens (30 days, replaced at each use). Only hashes are kept;
+/// all tokens of one sign-in share a family and are revoked together (a refresh token used twice revokes it).
+model OAuthToken {
+  id            String    @id @default(uuid())
+  tokenHash     String    @unique @db.VarChar(64)
+  kind          String    @db.VarChar(10) // access | refresh
+  family        String    @db.VarChar(36)
+  clientId      String    @db.VarChar(36)
+  integrationId String    @db.VarChar(36)
+  tenantId      String
+  resource      String    @db.VarChar(300)
+  expiresAt     DateTime
+  usedAt        DateTime?
+  revokedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([integrationId])
+  @@index([family])
 }

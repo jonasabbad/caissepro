@@ -30,6 +30,8 @@ const routes = [
   { path: '/blog/marge-reelle-magasin-telephone', name: 'blog-real-margin', component: page('public/blog/RealMarginArticle'), meta: { public: true } },
   { path: '/login', name: 'login', component: page('auth/LoginView'), meta: { guest: true } },
   { path: '/sso/terrain', name: 'sso-terrain', component: page('auth/SsoView'), meta: { public: true } },
+  // AI integrations: ChatGPT (MCP connector) sends the owner here to approve its access (server routes/oauth.ts).
+  { path: '/oauth/authorize', name: 'oauth-authorize', component: page('auth/OAuthConsentView'), meta: { requiresAuth: true } },
 
   // ── Tenant app ──
   {

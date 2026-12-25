@@ -37,6 +37,7 @@ import defectiveRoutes from './defective.js';
 import sellerRoutes from './sellers.js';
 import integrationRoutes from './integrations.js';
 import integrationApiRoutes from './integrationApi.js';
+import oauthRoutes from './oauth.js';
 
 /** Every API module, mounted under /api/v1. Each module registers its own auth hook. */
 export async function routes(app: FastifyInstance) {
@@ -105,4 +106,5 @@ export async function routes(app: FastifyInstance) {
   // AI integrations (only for the businesses named in AI_INTEGRATIONS_TENANTS, lib/integrations.ts).
   await app.register(integrationRoutes);
   await app.register(integrationApiRoutes);
+  await app.register(oauthRoutes);
 }

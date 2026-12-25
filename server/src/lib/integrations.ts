@@ -9,6 +9,7 @@ import { subscriptionState } from './auth.js';
 import { resolveStoreId } from './tenant.js';
 import { imageSize, sniffImageType, storeImage } from './uploads.js';
 import { createProduct } from '../routes/products.js';
+import { ACCESS_PREFIX, MCP_PATH } from './oauth.js';
 import { visibleTo } from '../routes/categories.js';
 
 /**
@@ -51,6 +52,8 @@ export async function assertModule(tenantId: string) {
 }
 
 // ─── Keys ───────────────────────────────────────────────────────────────────
+/** Active integrations a business may have at once (keys and sign-ins together). */
+export const MAX_ACTIVE_INTEGRATIONS = 10;
 export const KEY_PREFIX = 'cpk_';
 export const hashKey = (key: string) => createHash('sha256').update(key, 'utf8').digest('hex');
 /** A new random key (256 bits), its visible prefix and its hash. The key itself is never stored. */
@@ -103,8 +106,11 @@ function keyOf(req: FastifyRequest) {
 export function publicBaseUrl(req: FastifyRequest) {
   const fixed = process.env.PUBLIC_URL?.replace(/\/+$/, '');
   if (fixed) return fixed;
-  const host = req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost';
-  return `${req.protocol}://${String(host).split(',')[0].trim()}`;
+  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost').split(',')[0].trim();
+  // The host's proxy ends HTTPS before the app, which then sees plain http: a public name is always https (ChatGPT
+  // accepts nothing else, and compares the address exactly). Local addresses keep the protocol of the request.
+  const local = /^(localhost|\[|\d+\.\d+\.\d+\.\d+)/i.test(host);
+  return `${local ? req.protocol : 'https'}://${host}`;
 }
 
 /** Checks the key and sets req.integration; refuses (401/403/404/429) otherwise. */
@@ -112,15 +118,28 @@ export async function authenticateIntegration(req: FastifyRequest) {
   const ip = clientIp(req);
   keyFailures.check(`ip:${ip}`);
   const key = keyOf(req);
-  if (!key.startsWith(KEY_PREFIX) || key.length < 40 || key.length > 80) {
-    keyFailures.fail(`ip:${ip}`);
-    throw unauthorized('Clé d’intégration manquante ou invalide');
-  }
-  const row = await prisma.integration.findUnique({ where: { keyHash: hashKey(key) } });
   const now = new Date();
-  if (!row || row.status !== 'active' || (row.expiresAt && row.expiresAt <= now)) {
-    keyFailures.fail(`ip:${ip}`);
-    throw unauthorized(row?.status === 'revoked' ? 'Clé d’intégration révoquée' : row ? 'Clé d’intégration expirée' : 'Clé d’intégration invalide');
+  let row;
+  if (key.startsWith(ACCESS_PREFIX) && key.length >= 40 && key.length <= 80) {
+    // An OAuth access token (ChatGPT MCP connector, lib/oauth.ts): valid one hour, for the MCP endpoint only.
+    const token = await prisma.oAuthToken.findUnique({ where: { tokenHash: hashKey(key) } });
+    if (!token || token.kind !== 'access' || token.revokedAt || token.expiresAt <= now) {
+      keyFailures.fail(`ip:${ip}`);
+      throw unauthorized(token && token.expiresAt <= now ? 'Jeton d’accès expiré' : 'Jeton d’accès invalide');
+    }
+    if (req.url.split('?')[0] !== MCP_PATH) throw unauthorized('Ce jeton ne vaut que pour le serveur MCP');
+    row = await prisma.integration.findFirst({ where: { id: token.integrationId, tenantId: token.tenantId } });
+    if (!row || row.status !== 'active') throw unauthorized('Intégration révoquée');
+  } else {
+    if (!key.startsWith(KEY_PREFIX) || key.length < 40 || key.length > 80) {
+      keyFailures.fail(`ip:${ip}`);
+      throw unauthorized('Clé d’intégration manquante ou invalide');
+    }
+    row = await prisma.integration.findUnique({ where: { keyHash: hashKey(key) } });
+    if (!row || row.status !== 'active' || (row.expiresAt && row.expiresAt <= now)) {
+      keyFailures.fail(`ip:${ip}`);
+      throw unauthorized(row?.status === 'revoked' ? 'Clé d’intégration révoquée' : row ? 'Clé d’intégration expirée' : 'Clé d’intégration invalide');
+    }
   }
   const tenant = await prisma.tenant.findUnique({ where: { id: row.tenantId }, select: { id: true, slug: true, status: true, plan: true, subscriptionExpiresAt: true } });
   if (!tenant || !aiIntegrationsEnabled(tenant)) throw new HttpError(404, 'Introuvable', 'NOT_FOUND');

@@ -1,5 +1,17 @@
 export default {
   integrations: {
+    "oauthBadge": "Account sign-in",
+    "connectOauth": "In ChatGPT, add the MCP server address and choose OAuth: you approve here, with no key to copy.",
+    "consent": {
+      "title": "Allow access",
+      "heading": "{app} is asking for access to CaissePro",
+      "intro": "Business: {business}. Tick what this assistant may do.",
+      "returnTo": "You will then return to",
+      "note": "It can't delete a product or change an existing price or stock. You can revoke this access at any time in Settings › AI integrations.",
+      "approve": "Allow",
+      "deny": "Refuse",
+      "back": "Back to CaissePro"
+    },
     "unavailable": "This module isn't enabled for your business.",
     "title": "AI integrations",
     "subtitle": "Give ChatGPT (or another assistant) limited access to your catalog: read products, brands and categories, add products and their photos. It can't delete a product or change an existing price or stock.",

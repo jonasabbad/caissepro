@@ -145,6 +145,7 @@ const outcomeClass = (o) => (o === 'ok' ? 'bg-success-50 text-success-700' : o =
         <div>
           <h2 class="font-semibold text-gray-900">{{ t('integrations.connect') }}</h2>
           <p class="text-sm text-gray-500">{{ t('integrations.connectHelp') }}</p>
+          <p class="text-sm text-gray-500">{{ t('integrations.connectOauth') }}</p>
         </div>
         <div v-for="(url, k) in { openapiUrl: data.endpoints.openapi, mcpUrl: data.endpoints.mcp, restUrl: data.endpoints.rest }" :key="k" class="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
           <span class="w-56 shrink-0 text-sm font-medium text-gray-700">{{ t(`integrations.${k}`) }}</span>
@@ -213,7 +214,7 @@ const outcomeClass = (o) => (o === 'ok' ? 'bg-success-50 text-success-700' : o =
                   <span class="text-xs text-gray-500">{{ t(`integrations.providers.${i.provider}`) }}</span>
                 </p>
                 <p class="mt-1 text-xs text-gray-500">
-                  <code dir="ltr">{{ i.keyPrefix }}…</code> · {{ t('integrations.createdAt', { date: formatDateTime(i.createdAt) }) }} ·
+                  <span v-if="i.auth === 'oauth'">{{ t('integrations.oauthBadge') }}</span><code v-else dir="ltr">{{ i.keyPrefix }}…</code> · {{ t('integrations.createdAt', { date: formatDateTime(i.createdAt) }) }} ·
                   {{ i.lastUsedAt ? `${t('integrations.lastUsed')} ${formatDateTime(i.lastUsedAt)}` : t('integrations.never') }}
                   <template v-if="i.expiresAt"> · {{ t('integrations.expiresAt', { date: formatDateTime(i.expiresAt) }) }}</template>
                 </p>
@@ -222,7 +223,7 @@ const outcomeClass = (o) => (o === 'ok' ? 'bg-success-50 text-success-700' : o =
                 <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1.5" @click="editing = { id: i.id, scopes: [...i.scopes] }">
                   <PencilSquareIcon class="h-4 w-4" /> {{ t('integrations.edit') }}
                 </button>
-                <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1.5" @click="confirm = { kind: 'rotate', item: i }">
+                <button v-if="i.auth !== 'oauth'" type="button" class="btn-secondary btn-sm inline-flex items-center gap-1.5" @click="confirm = { kind: 'rotate', item: i }">
                   <ArrowPathIcon class="h-4 w-4" /> {{ t('integrations.rotate') }}
                 </button>
                 <button type="button" class="btn-sm inline-flex items-center gap-1.5 rounded-lg border border-danger-200 bg-white text-danger-700 hover:bg-danger-50" @click="confirm = { kind: 'revoke', item: i }">
