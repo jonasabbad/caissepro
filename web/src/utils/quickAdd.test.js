@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inferTemplate, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs } from './quickAdd';
+import { brandKey, dropRepeat, inferTemplate, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs } from './quickAdd';
 import { productSpecs } from './productSpecs';
 
 const cable = {
@@ -40,6 +40,17 @@ describe('quick add: name', () => {
     expect(suggestedName(cable, { longueur: '1.5m', connecteur: 'USB-C' }, ' Anker ')).toBe('Câble Anker USB-C 1.5m');
     expect(suggestedName(cable, {}, 'Ugreen')).toBe('Câble Ugreen');
     expect(suggestedName(cable, { longueur: '1m' }, '')).toBe('Câble 1m');
+  });
+
+  it('says the brand once in the name, and compares brands loosely', () => {
+    expect(dropRepeat('Écouteurs Oraimo Filaire Jack Oraimo', 'Oraimo')).toBe('Écouteurs Oraimo Filaire Jack');
+    expect(dropRepeat('Écouteurs Oraimo Filaire Jack ORAIMO noir', 'Oraimo')).toBe('Écouteurs Oraimo Filaire Jack noir');
+    // Not whole words, or absent: unchanged.
+    expect(dropRepeat('Enceinte JBL JBLX', 'JBL')).toBe('Enceinte JBL JBLX');
+    expect(dropRepeat('Câble 1m', 'Anker')).toBe('Câble 1m');
+    expect(dropRepeat('Câble 1m', '')).toBe('Câble 1m');
+    expect(brandKey(' Ánker  ')).toBe(brandKey('anker'));
+    expect(brandKey('Anker')).not.toBe(brandKey('Ankor'));
   });
   it('does not repeat an option that is the type’s own name', () => {
     const glass = { label: 'Incassable', attributes: [{ key: 'type', options: ['Incassable', 'Céramique'], inName: true }] };

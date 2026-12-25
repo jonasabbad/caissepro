@@ -6,6 +6,7 @@ import { brandsApi } from '@/api/products';
 import { apiErrorMessage } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import { can } from '@/utils/permissions';
+import { brandKey } from '@/utils/quickAdd';
 import SearchableSelect from '@/components/ui/SearchableSelect.vue';
 
 /**
@@ -23,15 +24,6 @@ const mayCreate = computed(() => can(auth.currentUser, 'products', 'create'));
 const { data, isLoading } = useQuery({ queryKey: ['brands'], queryFn: () => brandsApi.getAll() });
 const brands = computed(() => data.value?.brands || []);
 const options = computed(() => brands.value.map((b) => ({ value: b.id, label: b.name })));
-
-/** Same rule as the server (routes/brands.ts): case, accents and repeated spaces do not make another brand. */
-const brandKey = (s) =>
-  String(s || '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
 
 const error = ref('');
 const saving = ref(false);

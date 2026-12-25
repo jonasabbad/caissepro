@@ -38,6 +38,29 @@ function wordsAt(name, part) {
 }
 export const nameContains = (name, part) => wordsAt(clean(name), clean(part)) >= 0;
 
+/** Same brand for the Brands module: case, accents and repeated spaces do not count (as on the server). */
+export const brandKey = (s) =>
+  clean(s)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+/**
+ * The name with `part` said once: a later repeat, as whole words and in any case, is removed. Keeps "Écouteurs
+ * Oraimo Filaire Jack" when an older name already ended with the brand ("… Filaire Jack Oraimo").
+ */
+export function dropRepeat(name, part) {
+  const s = clean(name);
+  const p = clean(part);
+  const first = wordsAt(s.toLowerCase(), p.toLowerCase());
+  if (!p || first < 0) return name;
+  let rest = s.slice(first + p.length);
+  for (let j = wordsAt(rest.toLowerCase(), p.toLowerCase()); j >= 0; j = wordsAt(rest.toLowerCase(), p.toLowerCase())) {
+    rest = rest.slice(0, j) + rest.slice(j + p.length);
+  }
+  return clean(s.slice(0, first + p.length) + rest);
+}
+
 /**
  * The name after the options changed: `last` is what Quick add wrote before, `next` what it would write now.
  *  - empty, or still exactly what Quick add wrote → `next`;

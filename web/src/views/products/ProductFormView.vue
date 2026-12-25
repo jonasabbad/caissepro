@@ -12,7 +12,7 @@ import { useActivity } from '@/composables/useActivity';
 import Toast from '@/components/ui/Toast.vue';
 import { useAuthStore } from '@/stores/auth';
 import { formatCurrency, hasManagerRole } from '@/utils/format';
-import { inferTemplate, MAX_OPTION_LENGTH, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs, TEMPLATE_SPEC } from '@/utils/quickAdd';
+import { brandKey, dropRepeat, inferTemplate, MAX_OPTION_LENGTH, mergeName, nameContains, normalizeOption, optionsOf, suggestedName, switchSpecs, TEMPLATE_SPEC } from '@/utils/quickAdd';
 import { specLabel } from '@/utils/productSpecs';
 import ProductImageInput from '@/components/products/ProductImageInput.vue';
 import ScanButton from '@/components/scan/ScanButton.vue';
@@ -166,7 +166,8 @@ const nameFollows = computed(() => nameContains(form.value.name, generatedName.v
 function applyName() {
   const next = generatedName.value;
   // An existing product keeps its name when its type is unselected.
-  if (next || !isEdit.value) form.value.name = mergeName(form.value.name, lastGeneratedName.value, next);
+  // The brand is said once, even when an older name already had it (made with the former "Marque" option).
+  if (next || !isEdit.value) form.value.name = dropRepeat(mergeName(form.value.name, lastGeneratedName.value, next), brandName.value);
   lastGeneratedName.value = next;
 }
 function useGeneratedName() {
@@ -232,6 +233,22 @@ watch(
       packCostPrice: Number(p.packCostPrice) || 0,
       packRetailPrice: Number(p.packRetailPrice) || 0,
     };
+  },
+  { immediate: true },
+);
+
+// A product made with the former Quick add "Marque" option (speakers, earphones) and no brand yet: that brand is
+// selected when it exists in Brands (none is created); saving then records it as the product's brand.
+let legacyBrandFor = '';
+watch(
+  [product, brandData],
+  () => {
+    const p = product.value;
+    if (!isEdit.value || !p || p.id !== productId.value || !brandData.value || legacyBrandFor === p.id) return;
+    legacyBrandFor = p.id;
+    const old = p.variants?.marque;
+    if (p.brandId || !old) return;
+    form.value.brandId = brandData.value.brands.find((b) => brandKey(b.name) === brandKey(old))?.id || null;
   },
   { immediate: true },
 );
@@ -322,6 +339,8 @@ const saveMutation = useMutation({
     if (showQuickAdd.value) {
       if (selectedTemplate.value) variants[TEMPLATE_SPEC] = selectedTemplate.value.key;
       else delete variants[TEMPLATE_SPEC];
+      // The brand chosen in Brands replaces the former "Marque" spec, so the product does not show two brands.
+      if (values.brandId) delete variants.marque;
     }
     const payload = {
       ...values,
@@ -638,7 +657,8 @@ const chip = (active) =>
         <div v-if="showVariants" class="card space-y-4 p-6">
           <h2 class="border-b pb-2 text-lg font-semibold text-gray-900">{{ t('products.variants') }}</h2>
           <div class="grid grid-cols-2 gap-4">
-            <div>
+            <!-- Free-text brand spec: hidden next to Quick add (its Brand dropdown is the one), unless already filled. -->
+            <div v-if="!showQuickAdd || form.variants.brand">
               <label class="label">{{ t('products.brand') }}</label>
               <input v-model="form.variants.brand" type="text" class="input" />
             </div>
